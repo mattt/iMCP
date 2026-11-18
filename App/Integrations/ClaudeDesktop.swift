@@ -19,6 +19,11 @@ enum ClaudeDesktop {
         }
     }
 
+    /// Whether the person has let iMCP edit Claude Desktop's settings file, which setup does.
+    static var isConfigured: Bool {
+        UserDefaults.standard.data(forKey: configBookmarkKey) != nil
+    }
+
     @MainActor
     static func showConfigurationPanel() {
         do {
