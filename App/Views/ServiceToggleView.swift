@@ -31,11 +31,10 @@ struct ServiceToggleView: View {
                         Task {
                             do {
                                 if config.service is HomeService {
+                                    // False means the person canceled choosing iMCP Helper or pairing,
+                                    // so there is nothing to warn about.
                                     if try await !HomeService.shared.activateAskingUser() {
                                         config.binding.wrappedValue = false
-                                        activationError =
-                                            "Home needs iMCP Helper. Build it with Scripts/install-helper.sh, "
-                                            + "then turn Home on again"
                                     }
                                     return
                                 }
