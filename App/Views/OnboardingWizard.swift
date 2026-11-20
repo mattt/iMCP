@@ -213,18 +213,6 @@ struct Caption: View {
     }
 }
 
-struct LargeAppIcon: View {
-    var size: CGFloat = 80
-
-    var body: some View {
-        Image(nsImage: NSApplication.shared.applicationIconImage)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
 struct WelcomeBenefitRow: View {
     let benefit: OnboardingCopy.Benefit
 

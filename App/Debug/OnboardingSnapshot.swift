@@ -37,7 +37,9 @@
                         model,
                         initialStep: step,
                         extra: { view in
-                            isLarge ? AnyView(view.environment(\.dynamicTypeSize, .accessibility5)) : view
+                            // The hero shows its final arrangement, which a snapshot taken mid-arrival would miss.
+                            let view = AnyView(view.environment(\.onboardingHeroIsStill, true))
+                            return isLarge ? AnyView(view.environment(\.dynamicTypeSize, .accessibility5)) : view
                         }
                     )
                     guard let window = controller.window else { continue }
@@ -55,7 +57,7 @@
                         content: OnboardingView(model: model)
                             .environment(\.colorScheme, isDark ? .dark : .light)
                             .environment(\.dynamicTypeSize, isLarge ? .accessibility5 : .large)
-                            .frame(width: OnboardingView.width)
+                            .environment(\.onboardingHeroIsStill, true)
                             .background(Color(nsColor: .windowBackgroundColor))
                     )
                     renderer.scale = 2

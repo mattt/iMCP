@@ -34,7 +34,7 @@ enum OnboardingCopy {
 
 // MARK: - Welcome
 
-/// The Welcome: icon, title, one line, three benefit rows, and a caption, all aligned to the leading edge.
+/// The Welcome: the hero, title, one line, three benefit rows, and a caption, all aligned to the leading edge.
 /// Its Set Up iMCP and Not Now buttons are in the window's button row.
 struct WelcomeScreen: View {
     @ObservedObject var model: OnboardingModel
@@ -42,7 +42,7 @@ struct WelcomeScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             VStack(alignment: .leading, spacing: 12) {
-                LargeAppIcon()
+                OnboardingHero(configs: model.serverController.computedServiceConfigs)
                 Text(OnboardingCopy.welcomeTitle)
                     .font(.largeTitle)
                     .fontWeight(.bold)
