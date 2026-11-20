@@ -34,23 +34,12 @@ enum OnboardingCopy {
 
 // MARK: - Welcome
 
-/// The Welcome: icon, title, one line, three benefit rows, then the setup button and Not Now,
-/// all aligned to the leading edge.
+/// The Welcome: icon, title, one line, three benefit rows, and a caption, all aligned to the leading edge.
+/// Its Set Up iMCP and Not Now buttons are in the window's button row.
 struct WelcomeScreen: View {
     @ObservedObject var model: OnboardingModel
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
-            welcomeContent
-                .padding(.horizontal, OnboardingSpacing.gutter)
-                .padding(.top, OnboardingSpacing.medium)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            actionArea
-        }
-    }
-
-    private var welcomeContent: some View {
         VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             VStack(alignment: .leading, spacing: 12) {
                 LargeAppIcon()
@@ -71,39 +60,9 @@ struct WelcomeScreen: View {
                 }
             }
             .frame(maxWidth: 400, alignment: .leading)
+
+            Caption("macOS asks for permission when a service turns on.")
         }
-    }
-
-    private var actionArea: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("macOS asks for permission when a service turns on.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 400, alignment: .leading)
-
-            OnboardingGlassGroup(spacing: 12) {
-                Button {
-                    model.continueTapped()
-                } label: {
-                    Text("Set Up iMCP")
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity)
-                }
-                .onboardingPrimary()
-                .accessibilityIdentifier("onboarding.continue")
-            }
-            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 240)
-
-            Button("Not Now") { model.closeTapped() }
-                .buttonStyle(.link)
-                .font(.callout)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityIdentifier("onboarding.notNow")
-        }
-        .padding(.horizontal, OnboardingSpacing.gutter)
-        .padding(.top, OnboardingSpacing.small)
-        .padding(.bottom, OnboardingSpacing.large)
     }
 }
 

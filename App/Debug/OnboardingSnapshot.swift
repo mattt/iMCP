@@ -44,9 +44,7 @@
                     window.appearance = appearance
                     // A clear window background does not draw into a snapshot.
                     window.backgroundColor = .windowBackgroundColor
-                    try? await Task.sleep(for: .seconds(1.5))
-                    controller.fit(animate: false)
-                    try? await Task.sleep(for: .seconds(0.5))
+                    try? await Task.sleep(for: .seconds(2))
                     window.contentView?.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
                     if let content = window.contentView {

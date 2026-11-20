@@ -1,6 +1,4 @@
 import AppKit
-import OSLog
-import Combine
 import Foundation
 import SwiftUI
 
@@ -24,16 +22,12 @@ enum OnboardingGate {
 
 /// Shows the setup window, and brings it to the front if it is already open.
 ///
-/// The window is `OnboardingView.width` points wide and as tall as the current step,
-/// no taller than its display, as in Ping Warden.
+/// The window has one size for every step, `OnboardingView.width` by `OnboardingView.height` points.
 @MainActor
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     static let shared = OnboardingWindowController()
-    private static let log = Logger(subsystem: "co.dododo.iMCP", category: "onboarding.window")
 
     private var model: OnboardingModel?
-    private var measure: ((NSSize) -> NSSize)?
-    private var observations: Set<AnyCancellable> = []
 
     convenience init() {
         self.init(window: nil)
@@ -78,18 +72,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let window = Self.makeWindow(model: model, extra: extra)
         window.delegate = self
         self.window = window
-        self.measure = { [weak self] proposal in
-            (self?.window?.contentViewController as? NSHostingController<AnyView>)?.sizeThatFits(in: proposal)
-                ?? proposal
-        }
-        fit(animate: false)
         window.center()
-        // Steps and their content change through the model and the server. Fit after the change lands.
-        observations = []
-        model.objectWillChange
-            .merge(with: model.serverController.objectWillChange)
-            .sink { [weak self] _ in Task { @MainActor in self?.fit(animate: true) } }
-            .store(in: &observations)
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -100,14 +83,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         var root = AnyView(OnboardingView(model: model))
         if let extra { root = extra(root) }
         let controller = NSHostingController(rootView: root)
-        // The window owns its size and fits it to each step. Following the controller's
-        // preferred size can loop AppKit's layout on a display shorter than a step.
+        // The window keeps one size, so it doesn't follow the controller's preferred size.
         controller.sizingOptions = []
-        let initialSize = NSSize(width: OnboardingView.width, height: OnboardingView.minimumContentHeight)
-        controller.view.frame = NSRect(origin: .zero, size: initialSize)
+        let size = NSSize(width: OnboardingView.width, height: OnboardingView.height)
+        controller.view.frame = NSRect(origin: .zero, size: size)
 
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initialSize),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -117,41 +99,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
-        // Opaque, so a window that is a little taller than its step shows the window's own background
-        // with its real rounded corners, not a transparent strip above square-cornered content.
+        // Opaque, so the title bar area shows the window's own background with its real rounded corners.
         window.backgroundColor = .windowBackgroundColor
         window.isReleasedWhenClosed = false
         return window
-    }
-
-    /// Size the window to its current step, no taller than the visible part of its display,
-    /// keeping the top edge in place. A step that doesn't fit scrolls inside the window.
-    func fit(animate: Bool) {
-        guard let window, let measure, let screen = window.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let available = window.contentRect(forFrameRect: visible).height
-        let fitting = measure(NSSize(width: OnboardingView.width, height: available))
-        let size = NSSize(width: OnboardingView.width, height: min(ceil(fitting.height), available))
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        guard frame.size != window.frame.size else { return }
-        frame.origin.x = window.frame.minX
-        frame.origin.y = window.frame.maxY - frame.height
-        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
-        let animates = animate && window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        window.setFrame(frame, display: true, animate: animates)
-        Self.log.notice(
-            """
-            fit step \(self.model?.step.rawValue ?? "?", privacy: .public): fitting \(NSStringFromSize(fitting), privacy: .public), \
-            available \(available, privacy: .public), size \(NSStringFromSize(size), privacy: .public), \
-            frame \(NSStringFromRect(frame), privacy: .public), \
-            contentView \(NSStringFromRect(window.contentView?.frame ?? .zero), privacy: .public), \
-            contentLayoutRect \(NSStringFromRect(window.contentLayoutRect), privacy: .public)
-            """
-        )
-    }
-
-    func windowDidChangeScreen(_ notification: Notification) {
-        fit(animate: false)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -159,8 +110,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         UserDefaults.standard.set(true, forKey: OnboardingGate.seenDefaultsKey)
         model?.windowWillClose()
         model = nil
-        measure = nil
-        observations = []
         window = nil
     }
 }

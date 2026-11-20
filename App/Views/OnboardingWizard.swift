@@ -18,69 +18,41 @@ enum OnboardingSpacing {
 // MARK: - Window content
 
 /// The setup window: the first-run Welcome, the guided steps that follow it, and Set Up iMCP,
-/// which resumes at the first step that is not done. Each guided screen centers its content
-/// vertically between the title bar and the button row.
+/// which resumes at the first step that is not done.
+/// Every step has the same size, with its content at the top and the button row at the bottom.
 struct OnboardingView: View {
-    /// The window is 540 points wide and as tall as the current screen's content, so no screen
-    /// carries a band of empty space. Shorter screens keep a floor height so the window does not
-    /// jump between steps and the footer buttons stay under the pointer. On a display too short
-    /// for a screen, the window stops at the display's visible height and the screen scrolls.
+    /// The size of every step, under the window's transparent title bar.
+    ///
+    /// The height comes from the tallest step at the default text size, the Services step,
+    /// whose content was about 564 points tall when the window fitted each step.
+    /// Content that is taller, at accessibility text sizes or with a service warning open, scrolls above the button row.
     static let width: CGFloat = 540
-    static let minimumContentHeight: CGFloat = 420
-    /// Accessibility text sizes scroll inside a window of this height.
-    static let accessibilityHeight: CGFloat = 680
+    static let height: CGFloat = 568
 
     @ObservedObject var model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        // The window measures this view and sizes itself, no taller than its display.
-        // A screen that doesn't fit scrolls rather than asking the window to grow past the display.
-        ViewThatFits(in: .vertical) {
-            sizedContent
-            ScrollView { sizedContent }
+        VStack(spacing: 0) {
+            ScrollView {
+                screen
+                    .padding(.horizontal, OnboardingSpacing.gutter)
+                    .padding(.top, OnboardingSpacing.small)
+                    .padding(.bottom, OnboardingSpacing.large)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            footer
         }
+        .frame(width: Self.width, height: Self.height)
         .background(.background)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.step)
-    }
-
-    /// The current screen at its own height, or the accessibility height.
-    private var sizedContent: some View {
-        Group {
-            if model.step == .welcome {
-                WelcomeScreen(model: model)
-            } else {
-                VStack(spacing: 0) {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        ScrollView { steppedContent }
-                    } else {
-                        steppedContent
-                    }
-                    footer
-                }
-            }
-        }
-        .frame(width: Self.width)
-        .frame(height: dynamicTypeSize.isAccessibilitySize ? Self.accessibilityHeight : nil)
-        .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
-    }
-
-    /// The current screen, aligned to the leading edge, in at least the floor height.
-    private var steppedContent: some View {
-        screen
-            .padding(.horizontal, OnboardingSpacing.gutter)
-            .padding(.top, OnboardingSpacing.small)
-            .padding(.bottom, OnboardingSpacing.large)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: Self.minimumContentHeight)
     }
 
     @ViewBuilder
     private var screen: some View {
         Group {
             switch model.step {
-            case .welcome: EmptyView()
+            case .welcome: WelcomeScreen(model: model)
             case .services: ServicesScreen(model: model, serverController: model.serverController)
             case .connectApps: ConnectAppsScreen(model: model, serverController: model.serverController)
             case .iPhone: IPhoneScreen(model: model)
@@ -126,7 +98,9 @@ struct OnboardingView: View {
     private var trailingButton: some View {
         switch model.step {
         case .welcome:
-            EmptyView()
+            Button("Set Up iMCP") { model.continueTapped() }
+                .onboardingPrimary()
+                .accessibilityIdentifier("onboarding.continue")
         case .done:
             Button("Done") { model.closeTapped() }
                 .onboardingPrimary()
