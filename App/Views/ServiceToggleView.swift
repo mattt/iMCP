@@ -85,28 +85,11 @@ struct ServiceToggleView: View {
             .frame(height: buttonSize)
 
             if let activationError, isWarningExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    // The service is off, stated once. Each failure then gets its own fix.
-                    Text("\(config.name) is off.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    ForEach(failures(in: activationError), id: \.self) { failure in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(fixText(error: failure))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let paneURL = Self.privacyPaneURL(forMessage: failure, serviceName: config.name) {
-                                Button("Open System Settings…") {
-                                    NSWorkspace.shared.open(paneURL)
-                                }
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                }
+                ServiceActivationWarning(
+                    serviceName: config.name,
+                    error: activationError,
+                    retry: "click the \(config.name) icon again"
+                )
                 .padding(.leading, buttonSize + 8)
                 .padding(.trailing, 4)
             }
@@ -116,68 +99,6 @@ struct ServiceToggleView: View {
         .task {
             isServiceActivated = await config.isActivated
         }
-    }
-
-    /// Each failure in an activation error, one per line.
-    private func failures(in error: String) -> [String] {
-        error.components(separatedBy: "\n").filter { !$0.isEmpty }
-    }
-
-    /// The name that a failure's fix addresses, which may be one part of a service.
-    ///
-    /// Capture is one service with three permissions,
-    /// so its failures name the Camera, the Microphone, or Screen Recording instead.
-    private func subject(of failure: String) -> String {
-        for part in ["Camera", "Microphone", "Screen recording"] where failure.hasPrefix(part) {
-            return part
-        }
-        return config.name
-    }
-
-    /// One failure and its fix, as two sentences. The disclosure states that the service is off.
-    private func fixText(error: String) -> String {
-        let reason = error.hasSuffix(".") ? String(error.dropLast()) : error
-        let subject = subject(of: error)
-        if Self.privacyPaneURL(forMessage: error, serviceName: config.name) != nil {
-            return "\(reason). "
-                + "Open System Settings > Privacy & Security, turn on iMCP for \(subject), "
-                + "then click the \(config.name) icon again."
-        }
-        return "\(reason). "
-            + "Click the \(config.name) icon again to try again."
-    }
-
-    /// The Privacy & Security pane for a service, where the system has one.
-    ///
-    /// Folder-based services (Messages, Mail, Notes, and similar) have no pane:
-    /// turning the service on again opens their folder picker instead.
-    static func privacyPaneURL(for serviceName: String) -> URL? {
-        privacyPaneURL(forMessage: "", serviceName: serviceName)
-    }
-
-    /// The pane for one failure, so that each failure in a disclosure opens its own pane.
-    static func privacyPaneURL(forMessage message: String, serviceName: String) -> URL? {
-        let anchor: String?
-        if message.hasPrefix("Camera") {
-            anchor = "Privacy_Camera"
-        } else if message.hasPrefix("Microphone") {
-            anchor = "Privacy_Microphone"
-        } else if message.hasPrefix("Screen recording") {
-            anchor = "Privacy_ScreenCapture"
-        } else {
-            switch serviceName {
-            case "Calendar": anchor = "Privacy_Calendars"
-            case "Capture": anchor = "Privacy_Camera"
-            case "Contacts": anchor = "Privacy_Contacts"
-            case "Home": anchor = "Privacy_HomeKit"
-            case "Location", "Maps": anchor = "Privacy_LocationServices"
-            case "Music": anchor = "Privacy_Media"
-            case "Reminders": anchor = "Privacy_Reminders"
-            default: anchor = nil
-            }
-        }
-        guard let anchor else { return nil }
-        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
     }
 
     private var buttonBackgroundColor: Color {

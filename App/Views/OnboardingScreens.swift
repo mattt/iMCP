@@ -116,6 +116,8 @@ struct ServicesScreen: View {
     @ObservedObject var model: OnboardingModel
     @ObservedObject var serverController: ServerController
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The service whose warning shows its details, as in the menu.
+    @State private var expandedWarning: String?
 
     var body: some View {
         let configs = serverController.computedServiceConfigs
@@ -162,26 +164,58 @@ struct ServicesScreen: View {
     private func column(_ configs: [ServiceConfig]) -> some View {
         VStack(spacing: 10) {
             ForEach(configs) { config in
-                HStack(spacing: 8) {
-                    ServiceIcon(config: config, isOn: config.binding.wrappedValue, size: 22)
-                    Text(config.name)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
-                    Toggle(
-                        config.name,
-                        isOn: Binding(
-                            get: { config.binding.wrappedValue },
-                            set: { model.setService(config, enabled: $0) }
+                let error = serverController.activationErrors[config.id]
+                VStack(alignment: .leading, spacing: OnboardingSpacing.small) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ServiceIcon(config: config, isOn: config.binding.wrappedValue, size: 22)
+                            Text(config.name)
+                                .font(.callout)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            Toggle(
+                                config.name,
+                                isOn: Binding(
+                                    get: { config.binding.wrappedValue },
+                                    set: {
+                                        expandedWarning = nil
+                                        model.setService(config, enabled: $0)
+                                    }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("onboarding.service.\(config.id)")
+                        }
+                        .accessibilityElement(children: .combine)
+
+                        if error != nil {
+                            let isExpanded = expandedWarning == config.id
+                            Button {
+                                expandedWarning = isExpanded ? nil : config.id
+                            } label: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.orange)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(config.name) needs attention")
+                            .accessibilityValue(isExpanded ? "Details shown" : "Details hidden")
+                            .help(isExpanded ? "Hide details" : "Show details")
+                            .accessibilityIdentifier("onboarding.service.\(config.id).warning")
+                        }
+                    }
+
+                    if let error, expandedWarning == config.id {
+                        ServiceActivationWarning(
+                            serviceName: config.name,
+                            error: error,
+                            retry: "turn \(config.name) on again"
                         )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("onboarding.service.\(config.id)")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .accessibilityElement(children: .combine)
             }
         }
         .frame(maxWidth: .infinity)

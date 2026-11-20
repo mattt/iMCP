@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		B15000000000000000000092 /* ../../App/Models/KnownClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000091 /* ../../App/Models/KnownClient.swift */; };
 		B15000000000000000000094 /* KnownClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000093 /* KnownClientTests.swift */; };
+		B18000000000000000000002 /* ../../App/Views/ServiceActivationWarning.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */; };
+		B18000000000000000000004 /* ServiceActivationWarningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18000000000000000000003 /* ServiceActivationWarningTests.swift */; };
 		B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */; };
 		B15000000000000000000014 /* OnboardingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000013 /* OnboardingFlowTests.swift */; };
 		158948D22D0E610E83A4433C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B75D49165A453E912E36DBFE /* Sparkle */; };
@@ -219,6 +221,8 @@
 /* Begin PBXFileReference section */
 		B15000000000000000000091 /* ../../App/Models/KnownClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/KnownClient.swift; sourceTree = "<group>"; };
 		B15000000000000000000093 /* KnownClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnownClientTests.swift; sourceTree = "<group>"; };
+		B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Views/ServiceActivationWarning.swift; sourceTree = "<group>"; };
+		B18000000000000000000003 /* ServiceActivationWarningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceActivationWarningTests.swift; sourceTree = "<group>"; };
 		B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/OnboardingFlow.swift; sourceTree = "<group>"; };
 		B15000000000000000000013 /* OnboardingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlowTests.swift; sourceTree = "<group>"; };
 		6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "imcp-serverTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -626,6 +630,8 @@
 				B0D1DEADBEEF00000000000B /* MCPInitializeCompatibilityTests.swift */,
 				B15000000000000000000091 /* ../../App/Models/KnownClient.swift */,
 				B15000000000000000000093 /* KnownClientTests.swift */,
+				B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */,
+				B18000000000000000000003 /* ServiceActivationWarningTests.swift */,
 				B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */,
 				B15000000000000000000013 /* OnboardingFlowTests.swift */,
 				B0D1DEADBEEF000000000005 /* MCPServiceLoop.swift */,
@@ -1119,6 +1125,8 @@
 				B0D1DEADBEEF00000000000C /* MCPInitializeCompatibilityTests.swift in Sources */,
 				B15000000000000000000092 /* ../../App/Models/KnownClient.swift in Sources */,
 				B15000000000000000000094 /* KnownClientTests.swift in Sources */,
+				B18000000000000000000002 /* ../../App/Views/ServiceActivationWarning.swift in Sources */,
+				B18000000000000000000004 /* ServiceActivationWarningTests.swift in Sources */,
 				B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */,
 				B15000000000000000000014 /* OnboardingFlowTests.swift in Sources */,
 				5EC5A1E70000000000000002 /* LocalSocket.swift in Sources */,

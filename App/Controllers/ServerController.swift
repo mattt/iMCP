@@ -450,8 +450,13 @@ final class ServerController: ObservableObject {
         Task { await networkManager.updateServiceBindings(self.currentServiceBindings) }
     }
 
+    /// Why each service last failed to turn on, by ``ServiceConfig/id``, with one failure per line.
+    /// Turning a service on or off again clears its entry.
+    @Published private(set) var activationErrors: [String: String] = [:]
+
     func setService(_ config: ServiceConfig, enabled: Bool) {
         objectWillChange.send()
+        activationErrors[config.id] = nil
         config.binding.wrappedValue = enabled
 
         Task {
@@ -468,6 +473,7 @@ final class ServerController: ObservableObject {
                 } catch {
                     self.objectWillChange.send()
                     config.binding.wrappedValue = false
+                    self.activationErrors[config.id] = error.localizedDescription
                 }
                 // Settings stays behind other windows after a permission prompt closes,
                 // so bring iMCP back to the front.
