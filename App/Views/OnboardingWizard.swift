@@ -82,7 +82,7 @@ struct OnboardingView: View {
             switch model.step {
             case .welcome: EmptyView()
             case .services: ServicesScreen(model: model, serverController: model.serverController)
-            case .connectApps: ConnectAppsScreen(model: model)
+            case .connectApps: ConnectAppsScreen(model: model, serverController: model.serverController)
             case .iPhone: IPhoneScreen(model: model)
             case .done: DoneScreen(model: model, serverController: model.serverController)
             }

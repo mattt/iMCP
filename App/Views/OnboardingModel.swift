@@ -114,6 +114,21 @@ final class OnboardingModel: ObservableObject {
 
     // MARK: Connect apps
 
+    /// The state of Claude Desktop's row in Connect Apps.
+    var claudeDesktopState: AppConnectionState {
+        connectionState(of: .claudeDesktop, isConfigured: ClaudeDesktop.isConfigured)
+    }
+
+    /// The state of Claude Code's row in Connect Apps.
+    var claudeCodeState: AppConnectionState { connectionState(of: .claudeCode, isConfigured: ClaudeCode.isConfigured) }
+
+    private func connectionState(of app: KnownClient, isConfigured: Bool) -> AppConnectionState {
+        AppConnectionState(
+            isConfigured: isConfigured,
+            hasConnected: AppConnectionState.hasConnected(app, names: serverController.connectedClientNames)
+        )
+    }
+
     func setUpClaudeDesktop() {
         ClaudeDesktop.showConfigurationPanel()
         appsRevision += 1

@@ -318,6 +318,22 @@ final class ServerController: ObservableObject {
     @AppStorage("voicemailEnabled") private var voicemailEnabled = false
     @AppStorage("weatherEnabled") private var weatherEnabled = false
 
+    /// Names that connected clients reported, kept so that the Setup Assistant can mark each app as connected.
+    @AppStorage("connectedClientNames") private var connectedClientNamesData = Data()
+
+    var connectedClientNames: [String] {
+        (try? JSONDecoder().decode([String].self, from: connectedClientNamesData)) ?? []
+    }
+
+    private func markConnected(clientName: String) {
+        objectWillChange.send()
+        var names = connectedClientNames
+        if !names.contains(clientName) {
+            names.append(clientName)
+            connectedClientNamesData = (try? JSONEncoder().encode(names)) ?? Data()
+        }
+    }
+
     // MARK: - Client Credentials
     private let credentials = ClientCredentialStore(storage: KeychainClientRecordStorage())
     /// The open connections that each credential or trusted signature let in or was issued to,
@@ -549,6 +565,9 @@ final class ServerController: ObservableObject {
         log.notice(
             "\(approved ? "Approving" : "Denying") \(entry.waiters.count) connection(s) for client: \(request.displayName)"
         )
+        if approved {
+            markConnected(clientName: request.record?.name ?? request.claimedName)
+        }
         for (_, waiter) in entry.waiters {
             approved ? waiter.approve(request.admission) : waiter.deny()
         }
@@ -724,6 +743,7 @@ final class ServerController: ObservableObject {
                 "Client \(record.displayName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
             )
             credentialSessions.add(connectionID, credentialID: record.id)
+            markConnected(clientName: record.name)
             approve(record.admission)
 
             // Notify the user on auto-approved connections.

@@ -226,6 +226,8 @@ struct ServicesScreen: View {
 
 struct ConnectAppsScreen: View {
     @ObservedObject var model: OnboardingModel
+    /// Observed so that a row shows Connected as soon as its app connects.
+    @ObservedObject var serverController: ServerController
 
     private static let logoSize: CGFloat = 32
 
@@ -267,7 +269,7 @@ struct ConnectAppsScreen: View {
                     logo: "ConnectorClaude",
                     name: "Claude Desktop",
                     detail: nil,
-                    isSetUp: ClaudeDesktop.isConfigured,
+                    state: model.claudeDesktopState,
                     id: "claudeDesktop",
                     buttonTitle: ClaudeDesktop.isConfigured ? "Set Up Again…" : "Set Up…",
                     action: model.setUpClaudeDesktop
@@ -277,7 +279,7 @@ struct ConnectAppsScreen: View {
                     logo: "ConnectorClaudeCode",
                     name: "Claude Code",
                     detail: nil,
-                    isSetUp: ClaudeCode.isConfigured,
+                    state: model.claudeCodeState,
                     id: "claudeCode",
                     buttonTitle: ClaudeCode.isConfigured ? "Set Up Again…" : "Set Up…",
                     action: model.setUpClaudeCode
@@ -290,7 +292,7 @@ struct ConnectAppsScreen: View {
                             logo: agent.logo,
                             name: agent.name,
                             detail: agent.steps(publicURL),
-                            isSetUp: nil,
+                            state: nil,
                             id: agent.id,
                             buttonTitle: "Copy URL",
                             action: { copyForOnboarding(publicURL) }
@@ -304,13 +306,13 @@ struct ConnectAppsScreen: View {
         }
     }
 
-    /// `isSetUp` is nil for an agent that connects from its own side, so there is nothing to check here.
+    /// `state` is nil for an agent that connects from its own side, so there is nothing to check here.
     private func appRow(
         symbol: String? = nil,
         logo: String? = nil,
         name: String,
         detail: String?,
-        isSetUp: Bool?,
+        state: AppConnectionState?,
         id: String,
         buttonTitle: String,
         action: @escaping () -> Void,
@@ -342,10 +344,15 @@ struct ConnectAppsScreen: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                } else if isSetUp == true {
-                    Label("Set up", systemImage: "checkmark.circle.fill")
+                } else if state == .connected {
+                    Label("Connected", systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.green)
+                } else if state == .setUp {
+                    // Set up but not connected yet, so it stays quieter than Connected.
+                    Label("Set up", systemImage: "checkmark.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("Not set up")
                         .font(.subheadline)
@@ -451,10 +458,7 @@ struct DoneScreen: View {
                     "\(model.servicesOn.count) \(model.servicesOn.count == 1 ? "service is" : "services are") on",
                     isDone: !model.servicesOn.isEmpty
                 )
-                summaryRow(
-                    progress.hasConnectedApp ? "Claude is set up on this Mac" : "No AI app is set up yet",
-                    isDone: progress.hasConnectedApp
-                )
+                summaryRow(appsSummary, isDone: progress.hasConnectedApp || !connectedApps.isEmpty)
                 summaryRow(
                     progress.hasPairedDevice ? "iPhone or iPad paired" : "No iPhone or iPad paired",
                     isDone: progress.hasPairedDevice
@@ -467,6 +471,24 @@ struct DoneScreen: View {
                 .buttonStyle(.link)
                 .font(.callout)
                 .accessibilityIdentifier("onboarding.restart")
+        }
+    }
+
+    /// The apps on this Mac that have connected, in the order Connect Apps lists them.
+    private var connectedApps: [String] {
+        [("Claude Desktop", model.claudeDesktopState), ("Claude Code", model.claudeCodeState)]
+            .filter { $0.1 == .connected }
+            .map(\.0)
+    }
+
+    /// Whether an app has connected, or is only set up.
+    private var appsSummary: String {
+        switch connectedApps.count {
+        case 0:
+            model.progress.hasConnectedApp
+                ? "Claude is set up on this Mac but hasn't connected yet" : "No AI app is set up yet"
+        case 1: "\(connectedApps[0]) is connected"
+        default: "\(connectedApps.joined(separator: " and ")) are connected"
         }
     }
 

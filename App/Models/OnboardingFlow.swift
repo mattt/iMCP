@@ -122,3 +122,39 @@ struct OnboardingNavigator: Equatable, Sendable {
         step = previous
     }
 }
+
+/// How far an app on this Mac is set up, for its row in Connect Apps and the summary on Done.
+enum AppConnectionState: Equatable, Sendable {
+    /// iMCP hasn't written its settings, and the app hasn't connected.
+    case notSetUp
+    /// iMCP wrote its settings, but the app hasn't connected yet.
+    case setUp
+    /// A client that matches the app has connected.
+    case connected
+
+    init(isConfigured: Bool, hasConnected: Bool) {
+        if hasConnected {
+            self = .connected
+        } else {
+            self = isConfigured ? .setUp : .notSetUp
+        }
+    }
+
+    /// The app on this Mac that a connected client's reported name belongs to, or nil for any other client.
+    ///
+    /// Clients reach iMCP here only through `imcp-server` on this Mac.
+    /// A client that reports a generic Claude name matches Claude Web in ``KnownClient``,
+    /// but Claude Web can't connect without remote access, so that name means Claude Desktop.
+    static func app(reportedName name: String) -> KnownClient? {
+        switch KnownClient.match(name: name) {
+        case .claudeCode?: .claudeCode
+        case .claudeDesktop?, .claudeAI?: .claudeDesktop
+        default: nil
+        }
+    }
+
+    /// Whether any of `names`, which connected clients reported, belongs to `app`.
+    static func hasConnected(_ app: KnownClient, names: [String]) -> Bool {
+        names.contains { Self.app(reportedName: $0) == app }
+    }
+}

@@ -79,3 +79,32 @@ final class OnboardingNavigatorTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.allCases.filter(\.isOptional), [.iPhone])
     }
 }
+
+final class AppConnectionStateTests: XCTestCase {
+    func testARowShowsConnectedOnlyAfterItsAppConnects() {
+        XCTAssertEqual(AppConnectionState(isConfigured: false, hasConnected: false), .notSetUp)
+        XCTAssertEqual(AppConnectionState(isConfigured: true, hasConnected: false), .setUp)
+        XCTAssertEqual(AppConnectionState(isConfigured: true, hasConnected: true), .connected)
+        XCTAssertEqual(
+            AppConnectionState(isConfigured: false, hasConnected: true),
+            .connected,
+            "an app that someone set up by hand still connects"
+        )
+    }
+
+    func testReportedNamesMatchTheAppsOnThisMac() {
+        XCTAssertEqual(AppConnectionState.app(reportedName: "Claude Desktop"), .claudeDesktop)
+        XCTAssertEqual(AppConnectionState.app(reportedName: "claude-ai"), .claudeDesktop)
+        XCTAssertEqual(AppConnectionState.app(reportedName: "Claude Code"), .claudeCode)
+        XCTAssertEqual(AppConnectionState.app(reportedName: "claude-code"), .claudeCode)
+        XCTAssertNil(AppConnectionState.app(reportedName: "Gemini CLI"), "Gemini has no row on this Mac")
+        XCTAssertNil(AppConnectionState.app(reportedName: "Some Other Tool"))
+    }
+
+    func testClaudeCodeConnectingDoesNotMarkClaudeDesktop() {
+        let names = ["Claude Code"]
+        XCTAssertTrue(AppConnectionState.hasConnected(.claudeCode, names: names))
+        XCTAssertFalse(AppConnectionState.hasConnected(.claudeDesktop, names: names))
+        XCTAssertFalse(AppConnectionState.hasConnected(.claudeDesktop, names: []))
+    }
+}
