@@ -425,10 +425,6 @@ struct DoneScreen: View {
             .padding(OnboardingSpacing.medium)
             .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
 
-            Caption(
-                "Settings has the approval mode, which decides when iMCP asks before an action runs. Right now: \(serverController.approvalMode.title)."
-            )
-
             Button("Go Through Setup Again") { model.reset(mode: .firstRun) }
                 .buttonStyle(.link)
                 .font(.callout)
