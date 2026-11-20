@@ -238,6 +238,16 @@ struct ConnectAppsScreen: View {
                     buttonTitle: ClaudeDesktop.isConfigured ? "Set Up Again…" : "Set Up…",
                     action: model.setUpClaudeDesktop
                 )
+                Divider().padding(.horizontal, OnboardingSpacing.medium)
+                appRow(
+                    logo: "ConnectorClaudeCode",
+                    name: "Claude Code",
+                    detail: nil,
+                    isSetUp: ClaudeCode.isConfigured,
+                    id: "claudeCode",
+                    buttonTitle: ClaudeCode.isConfigured ? "Set Up Again…" : "Set Up…",
+                    action: model.setUpClaudeCode
+                )
                 // The apps in the cloud need a public address, so their rows show only when there is one.
                 if let publicURL {
                     ForEach(Self.cloudAgents, id: \.id) { agent in

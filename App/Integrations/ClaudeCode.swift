@@ -12,6 +12,11 @@ private let configBookmarkKey = "me.mattt.iMCP.claudeCodeConfigBookmark"
 /// so it edits the file that the person lets it open.
 /// iMCP trusts Claude Code by its code signature, so it writes no credential.
 enum ClaudeCode {
+    /// Whether the person has let iMCP edit Claude Code's settings file, which setup does.
+    static var isConfigured: Bool {
+        UserDefaults.standard.data(forKey: configBookmarkKey) != nil
+    }
+
     enum Error: LocalizedError {
         case noFileSelected
 

@@ -17,7 +17,7 @@ enum OnboardingStep: String, Equatable, Sendable, CaseIterable {
     case welcome
     /// Which services AI apps can reach.
     case services
-    /// Adding iMCP to Claude Desktop.
+    /// Adding iMCP to Claude Desktop and Claude Code.
     case connectApps
     /// Optional: pairing an iPhone or iPad.
     case iPhone

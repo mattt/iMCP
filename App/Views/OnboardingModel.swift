@@ -20,7 +20,7 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var pairingCode: MobilePairingCode?
     @Published private(set) var pairingExpires: Date?
     @Published private(set) var pairingError: String?
-    /// Re-read after Claude Desktop is set up.
+    /// Re-read after Claude Desktop or Claude Code is set up.
     @Published private(set) var appsRevision = 0
 
     private var pairedAtStart: Set<String> = []
@@ -54,7 +54,7 @@ final class OnboardingModel: ObservableObject {
             hasServices: serverController.computedServiceConfigs.contains {
                 $0.name != "Maps" && $0.name != "Utilities" && $0.binding.wrappedValue
             },
-            hasConnectedApp: ClaudeDesktop.isConfigured,
+            hasConnectedApp: ClaudeDesktop.isConfigured || ClaudeCode.isConfigured,
             hasPairedDevice: !pairedDevices.isEmpty
         )
     }
@@ -116,6 +116,11 @@ final class OnboardingModel: ObservableObject {
 
     func setUpClaudeDesktop() {
         ClaudeDesktop.showConfigurationPanel()
+        appsRevision += 1
+    }
+
+    func setUpClaudeCode() {
+        ClaudeCode.showConfigurationPanel()
         appsRevision += 1
     }
 
