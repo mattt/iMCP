@@ -20,6 +20,8 @@ enum OnboardingStep: String, Equatable, Sendable, CaseIterable {
     case connectApps
     /// Optional: pairing an iPhone or iPad.
     case iPhone
+    /// The sample question and the answer it gets. Nothing to set up, so it never blocks Continue.
+    case tryIt
     case done
 
     /// Steps a person can skip without changing anything.
@@ -35,7 +37,7 @@ struct OnboardingProgress: Equatable, Sendable {
 
     func isComplete(_ step: OnboardingStep) -> Bool {
         switch step {
-        case .welcome, .done: return true
+        case .welcome, .tryIt, .done: return true
         case .services: return hasServices
         case .connectApps: return hasConnectedApp
         case .iPhone: return hasPairedDevice
@@ -47,7 +49,7 @@ struct OnboardingProgress: Equatable, Sendable {
 /// person who skipped a step never lands on it by going back.
 struct OnboardingNavigator: Equatable, Sendable {
     /// The guided screens after the Welcome, in order.
-    static let guidedSteps: [OnboardingStep] = [.services, .connectApps, .iPhone, .done]
+    static let guidedSteps: [OnboardingStep] = [.services, .connectApps, .iPhone, .tryIt, .done]
 
     let mode: OnboardingMode
     private(set) var step: OnboardingStep
@@ -85,7 +87,8 @@ struct OnboardingNavigator: Equatable, Sendable {
         case .welcome: return .services
         case .services: return .connectApps
         case .connectApps: return .iPhone
-        case .iPhone: return .done
+        case .iPhone: return .tryIt
+        case .tryIt: return .done
         case .done: return .done
         }
     }
@@ -105,8 +108,8 @@ struct OnboardingNavigator: Equatable, Sendable {
         step = next
     }
 
-    /// Jump to a step the flow reaches on its own, such as Done after a
-    /// phone pairs.
+    /// Jump to a step directly, as the debug snapshots do.
+    /// Showing Done clears the history, so Back can't leave it.
     mutating func show(_ target: OnboardingStep) {
         guard target != step else { return }
         if target == .done {
@@ -159,7 +162,7 @@ enum AppConnectionState: Equatable, Sendable {
     }
 }
 
-/// What the Done step suggests trying, chosen from the services that are on.
+/// The question that the Try It step asks, and the examples on Done, chosen from the services that are on.
 enum OnboardingSuggestions {
     /// A request that several services answer together.
     struct Example: Equatable, Sendable {
@@ -192,18 +195,6 @@ enum OnboardingSuggestions {
     /// #316's test prompt, which asks about the weather only when the Weather service is on.
     static func samplePrompt(includesWeather: Bool) -> String {
         includesWeather ? "Where am I right now, and what's the weather there?" : "Where am I right now?"
-    }
-
-    /// The prompt to try first: #316's prompt when Location is on,
-    /// otherwise one for the first of Calendar, Reminders, and Maps that is on, or nil.
-    static func prompt(servicesOn: Set<String>) -> String? {
-        if servicesOn.contains("Location") {
-            return samplePrompt(includesWeather: servicesOn.contains("Weather"))
-        }
-        if servicesOn.contains("Calendar") { return "What's on my calendar today?" }
-        if servicesOn.contains("Reminders") { return "Which of my reminders are due this week?" }
-        if servicesOn.contains("Maps") { return "How long does it take to drive from Boston to New York?" }
-        return nil
     }
 
     /// The examples whose services are all on.

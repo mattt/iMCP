@@ -1,10 +1,10 @@
 import XCTest
 
 final class OnboardingNavigatorTests: XCTestCase {
-    func testFirstRunHasASingleWelcomeThenFourDots() {
+    func testFirstRunHasASingleWelcomeThenFiveDots() {
         var nav = OnboardingNavigator(mode: .firstRun, progress: OnboardingProgress())
         XCTAssertEqual(nav.step, .welcome)
-        XCTAssertEqual(nav.pageSteps, [.services, .connectApps, .iPhone, .done])
+        XCTAssertEqual(nav.pageSteps, [.services, .connectApps, .iPhone, .tryIt, .done])
         XCTAssertNil(nav.pageIndex, "the Welcome keeps its own layout without dots")
         XCTAssertFalse(nav.canGoBack, "Welcome closes with Not Now")
         nav.advance()
@@ -16,11 +16,11 @@ final class OnboardingNavigatorTests: XCTestCase {
     func testContinueWalksTheStepsInOrder() {
         var nav = OnboardingNavigator(mode: .firstRun, progress: OnboardingProgress())
         var seen: [OnboardingStep] = [nav.step]
-        for _ in 0 ..< 4 {
+        for _ in 0 ..< 5 {
             nav.advance()
             seen.append(nav.step)
         }
-        XCTAssertEqual(seen, [.welcome, .services, .connectApps, .iPhone, .done])
+        XCTAssertEqual(seen, [.welcome, .services, .connectApps, .iPhone, .tryIt, .done])
         nav.advance()
         XCTAssertEqual(nav.step, .done, "Done is the end")
     }
@@ -47,7 +47,7 @@ final class OnboardingNavigatorTests: XCTestCase {
         let nav = OnboardingNavigator(mode: .finishSetup, progress: progress)
         XCTAssertEqual(nav.step, .connectApps)
         XCTAssertFalse(nav.canGoBack, "Set Up iMCP does not replay the welcome")
-        XCTAssertEqual(nav.pageSteps, [.connectApps, .iPhone, .done])
+        XCTAssertEqual(nav.pageSteps, [.connectApps, .iPhone, .tryIt, .done])
         XCTAssertEqual(nav.pageIndex, 0)
     }
 
@@ -73,6 +73,12 @@ final class OnboardingNavigatorTests: XCTestCase {
         nav.show(.done)
         XCTAssertEqual(nav.step, .done)
         XCTAssertFalse(nav.canGoBack, "Done ends the flow, as in Ping Warden")
+    }
+
+    func testTryItIsAlwaysCompleteSoSetUpIMCPSkipsIt() {
+        let progress = OnboardingProgress(hasServices: true, hasConnectedApp: true, hasPairedDevice: true)
+        XCTAssertTrue(progress.isComplete(.tryIt))
+        XCTAssertEqual(OnboardingNavigator(mode: .finishSetup, progress: progress).step, .done)
     }
 
     func testOnlyIPhoneIsOptional() {
@@ -110,28 +116,12 @@ final class AppConnectionStateTests: XCTestCase {
 }
 
 final class OnboardingSuggestionsTests: XCTestCase {
-    func testLocationGetsTheSamplePromptWithWeatherOnlyWhenItIsOn() {
-        XCTAssertEqual(OnboardingSuggestions.prompt(servicesOn: ["Location", "Maps"]), "Where am I right now?")
+    func testTheSamplePromptAsksAboutTheWeatherOnlyWhenItIsOn() {
+        XCTAssertEqual(OnboardingSuggestions.samplePrompt(includesWeather: false), "Where am I right now?")
         XCTAssertEqual(
-            OnboardingSuggestions.prompt(servicesOn: ["Location", "Weather"]),
+            OnboardingSuggestions.samplePrompt(includesWeather: true),
             "Where am I right now, and what's the weather there?"
         )
-    }
-
-    func testWithoutLocationThePromptFitsAServiceThatIsOn() {
-        XCTAssertEqual(
-            OnboardingSuggestions.prompt(servicesOn: ["Calendar", "Reminders", "Maps"]),
-            "What's on my calendar today?"
-        )
-        XCTAssertEqual(
-            OnboardingSuggestions.prompt(servicesOn: ["Reminders"]),
-            "Which of my reminders are due this week?"
-        )
-        XCTAssertEqual(
-            OnboardingSuggestions.prompt(servicesOn: ["Maps", "Utilities"]),
-            "How long does it take to drive from Boston to New York?"
-        )
-        XCTAssertNil(OnboardingSuggestions.prompt(servicesOn: ["Utilities", "Music"]))
     }
 
     func testAnExampleShowsOnlyWhenEveryServiceItNamesIsOn() {

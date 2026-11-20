@@ -56,6 +56,7 @@ struct OnboardingView: View {
             case .services: ServicesScreen(model: model, serverController: model.serverController)
             case .connectApps: ConnectAppsScreen(model: model, serverController: model.serverController)
             case .iPhone: IPhoneScreen(model: model)
+            case .tryIt: TryItScreen(serverController: model.serverController)
             case .done: DoneScreen(model: model, serverController: model.serverController)
             }
         }
@@ -105,7 +106,7 @@ struct OnboardingView: View {
             Button("Done") { model.closeTapped() }
                 .onboardingPrimary()
                 .accessibilityIdentifier("onboarding.done")
-        case .services:
+        case .services, .tryIt:
             Button("Continue") { model.continueTapped() }
                 .onboardingPrimary()
                 .accessibilityIdentifier("onboarding.continue")

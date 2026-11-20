@@ -177,7 +177,7 @@ final class OnboardingModel: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 await self.refreshDevices()
                 if self.step == .iPhone, !Set(self.pairedDevices.map(\.id)).subtracting(self.pairedAtStart).isEmpty {
-                    self.navigator.show(.done)
+                    self.navigator.advance()
                     self.pollTask = nil
                     return
                 }

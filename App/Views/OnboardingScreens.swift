@@ -391,6 +391,228 @@ struct IPhoneScreen: View {
     }
 }
 
+// MARK: - Try it
+
+/// The sample question, with a button that copies it, and the answer that an AI app gives, as in #316's wizard.
+struct TryItScreen: View {
+    @ObservedObject var serverController: ServerController
+    /// Whether macOS lets iMCP use the location, checked when the step appears and when Location changes.
+    @State private var isLocationAuthorized = false
+
+    private func isOn(_ name: String) -> Bool {
+        serverController.computedServiceConfigs.first { $0.name == name }?.binding.wrappedValue == true
+    }
+
+    var body: some View {
+        let isLocationOn = isOn("Location")
+        let includesWeather = isOn("Weather")
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
+            ScreenTitle(title: "Try it", subtitle: "Ask your AI app where you are. It answers from your Mac.")
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("This is what the test looks like in your app:")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy Prompt") {
+                        copyForOnboarding(OnboardingSuggestions.samplePrompt(includesWeather: includesWeather))
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("onboarding.copyPrompt")
+                }
+
+                FakeConversation(
+                    lookupEnabled: isLocationOn && isLocationAuthorized,
+                    includesWeather: includesWeather
+                )
+            }
+        }
+        .task(id: isLocationOn) {
+            let location = serverController.computedServiceConfigs.first { $0.name == "Location" }
+            isLocationAuthorized = await location?.isActivated ?? false
+        }
+    }
+}
+
+/// What the fake reply says, from a real lookup or from the Portland example.
+private struct SampleResult {
+    let place: String
+    let city: String
+    let weather: String
+    /// The Portland text, which the conversation marks as a sample.
+    var isExample = false
+
+    static let portland = SampleResult(
+        place: "Portland, Oregon",
+        city: "Portland",
+        weather: "54°F and cloudy",
+        isExample: true
+    )
+}
+
+/// A short fake chat that shows the test, with iMCP's tool use visible in the reply.
+///
+/// The parts appear in sequence: the user message, each tool call working, each result, then the answer.
+/// The whole sequence takes about two seconds, it never blocks Continue,
+/// and with Reduce Motion on, every part is visible at once with its result.
+///
+/// When the Location service is on and allowed, the place comes from iMCP's own
+/// Location service, and the weather from its Weather service when that is on too,
+/// with a four-second limit.
+/// The conversation asks about the weather only when the Weather service is on.
+/// The wizard only shows the result and stores nothing.
+/// Any failure, a slow answer, or a service that is off gives the Portland text,
+/// marked as a sample.
+private struct FakeConversation: View {
+    let lookupEnabled: Bool
+    let includesWeather: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Stages 1 to 6: user message, first tool working, its result, second tool working, its result, answer.
+    @State private var shownParts = 0
+    @State private var sample = SampleResult.portland
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if shownParts >= 1 {
+                HStack {
+                    Spacer(minLength: 60)
+                    Text(OnboardingSuggestions.samplePrompt(includesWeather: includesWeather))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.white)
+                }
+                .transition(.opacity)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                if shownParts >= 2 {
+                    ToolUseRow(
+                        tool: "location_current",
+                        result: shownParts >= 3 ? "Current location: \(sample.place)" : nil
+                    )
+                    .transition(.opacity)
+                }
+                if includesWeather && shownParts >= 4 {
+                    ToolUseRow(
+                        tool: "weather_current",
+                        result: shownParts >= 5 ? "Weather there: \(sample.weather)" : nil
+                    )
+                    .transition(.opacity)
+                }
+                if shownParts >= 6 {
+                    Text(
+                        includesWeather
+                            ? "You are in \(sample.city). It is \(sample.weather) there right now."
+                            : "You are in \(sample.place)."
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                }
+            }
+            .padding(12)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if shownParts >= 6 && sample.isExample {
+                Label(
+                    "This is a sample answer. iMCP did not look up your location this time.",
+                    systemImage: "info.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(
+                "Your app shows its own tool names. What matters is that it answers from your Mac, without asking for your address."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .animation(.easeIn(duration: 0.25), value: shownParts)
+        // Start again when a service turns on or off, so that the test matches it.
+        .task(id: [lookupEnabled, includesWeather]) {
+            sample = .portland
+            if reduceMotion {
+                if lookupEnabled { sample = await Self.lookup(includesWeather: includesWeather) }
+                shownParts = 6
+                return
+            }
+            shownParts = 1
+            try? await Task.sleep(for: .milliseconds(300))
+            shownParts = 2
+            if lookupEnabled { sample = await Self.lookup(includesWeather: includesWeather) }
+            shownParts = 3
+            if includesWeather {
+                try? await Task.sleep(for: .milliseconds(300))
+                shownParts = 4
+                try? await Task.sleep(for: .milliseconds(400))
+                shownParts = 5
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            shownParts = 6
+        }
+    }
+
+    /// The current place, and the weather when `includesWeather` is true, from iMCP's services,
+    /// or Portland after four seconds or on any error.
+    private static func lookup(includesWeather: Bool) async -> SampleResult {
+        let result = await OnboardingLookup.result(within: .seconds(4)) {
+            let place = try await LocationService.shared.currentPlace()
+            guard includesWeather else {
+                return SampleResult(place: place.displayName, city: place.city, weather: "")
+            }
+            let conditions = try await WeatherService.shared.currentConditions(at: place.coordinate)
+            let temperature = conditions.temperature.formatted(
+                .measurement(width: .abbreviated, usage: .weather)
+            )
+            let condition = conditions.condition
+            let lowered = condition.prefix(1).lowercased() + condition.dropFirst()
+            return SampleResult(
+                place: place.displayName,
+                city: place.city,
+                weather: "\(temperature) and \(lowered)"
+            )
+        }
+        return result ?? .portland
+    }
+}
+
+/// One visible tool call in the fake reply, working first and then showing its result.
+private struct ToolUseRow: View {
+    let tool: String
+    /// The result text, or nil while the call is still working.
+    let result: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "wrench.and.screwdriver.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Text(tool).font(.caption.monospaced()).fontWeight(.medium)
+            if let result {
+                Text(result).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Working")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary, in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(result.map { "Tool \(tool): \($0)" } ?? "Tool \(tool), working")
+    }
+}
+
 // MARK: - Done
 
 struct DoneScreen: View {
@@ -399,14 +621,12 @@ struct DoneScreen: View {
 
     var body: some View {
         let progress = model.progress
-        let servicesOn = Set(model.servicesOn.map(\.name))
-        let prompt = OnboardingSuggestions.prompt(servicesOn: servicesOn)
-        let examples = OnboardingSuggestions.examples(servicesOn: servicesOn)
-        let hasSuggestions = prompt != nil || !examples.isEmpty
-        // With something to try, the screen leaves out the large check mark and uses tighter gaps,
-        // so that it stays about as tall as the other steps instead of scrolling.
-        VStack(alignment: .leading, spacing: hasSuggestions ? OnboardingSpacing.medium : OnboardingSpacing.large) {
-            if !hasSuggestions {
+        let examples = OnboardingSuggestions.examples(servicesOn: Set(model.servicesOn.map(\.name)))
+        let hasExamples = !examples.isEmpty
+        // With examples, the screen leaves out the large check mark and uses tighter gaps,
+        // so that it fits the window without scrolling.
+        VStack(alignment: .leading, spacing: hasExamples ? OnboardingSpacing.medium : OnboardingSpacing.large) {
+            if !hasExamples {
                 DrawnStatusMark(kind: .success)
             }
             ScreenTitle(
@@ -428,8 +648,8 @@ struct DoneScreen: View {
             }
             .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
 
-            if hasSuggestions {
-                suggestions(prompt: prompt, examples: examples)
+            if hasExamples {
+                examplesCard(examples)
             }
 
             Button("Go Through Setup Again") { model.reset(mode: .firstRun) }
@@ -439,27 +659,9 @@ struct DoneScreen: View {
         }
     }
 
-    /// A prompt to try in an AI app, with a button that copies it,
-    /// then the examples of what the services that are on can do together.
-    private func suggestions(prompt: String?, examples: [OnboardingSuggestions.Example]) -> some View {
+    /// The examples of what the services that are on can do together.
+    private func examplesCard(_ examples: [OnboardingSuggestions.Example]) -> some View {
         VStack(alignment: .leading, spacing: OnboardingSpacing.small) {
-            if let prompt {
-                HStack(alignment: .center, spacing: OnboardingSpacing.small) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Try asking your AI app")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(prompt)
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Copy Prompt") { copyForOnboarding(prompt) }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("onboarding.copyPrompt")
-                }
-            }
             ForEach(examples, id: \.prompt) { example in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(example.prompt)
