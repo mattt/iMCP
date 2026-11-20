@@ -1,8 +1,3 @@
-// Copyright (c) 2025-2026 Oliver Ames. All rights reserved.
-// Licensed under the MIT License.
-
-// Adapted from Ping Warden's onboarding (Core/OnboardingFlow.swift).
-
 import Foundation
 
 // Decisions for the setup window: which screen comes next and what Back does.

@@ -1,8 +1,3 @@
-// Copyright (c) 2025-2026 Oliver Ames. All rights reserved.
-// Licensed under the MIT License.
-
-// Adapted from Ping Warden's onboarding (OnboardingView.swift).
-
 import SwiftUI
 
 // MARK: - Layout scale
