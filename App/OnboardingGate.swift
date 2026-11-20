@@ -57,6 +57,14 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             close: { [weak self] in self?.close() },
             openSettings: {
                 NSApp.activate(ignoringOtherApps: true)
+                // Send the action that opens the app's Settings window to the first object in the responder chain
+                // that handles it.
+                // The `showSettingsWindow:` selector is not public API.
+                // This closure runs in an AppKit window controller, outside any SwiftUI view,
+                // so it can't use the `openSettings` environment action that `App.swift` and `ContentView.swift` use.
+                // If a future macOS drops the selector, no object handles the action and `sendAction` returns `false`.
+                // This code ignores that result and has no fallback,
+                // so Open Settings then closes the setup window and opens nothing.
                 NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             }
         )
