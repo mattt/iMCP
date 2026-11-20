@@ -96,7 +96,14 @@ struct App: SwiftUI.App {
         Settings {
             SettingsView(
                 model: serverController,
-                isMenuBarExtraInserted: appDelegate.isMenuBarExtraInserted
+                isMenuBarExtraInserted: appDelegate.isMenuBarExtraInserted,
+                openSetupAssistant: {
+                    OnboardingWindowController.shared.present(
+                        serverController: serverController,
+                        isEnabled: $isEnabled,
+                        mode: .finishSetup
+                    )
+                }
             )
         }
 

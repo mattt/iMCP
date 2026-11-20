@@ -182,7 +182,7 @@
         private static func settings(_ name: String, pane: SettingsPane, title: String) -> Capture {
             Capture(name: name) { model in
                 model.defaults.register(defaults: ["settingsPane": pane.rawValue])
-                let view = SettingsView(model: model, isMenuBarExtraInserted: true)
+                let view = SettingsView(model: model, isMenuBarExtraInserted: true, openSetupAssistant: {})
                     .defaultAppStorage(model.defaults)
                 let controller = NSHostingController(rootView: view)
                 controller.sceneBridgingOptions = [.toolbars]

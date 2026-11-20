@@ -5,10 +5,9 @@ import Foundation
 
 /// Why the setup window opened.
 enum OnboardingMode: Equatable, Sendable {
-    /// The automatic first-run introduction, or Set Up iMCP before the
-    /// introduction was ever seen.
+    /// The automatic first-run introduction, or Go Through Setup Again on the last step.
     case firstRun
-    /// Set Up iMCP from the menu or Settings. Resumes at the first incomplete
+    /// "Set Up iMCP…" from the menu or Settings. Resumes at the first incomplete
     /// step rather than replaying the introduction.
     case finishSetup
 }

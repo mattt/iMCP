@@ -39,11 +39,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         self.init(window: nil)
     }
 
-    /// Opens the setup window for `serverController` and `isEnabled`.
-    /// The first time it is the introduction; after that it resumes at the first step that is not done.
-    func present(serverController: ServerController, isEnabled: Binding<Bool>) {
+    /// Opens the setup window for `serverController` and `isEnabled` in `mode`.
+    /// Without a mode, it is the introduction the first time; after that it resumes at the first step that is not done.
+    /// If the window is already open, it starts over in that mode and comes to the front.
+    func present(serverController: ServerController, isEnabled: Binding<Bool>, mode: OnboardingMode? = nil) {
         let hasSeen = UserDefaults.standard.bool(forKey: OnboardingGate.seenDefaultsKey)
-        let mode: OnboardingMode = hasSeen ? .finishSetup : .firstRun
+        let mode = mode ?? (hasSeen ? .finishSetup : .firstRun)
 
         if let window, let model {
             model.reset(mode: mode)
