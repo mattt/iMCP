@@ -332,8 +332,7 @@ struct IPhoneScreen: View {
         VStack(spacing: OnboardingSpacing.large) {
             ScreenTitle(
                 title: "Pair your iPhone or iPad",
-                subtitle:
-                    "The iMCP app shares Health and Alarms, shows every tool call, and lets you approve requests from your phone."
+                subtitle: "The iMCP app shares Health and Alarms from your iPhone or iPad with AI apps on this Mac."
             )
 
             VStack(spacing: OnboardingSpacing.medium) {
