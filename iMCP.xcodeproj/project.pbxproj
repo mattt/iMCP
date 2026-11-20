@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		B15000000000000000000092 /* ../../App/Models/KnownClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000091 /* ../../App/Models/KnownClient.swift */; };
 		B15000000000000000000094 /* KnownClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000093 /* KnownClientTests.swift */; };
+		B19000000000000000000002 /* ../../App/Models/OnboardingLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19000000000000000000001 /* ../../App/Models/OnboardingLookup.swift */; };
+		B19000000000000000000004 /* OnboardingLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19000000000000000000003 /* OnboardingLookupTests.swift */; };
 		B18000000000000000000002 /* ../../App/Views/ServiceActivationWarning.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */; };
 		B18000000000000000000004 /* ServiceActivationWarningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B18000000000000000000003 /* ServiceActivationWarningTests.swift */; };
 		B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */; };
@@ -221,6 +223,8 @@
 /* Begin PBXFileReference section */
 		B15000000000000000000091 /* ../../App/Models/KnownClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/KnownClient.swift; sourceTree = "<group>"; };
 		B15000000000000000000093 /* KnownClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnownClientTests.swift; sourceTree = "<group>"; };
+		B19000000000000000000001 /* ../../App/Models/OnboardingLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/OnboardingLookup.swift; sourceTree = "<group>"; };
+		B19000000000000000000003 /* OnboardingLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingLookupTests.swift; sourceTree = "<group>"; };
 		B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Views/ServiceActivationWarning.swift; sourceTree = "<group>"; };
 		B18000000000000000000003 /* ServiceActivationWarningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceActivationWarningTests.swift; sourceTree = "<group>"; };
 		B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/OnboardingFlow.swift; sourceTree = "<group>"; };
@@ -630,6 +634,8 @@
 				B0D1DEADBEEF00000000000B /* MCPInitializeCompatibilityTests.swift */,
 				B15000000000000000000091 /* ../../App/Models/KnownClient.swift */,
 				B15000000000000000000093 /* KnownClientTests.swift */,
+				B19000000000000000000001 /* ../../App/Models/OnboardingLookup.swift */,
+				B19000000000000000000003 /* OnboardingLookupTests.swift */,
 				B18000000000000000000001 /* ../../App/Views/ServiceActivationWarning.swift */,
 				B18000000000000000000003 /* ServiceActivationWarningTests.swift */,
 				B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */,
@@ -1125,6 +1131,8 @@
 				B0D1DEADBEEF00000000000C /* MCPInitializeCompatibilityTests.swift in Sources */,
 				B15000000000000000000092 /* ../../App/Models/KnownClient.swift in Sources */,
 				B15000000000000000000094 /* KnownClientTests.swift in Sources */,
+				B19000000000000000000002 /* ../../App/Models/OnboardingLookup.swift in Sources */,
+				B19000000000000000000004 /* OnboardingLookupTests.swift in Sources */,
 				B18000000000000000000002 /* ../../App/Views/ServiceActivationWarning.swift in Sources */,
 				B18000000000000000000004 /* ServiceActivationWarningTests.swift in Sources */,
 				B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */,
