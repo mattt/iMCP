@@ -158,3 +158,56 @@ enum AppConnectionState: Equatable, Sendable {
         names.contains { Self.app(reportedName: $0) == app }
     }
 }
+
+/// What the Done step suggests trying, chosen from the services that are on.
+enum OnboardingSuggestions {
+    /// A request that several services answer together.
+    struct Example: Equatable, Sendable {
+        let prompt: String
+        let detail: String
+        /// The names of the services that the example needs, as ``ServiceConfig/name`` gives them.
+        let services: Set<String>
+    }
+
+    /// The examples from #316's "What's possible" step.
+    static let examples: [Example] = [
+        Example(
+            prompt: "What’s on my calendar tomorrow, and when do I need to leave?",
+            detail:
+                "Calendar gives the events, Location and Maps give the travel time, and Weather gives the conditions.",
+            services: ["Calendar", "Location", "Maps", "Weather"]
+        ),
+        Example(
+            prompt: "Find Maya's number and open an email draft about Friday.",
+            detail: "Contacts finds the person, Calendar checks Friday, and Mail opens the draft for you to send.",
+            services: ["Contacts", "Calendar", "Mail"]
+        ),
+        Example(
+            prompt: "Summarize what I missed this morning.",
+            detail: "Mail, Messages, Reminders, and Notes each hold part of the morning, and the app joins them.",
+            services: ["Mail", "Messages", "Reminders", "Notes"]
+        ),
+    ]
+
+    /// #316's test prompt, which asks about the weather only when the Weather service is on.
+    static func samplePrompt(includesWeather: Bool) -> String {
+        includesWeather ? "Where am I right now, and what's the weather there?" : "Where am I right now?"
+    }
+
+    /// The prompt to try first: #316's prompt when Location is on,
+    /// otherwise one for the first of Calendar, Reminders, and Maps that is on, or nil.
+    static func prompt(servicesOn: Set<String>) -> String? {
+        if servicesOn.contains("Location") {
+            return samplePrompt(includesWeather: servicesOn.contains("Weather"))
+        }
+        if servicesOn.contains("Calendar") { return "What's on my calendar today?" }
+        if servicesOn.contains("Reminders") { return "Which of my reminders are due this week?" }
+        if servicesOn.contains("Maps") { return "How long does it take to drive from Boston to New York?" }
+        return nil
+    }
+
+    /// The examples whose services are all on.
+    static func examples(servicesOn: Set<String>) -> [Example] {
+        examples.filter { $0.services.isSubset(of: servicesOn) }
+    }
+}

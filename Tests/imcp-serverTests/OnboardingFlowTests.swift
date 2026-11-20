@@ -108,3 +108,47 @@ final class AppConnectionStateTests: XCTestCase {
         XCTAssertFalse(AppConnectionState.hasConnected(.claudeDesktop, names: []))
     }
 }
+
+final class OnboardingSuggestionsTests: XCTestCase {
+    func testLocationGetsTheSamplePromptWithWeatherOnlyWhenItIsOn() {
+        XCTAssertEqual(OnboardingSuggestions.prompt(servicesOn: ["Location", "Maps"]), "Where am I right now?")
+        XCTAssertEqual(
+            OnboardingSuggestions.prompt(servicesOn: ["Location", "Weather"]),
+            "Where am I right now, and what's the weather there?"
+        )
+    }
+
+    func testWithoutLocationThePromptFitsAServiceThatIsOn() {
+        XCTAssertEqual(
+            OnboardingSuggestions.prompt(servicesOn: ["Calendar", "Reminders", "Maps"]),
+            "What's on my calendar today?"
+        )
+        XCTAssertEqual(
+            OnboardingSuggestions.prompt(servicesOn: ["Reminders"]),
+            "Which of my reminders are due this week?"
+        )
+        XCTAssertEqual(
+            OnboardingSuggestions.prompt(servicesOn: ["Maps", "Utilities"]),
+            "How long does it take to drive from Boston to New York?"
+        )
+        XCTAssertNil(OnboardingSuggestions.prompt(servicesOn: ["Utilities", "Music"]))
+    }
+
+    func testAnExampleShowsOnlyWhenEveryServiceItNamesIsOn() {
+        XCTAssertEqual(OnboardingSuggestions.examples(servicesOn: []), [])
+        XCTAssertEqual(
+            OnboardingSuggestions.examples(servicesOn: ["Contacts", "Calendar", "Mail"]).map(\.prompt),
+            ["Find Maya's number and open an email draft about Friday."]
+        )
+        XCTAssertEqual(
+            OnboardingSuggestions.examples(servicesOn: ["Calendar", "Location", "Maps", "Mail", "Messages", "Notes"])
+                .count,
+            0,
+            "the first needs Weather, the second Contacts, and the third Reminders"
+        )
+        let all: Set<String> = [
+            "Calendar", "Contacts", "Location", "Mail", "Maps", "Messages", "Notes", "Reminders", "Weather",
+        ]
+        XCTAssertEqual(OnboardingSuggestions.examples(servicesOn: all), OnboardingSuggestions.examples)
+    }
+}

@@ -445,8 +445,16 @@ struct DoneScreen: View {
 
     var body: some View {
         let progress = model.progress
-        VStack(spacing: OnboardingSpacing.large) {
-            DrawnStatusMark(kind: .success)
+        let servicesOn = Set(model.servicesOn.map(\.name))
+        let prompt = OnboardingSuggestions.prompt(servicesOn: servicesOn)
+        let examples = OnboardingSuggestions.examples(servicesOn: servicesOn)
+        let hasSuggestions = prompt != nil || !examples.isEmpty
+        // With something to try, the screen leaves out the large check mark and uses tighter gaps,
+        // so that it stays about as tall as the other steps instead of scrolling.
+        VStack(spacing: hasSuggestions ? OnboardingSpacing.medium : OnboardingSpacing.large) {
+            if !hasSuggestions {
+                DrawnStatusMark(kind: .success)
+            }
             ScreenTitle(
                 title: "iMCP is ready",
                 subtitle: "Your AI apps can use what you turned on. iMCP lives in the menu bar.",
@@ -464,14 +472,57 @@ struct DoneScreen: View {
                     isDone: progress.hasPairedDevice
                 )
             }
-            .padding(OnboardingSpacing.medium)
+            .padding(.horizontal, OnboardingSpacing.medium)
             .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
+
+            if hasSuggestions {
+                suggestions(prompt: prompt, examples: examples)
+            }
 
             Button("Go Through Setup Again") { model.reset(mode: .firstRun) }
                 .buttonStyle(.link)
                 .font(.callout)
                 .accessibilityIdentifier("onboarding.restart")
         }
+    }
+
+    /// A prompt to try in an AI app, with a button that copies it,
+    /// then the examples of what the services that are on can do together.
+    private func suggestions(prompt: String?, examples: [OnboardingSuggestions.Example]) -> some View {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.small) {
+            if let prompt {
+                HStack(alignment: .center, spacing: OnboardingSpacing.small) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Try asking your AI app")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(prompt)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Copy Prompt") { copyForOnboarding(prompt) }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("onboarding.copyPrompt")
+                }
+            }
+            ForEach(examples, id: \.prompt) { example in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(example.prompt)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(example.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: OnboardingSpacing.column)
     }
 
     /// The apps on this Mac that have connected, in the order Connect Apps lists them.
