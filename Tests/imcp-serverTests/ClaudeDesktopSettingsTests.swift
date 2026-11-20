@@ -49,6 +49,37 @@ final class ClaudeDesktopSettingsTests: XCTestCase {
         XCTAssertEqual(saved, try JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary)
     }
 
+    func testClaudeCodeSettingsKeepTheirOtherSettings() throws {
+        let original = """
+            {
+              "numStartups": 7,
+              "projects": {"/fixture": {"allowedTools": []}},
+              "mcpServers": {
+                "other": {"command": "x"},
+                "iMCP": {"type": "stdio", "command": "previous", "args": [], "env": {}}
+              }
+            }
+            """
+        try Data(original.utf8).write(to: url)
+        try ClaudeDesktopSettings.update(at: url, command: "/fixture/imcp-server", client: "Claude Code")
+
+        let expected = original.replacingOccurrences(of: "\"previous\"", with: "\"/fixture/imcp-server\"")
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+        XCTAssertEqual(saved, try JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary)
+    }
+
+    func testErrorsNameTheClient() throws {
+        try Data(#"{"mcpServers":[]}"#.utf8).write(to: url)
+        XCTAssertThrowsError(
+            try ClaudeDesktopSettings.update(at: url, command: "/fixture/imcp-server", client: "Claude Code")
+        ) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Expected a JSON object for mcpServers in the Claude Code configuration."
+            )
+        }
+    }
+
     func testMalformedSettingsRemainUntouched() throws {
         for text in [
             "", "{", "[]", #"{"mcpServers":null}"#, #"{"mcpServers":{"iMCP":[]}}"#,
