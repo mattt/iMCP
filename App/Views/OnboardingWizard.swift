@@ -66,13 +66,13 @@ struct OnboardingView: View {
         .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
     }
 
-    /// The current screen, centered in at least the floor height.
+    /// The current screen, aligned to the leading edge, in at least the floor height.
     private var steppedContent: some View {
         screen
             .padding(.horizontal, OnboardingSpacing.gutter)
             .padding(.top, OnboardingSpacing.small)
             .padding(.bottom, OnboardingSpacing.large)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: Self.minimumContentHeight)
     }
 
@@ -204,22 +204,21 @@ struct ScreenTitle: View {
     var large = false
 
     var body: some View {
-        VStack(spacing: OnboardingSpacing.small) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.small) {
             Text(title)
                 .font(large ? .largeTitle : .title)
                 .fontWeight(.bold)
-                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if let subtitle {
                 Text(subtitle)
                     .font(.body)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: OnboardingSpacing.column)
+                    .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -234,9 +233,9 @@ struct Caption: View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: OnboardingSpacing.column)
+            .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

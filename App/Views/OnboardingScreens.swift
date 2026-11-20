@@ -34,35 +34,34 @@ enum OnboardingCopy {
 
 // MARK: - Welcome
 
-/// The Welcome: icon, title, one line, three benefit rows, then the setup button and Not Now.
+/// The Welcome: icon, title, one line, three benefit rows, then the setup button and Not Now,
+/// all aligned to the leading edge.
 struct WelcomeScreen: View {
     @ObservedObject var model: OnboardingModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: OnboardingSpacing.large) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             welcomeContent
                 .padding(.horizontal, OnboardingSpacing.gutter)
                 .padding(.top, OnboardingSpacing.medium)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             actionArea
         }
     }
 
     private var welcomeContent: some View {
-        VStack(spacing: OnboardingSpacing.large) {
-            VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
+            VStack(alignment: .leading, spacing: 12) {
                 LargeAppIcon()
                 Text(OnboardingCopy.welcomeTitle)
                     .font(.largeTitle)
                     .fontWeight(.bold)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(OnboardingCopy.welcomeLine)
                     .font(.body)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -71,25 +70,23 @@ struct WelcomeScreen: View {
                     WelcomeBenefitRow(benefit: benefit)
                 }
             }
-            .frame(maxWidth: 400)
+            .frame(maxWidth: 400, alignment: .leading)
         }
     }
 
     private var actionArea: some View {
-        VStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("macOS asks for permission when a service turns on.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 400)
+                .frame(maxWidth: 400, alignment: .leading)
 
             OnboardingGlassGroup(spacing: 12) {
                 Button {
                     model.continueTapped()
                 } label: {
                     Text("Set Up iMCP")
-                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                 }
@@ -123,7 +120,7 @@ struct ServicesScreen: View {
         let configs = serverController.computedServiceConfigs
         let half = (configs.count + 1) / 2
 
-        VStack(spacing: OnboardingSpacing.large) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             ScreenTitle(
                 title: "Choose what AI apps can reach",
                 subtitle: "Turn on the services you want AI apps to use."
@@ -134,7 +131,6 @@ struct ServicesScreen: View {
                     model.turnOnRecommended()
                 } label: {
                     Text(model.recommendedAreOn ? "Recommended Services Are On" : "Turn On Recommended")
-                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                 }
@@ -154,8 +150,7 @@ struct ServicesScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, OnboardingSpacing.medium)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Caption("macOS asks for permission when each service turns on. Home stays off until you turn it on.")
         }
@@ -256,7 +251,7 @@ struct ConnectAppsScreen: View {
         let _ = model.appsRevision
         let publicURL = model.publicURL
 
-        VStack(spacing: OnboardingSpacing.large) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             ScreenTitle(
                 title: "Connect your AI agent",
                 subtitle: publicURL == nil
@@ -375,13 +370,13 @@ struct IPhoneScreen: View {
     @ObservedObject var model: OnboardingModel
 
     var body: some View {
-        VStack(spacing: OnboardingSpacing.large) {
+        VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             ScreenTitle(
                 title: "Pair your iPhone or iPad",
                 subtitle: "The iMCP app shares Health and Alarms from your iPhone or iPad with AI apps on this Mac."
             )
 
-            VStack(spacing: OnboardingSpacing.medium) {
+            VStack(alignment: .leading, spacing: OnboardingSpacing.medium) {
                 if let code = model.pairingCode, let expires = model.pairingExpires {
                     if let qr = Self.qrImage(code.url.absoluteString) {
                         Image(nsImage: qr)
@@ -396,7 +391,7 @@ struct IPhoneScreen: View {
                     )
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     Button("Copy Pairing Link") { copyForOnboarding(code.url.absoluteString) }
                         .onboardingSecondary()
                 } else {
@@ -419,8 +414,8 @@ struct IPhoneScreen: View {
                         .foregroundStyle(.red)
                 }
             }
-            .padding(OnboardingSpacing.medium)
-            .frame(maxWidth: OnboardingSpacing.column)
+            .padding(.vertical, OnboardingSpacing.small)
+            .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
 
             Caption("This step moves on by itself when a device pairs. Skip it if you do not use an iPhone.")
         }
@@ -451,7 +446,7 @@ struct DoneScreen: View {
         let hasSuggestions = prompt != nil || !examples.isEmpty
         // With something to try, the screen leaves out the large check mark and uses tighter gaps,
         // so that it stays about as tall as the other steps instead of scrolling.
-        VStack(spacing: hasSuggestions ? OnboardingSpacing.medium : OnboardingSpacing.large) {
+        VStack(alignment: .leading, spacing: hasSuggestions ? OnboardingSpacing.medium : OnboardingSpacing.large) {
             if !hasSuggestions {
                 DrawnStatusMark(kind: .success)
             }
@@ -472,7 +467,6 @@ struct DoneScreen: View {
                     isDone: progress.hasPairedDevice
                 )
             }
-            .padding(.horizontal, OnboardingSpacing.medium)
             .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
 
             if hasSuggestions {
