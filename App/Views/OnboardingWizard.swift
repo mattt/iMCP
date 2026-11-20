@@ -88,13 +88,6 @@ struct OnboardingView: View {
             case .welcome: EmptyView()
             case .services: ServicesScreen(model: model, serverController: model.serverController)
             case .connectApps: ConnectAppsScreen(model: model)
-            case .remoteAccess, .remoteSetup:
-                RemoteAccessScreen(
-                    model: model,
-                    serverController: model.serverController,
-                    cloudflare: model.serverController.cloudflareTunnel,
-                    isSetup: model.step == .remoteSetup
-                )
             case .iPhone: IPhoneScreen(model: model)
             case .done: DoneScreen(model: model, serverController: model.serverController)
             }
@@ -143,11 +136,11 @@ struct OnboardingView: View {
             Button("Done") { model.closeTapped() }
                 .onboardingPrimary()
                 .accessibilityIdentifier("onboarding.done")
-        case .services, .remoteAccess:
+        case .services:
             Button("Continue") { model.continueTapped() }
                 .onboardingPrimary()
                 .accessibilityIdentifier("onboarding.continue")
-        case .connectApps, .iPhone, .remoteSetup:
+        case .connectApps, .iPhone:
             if model.progress.isComplete(model.step) {
                 Button("Continue") { model.continueTapped() }
                     .onboardingPrimary()

@@ -27,12 +27,6 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var pairingError: String?
     /// Re-read after Claude Desktop or Claude Code is set up.
     @Published private(set) var appsRevision = 0
-    /// The remote access row that is selected. Cloudflare can be selected before it is set up.
-    @Published var remoteSelection: RemoteChoice
-
-    /// The person opened a Tailscale page, and iMCP is re-checking until the permission shows up.
-    @Published private(set) var isWaitingForTailscale = false
-    private var tailscaleTask: Task<Void, Never>?
 
     private var pairedAtStart: Set<String> = []
     private var pollTask: Task<Void, Never>?
@@ -44,14 +38,12 @@ final class OnboardingModel: ObservableObject {
         self.serverController = serverController
         self.isEnabled = isEnabled
         self.navigator = OnboardingNavigator(mode: mode, progress: OnboardingProgress())
-        self.remoteSelection = .local
         reset(mode: mode)
     }
 
     /// Starts over in `mode`, reading what is already set up.
     func reset(mode: OnboardingMode) {
-        remoteSelection = currentRemoteChoice
-        navigator = OnboardingNavigator(mode: mode, progress: progress, remoteChoice: currentRemoteChoice)
+        navigator = OnboardingNavigator(mode: mode, progress: progress)
         Task { await refreshDevices() }
         updatePolling()
     }
@@ -67,22 +59,15 @@ final class OnboardingModel: ObservableObject {
             hasServices: serverController.computedServiceConfigs.contains {
                 $0.name != "Maps" && $0.name != "Utilities" && $0.binding.wrappedValue
             },
-            hasConnectedApp: ClaudeDesktop.isConfigured || ClaudeCode.isConfigured
-                || !serverController.oauthConnections.grants.isEmpty,
-            hasRemoteAccess: currentRemoteChoice != .local,
+            hasConnectedApp: ClaudeDesktop.isConfigured || ClaudeCode.isConfigured,
             hasPairedDevice: !pairedDevices.isEmpty
         )
     }
 
-    var currentRemoteChoice: RemoteChoice {
-        RemoteChoice.current(
-            .init(
-                tailscale: serverController.isRemoteAccessEnabled,
-                funnel: serverController.isRemoteAccessFunnelEnabled,
-                cloudflare: serverController.cloudflareTunnel.isEnabled
-            )
-        )
-    }
+    /// The public address that apps in the cloud connect to, or `nil` if there is none.
+    /// iMCP has no remote access, so this is always `nil`,
+    /// and Connect Apps hides the apps that need a public address.
+    var publicURL: String? { nil }
 
     /// The recommended services: everything except Home, which asks for more than a
     /// permission and stays off until the person turns it on.
@@ -144,72 +129,6 @@ final class OnboardingModel: ObservableObject {
         appsRevision += 1
     }
 
-    // MARK: Remote access
-
-    /// Applies a choice with the app's existing remote access state.
-    /// Cloudflare only becomes selected here; it needs a login and a hostname first.
-    func choose(_ choice: RemoteChoice) {
-        remoteSelection = choice
-        navigator.setRemoteChoice(choice)
-        let target = choice.switches
-        if serverController.isRemoteAccessEnabled != target.tailscale {
-            serverController.isRemoteAccessEnabled = target.tailscale
-        }
-        if serverController.isRemoteAccessFunnelEnabled != target.funnel {
-            serverController.isRemoteAccessFunnelEnabled = target.funnel
-        }
-        // Picking another way to reach this Mac ends the tunnel. Picking Cloudflare starts nothing until it is set up.
-        if !target.cloudflare, serverController.cloudflareTunnel.isEnabled {
-            serverController.cloudflareTunnel.setEnabled(false)
-        }
-    }
-
-    /// The live state of iMCP's Tailscale node, as the checklist reads it.
-    var tailscaleInputs: TailscaleChecklist.Inputs {
-        let node: TailscaleChecklist.Node
-        var funnelAllowed: Bool?
-        var publicAddress = TailscaleChecklist.PublicAddress.off
-        switch serverController.remoteAccessState {
-        case .needsLogin(let url): node = .needsLogin(url)
-        case .starting: node = .starting
-        case .needsApproval: node = .needsApproval
-        case .failed(let reason): node = .failed(reason)
-        case .running(let endpoint):
-            node = .running(dnsName: endpoint.dnsName)
-            funnelAllowed = endpoint.funnelCapabilityGranted
-            switch endpoint.funnel {
-            case .off: break
-            case .active(let url): publicAddress = URL(string: url).map { .active($0) } ?? .off
-            case .failed(let message): publicAddress = .failed(message)
-            }
-        default: node = .off
-        }
-        return TailscaleChecklist.Inputs(
-            node: node,
-            funnelAllowed: funnelAllowed,
-            publicAddress: publicAddress,
-            wantsPublicAddress: remoteSelection == .funnel,
-            isWaitingForApproval: isWaitingForTailscale
-        )
-    }
-
-    /// Opens a page that Tailscale asked the person to visit, then re-checks every few seconds
-    /// and moves on by itself when the permission turns up.
-    func openTailscalePage(_ url: URL) {
-        NSWorkspace.shared.open(url)
-        isWaitingForTailscale = true
-        tailscaleTask?.cancel()
-        tailscaleTask = Task { [weak self] in
-            for _ in 0 ..< 100 {
-                try? await Task.sleep(for: .seconds(4))
-                guard let self, !Task.isCancelled else { return }
-                if TailscaleChecklist.items(self.tailscaleInputs).allSatisfy(\.isDone) { break }
-                self.serverController.refreshRemoteAccess()
-            }
-            self?.isWaitingForTailscale = false
-        }
-    }
-
     /// Turns a service on or off, and turns the server on with the first service.
     func setService(_ config: ServiceConfig, enabled: Bool) {
         if enabled { isEnabled.wrappedValue = true }
@@ -259,7 +178,5 @@ final class OnboardingModel: ObservableObject {
     func windowWillClose() {
         pollTask?.cancel()
         pollTask = nil
-        tailscaleTask?.cancel()
-        tailscaleTask = nil
     }
 }

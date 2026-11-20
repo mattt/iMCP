@@ -16,10 +16,9 @@ enum OnboardingGate {
     static func shouldOpenAutomatically(
         hasSeenOnboarding: Bool,
         hasTrustedClient: Bool,
-        hasConnectedBefore: Bool,
         hasServiceOnBeyondDefaults: Bool
     ) -> Bool {
-        !hasSeenOnboarding && !hasTrustedClient && !hasConnectedBefore && !hasServiceOnBeyondDefaults
+        !hasSeenOnboarding && !hasTrustedClient && !hasServiceOnBeyondDefaults
     }
 }
 

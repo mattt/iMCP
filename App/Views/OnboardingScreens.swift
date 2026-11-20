@@ -32,7 +32,7 @@ enum OnboardingCopy {
         Benefit(
             symbol: "app.connected.to.app.below.fill",
             title: "Works with Claude and other apps",
-            detail: "Any app that supports MCP can connect, on this Mac or from the cloud."
+            detail: "Any app on this Mac that supports MCP can connect."
         ),
     ]
 }
@@ -223,13 +223,14 @@ struct ConnectAppsScreen: View {
     var body: some View {
         // Read again after a setup panel closes.
         let _ = model.appsRevision
-        let publicURL = model.serverController.activePublicURLs.first?.url
+        let publicURL = model.publicURL
 
         VStack(spacing: OnboardingSpacing.large) {
             ScreenTitle(
                 title: "Connect your AI agent",
-                subtitle:
-                    "Add iMCP to Claude on this Mac, or copy your connector URL for Claude Web, Claude Duet, Muse and Gemini."
+                subtitle: publicURL == nil
+                    ? "Add iMCP to Claude on this Mac."
+                    : "Add iMCP to Claude on this Mac, or copy your connector URL for Claude Web, Claude Duet, Muse and Gemini."
             )
 
             VStack(spacing: 0) {
@@ -252,19 +253,20 @@ struct ConnectAppsScreen: View {
                     buttonTitle: ClaudeCode.isConfigured ? "Set Up Again…" : "Set Up…",
                     action: model.setUpClaudeCode
                 )
-                ForEach(Self.cloudAgents, id: \.id) { agent in
-                    Divider().padding(.horizontal, OnboardingSpacing.medium)
-                    appRow(
-                        logo: agent.logo,
-                        name: agent.name,
-                        detail: publicURL.map(agent.steps)
-                            ?? "Needs a public address. Choose one in the previous step.",
-                        isSetUp: nil,
-                        id: agent.id,
-                        buttonTitle: "Copy URL",
-                        action: { if let publicURL { copyForOnboarding(publicURL) } },
-                        isEnabled: publicURL != nil
-                    )
+                // The apps in the cloud need a public address, so their rows show only when there is one.
+                if let publicURL {
+                    ForEach(Self.cloudAgents, id: \.id) { agent in
+                        Divider().padding(.horizontal, OnboardingSpacing.medium)
+                        appRow(
+                            logo: agent.logo,
+                            name: agent.name,
+                            detail: agent.steps(publicURL),
+                            isSetUp: nil,
+                            id: agent.id,
+                            buttonTitle: "Copy URL",
+                            action: { copyForOnboarding(publicURL) }
+                        )
+                    }
                 }
             }
             .frame(maxWidth: OnboardingSpacing.column)
@@ -328,149 +330,6 @@ struct ConnectAppsScreen: View {
                 .accessibilityIdentifier("onboarding.setUp.\(id)")
         }
         .padding(OnboardingSpacing.medium)
-    }
-}
-
-// MARK: - Remote access
-
-struct RemoteAccessScreen: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var serverController: ServerController
-    @ObservedObject var cloudflare: CloudflareTunnelController
-    /// False picks the way to reach this Mac; true sets up the one that was picked.
-    var isSetup = false
-    @StateObject private var tailscaleAccess = TailscaleAccessController()
-    var body: some View {
-        if isSetup { setupBody } else { chooseBody }
-    }
-
-    private var chooseBody: some View {
-        VStack(spacing: OnboardingSpacing.large) {
-            ScreenTitle(
-                title: "How should AI apps reach your Mac?",
-                subtitle: "Local only is the safest and needs nothing. Pick another way only if you need it."
-            )
-
-            VStack(spacing: 0) {
-                choiceRow(
-                    .local,
-                    title: "Local only",
-                    detail: "AI apps and your iPhone reach this Mac only on your own network. Nothing is exposed."
-                )
-                Divider().padding(.horizontal, OnboardingSpacing.medium)
-                choiceRow(
-                    .tailscale,
-                    title: "Tailscale",
-                    detail: "Private access from your own devices anywhere. Needs a free Tailscale account."
-                )
-                Divider().padding(.horizontal, OnboardingSpacing.medium)
-                choiceRow(
-                    .funnel,
-                    title: "Tailscale public address",
-                    detail: "A public https address for cloud AI apps such as Claude Web, through Tailscale."
-                )
-                Divider().padding(.horizontal, OnboardingSpacing.medium)
-                choiceRow(
-                    .cloudflare,
-                    title: "Cloudflare Tunnel",
-                    detail:
-                        "A public https address on your own domain. Needs a domain that is already on your Cloudflare account."
-                )
-            }
-            .frame(maxWidth: OnboardingSpacing.column)
-
-            Caption("You can change this any time in Settings. Skipping keeps Local only.")
-        }
-    }
-
-    /// The second screen: what the picked way needs, and the action that sets it up.
-    private var setupBody: some View {
-        VStack(spacing: OnboardingSpacing.large) {
-            switch model.remoteSelection {
-            case .local:
-                ScreenTitle(title: "Nothing to set up", subtitle: "Local only needs nothing.")
-            case .tailscale:
-                ScreenTitle(
-                    title: "Sign in to Tailscale",
-                    subtitle: "iMCP joins your Tailscale network and checks what it needs."
-                )
-                tailscaleChecklist
-            case .funnel:
-                ScreenTitle(
-                    title: "Turn on your public address",
-                    subtitle: "iMCP checks what Tailscale needs. You approve once on Tailscale's page if it asks."
-                )
-                tailscaleChecklist
-                tailscaleAutoEnable
-            case .cloudflare:
-                ScreenTitle(
-                    title: "Set up Cloudflare Tunnel",
-                    subtitle: "You need a domain that is already on your Cloudflare account."
-                )
-                cloudflareChecklist
-            }
-            Caption("You can change this any time in Settings. Skipping keeps Local only.")
-        }
-    }
-
-    // MARK: Rows
-
-    private func choiceRow(_ choice: RemoteChoice, title: String, detail: String) -> some View {
-        let isSelected = model.remoteSelection == choice
-        return Button {
-            model.choose(choice)
-        } label: {
-            HStack(alignment: .top, spacing: OnboardingSpacing.medium) {
-                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .frame(width: 32)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: OnboardingSpacing.tight) {
-                    Text(title).font(.headline)
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(OnboardingSpacing.medium)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("onboarding.remote.\(choice.rawValue)")
-    }
-
-    // MARK: Checklists
-
-    private var tailscaleChecklist: some View {
-        TailscaleChecklistView(
-            inputs: model.tailscaleInputs,
-            openTailscalePage: model.openTailscalePage,
-            getSignInLink: { serverController.restartRemoteAccessNode() }
-        )
-        .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
-    }
-
-    /// The quiet link under the public address checklist, once this Mac is on the tailnet
-    /// and Tailscale has not said that public addresses are allowed.
-    @ViewBuilder
-    private var tailscaleAutoEnable: some View {
-        if case .running(let endpoint) = serverController.remoteAccessState, endpoint.funnelCapabilityGranted != true {
-            TailscaleAutoEnable(access: tailscaleAccess, target: endpoint.ipv4Address)
-                .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
-                .onChange(of: tailscaleAccess.phase) {
-                    if tailscaleAccess.phase == .done { serverController.refreshRemoteAccess() }
-                }
-        }
-    }
-
-    private var cloudflareChecklist: some View {
-        CloudflareChecklistView(cloudflare: cloudflare)
-            .frame(maxWidth: OnboardingSpacing.column, alignment: .leading)
     }
 }
 
@@ -569,10 +428,6 @@ struct DoneScreen: View {
                     isDone: progress.hasConnectedApp
                 )
                 summaryRow(
-                    "Remote access: \(model.currentRemoteChoice.summaryName)",
-                    isDone: progress.hasRemoteAccess
-                )
-                summaryRow(
                     progress.hasPairedDevice ? "iPhone or iPad paired" : "No iPhone or iPad paired",
                     isDone: progress.hasPairedDevice
                 )
@@ -599,17 +454,6 @@ struct DoneScreen: View {
                 .foregroundStyle(isDone ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-extension RemoteChoice {
-    var summaryName: String {
-        switch self {
-        case .local: "Local only"
-        case .tailscale: "Tailscale"
-        case .funnel: "Tailscale public address"
-        case .cloudflare: "Cloudflare Tunnel"
-        }
     }
 }
 

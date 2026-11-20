@@ -9,14 +9,8 @@
 /* Begin PBXBuildFile section */
 		B15000000000000000000092 /* ../../App/Models/KnownClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000091 /* ../../App/Models/KnownClient.swift */; };
 		B15000000000000000000094 /* KnownClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000093 /* KnownClientTests.swift */; };
-		B15000000000000000000022 /* ../../App/Models/RemoteAccessChecklist.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000021 /* ../../App/Models/RemoteAccessChecklist.swift */; };
-		B15000000000000000000024 /* RemoteAccessChecklistTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000023 /* RemoteAccessChecklistTests.swift */; };
 		B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */; };
 		B15000000000000000000014 /* OnboardingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15000000000000000000013 /* OnboardingFlowTests.swift */; };
-		B16000000000000000000002 /* ../../App/Controllers/CloudflareTokenCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000001 /* ../../App/Controllers/CloudflareTokenCheck.swift */; };
-		B16000000000000000000004 /* ../../App/Controllers/TailscalePolicyAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000003 /* ../../App/Controllers/TailscalePolicyAccess.swift */; };
-		B16000000000000000000006 /* CloudflareTokenCheckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000005 /* CloudflareTokenCheckTests.swift */; };
-		B16000000000000000000008 /* TailscalePolicyAccessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16000000000000000000007 /* TailscalePolicyAccessTests.swift */; };
 		158948D22D0E610E83A4433C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B75D49165A453E912E36DBFE /* Sparkle */; };
 		76F80A6E3EDBFB02048A6ED8 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E0E66768348853754D32208C /* Cocoa.framework */; };
 		826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */ = {isa = PBXBuildFile; productRef = DCE061F8A68D0CD546D919E2 /* ServiceLifecycle */; };
@@ -225,14 +219,8 @@
 /* Begin PBXFileReference section */
 		B15000000000000000000091 /* ../../App/Models/KnownClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/KnownClient.swift; sourceTree = "<group>"; };
 		B15000000000000000000093 /* KnownClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnownClientTests.swift; sourceTree = "<group>"; };
-		B15000000000000000000021 /* ../../App/Models/RemoteAccessChecklist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/RemoteAccessChecklist.swift; sourceTree = "<group>"; };
-		B15000000000000000000023 /* RemoteAccessChecklistTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccessChecklistTests.swift; sourceTree = "<group>"; };
 		B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Models/OnboardingFlow.swift; sourceTree = "<group>"; };
 		B15000000000000000000013 /* OnboardingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlowTests.swift; sourceTree = "<group>"; };
-		B16000000000000000000001 /* ../../App/Controllers/CloudflareTokenCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Controllers/CloudflareTokenCheck.swift; sourceTree = "<group>"; };
-		B16000000000000000000003 /* ../../App/Controllers/TailscalePolicyAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Controllers/TailscalePolicyAccess.swift; sourceTree = "<group>"; };
-		B16000000000000000000005 /* CloudflareTokenCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudflareTokenCheckTests.swift; sourceTree = "<group>"; };
-		B16000000000000000000007 /* TailscalePolicyAccessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscalePolicyAccessTests.swift; sourceTree = "<group>"; };
 		6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "imcp-serverTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		75E148EAC5AC8B3263C5AA13 /* ServiceGroupConfigurationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ServiceGroupConfigurationTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000001 /* iMCP Helper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "iMCP Helper.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -640,12 +628,6 @@
 				B15000000000000000000093 /* KnownClientTests.swift */,
 				B15000000000000000000011 /* ../../App/Models/OnboardingFlow.swift */,
 				B15000000000000000000013 /* OnboardingFlowTests.swift */,
-				B15000000000000000000021 /* ../../App/Models/RemoteAccessChecklist.swift */,
-				B16000000000000000000007 /* TailscalePolicyAccessTests.swift */,
-				B16000000000000000000005 /* CloudflareTokenCheckTests.swift */,
-				B16000000000000000000003 /* ../../App/Controllers/TailscalePolicyAccess.swift */,
-				B16000000000000000000001 /* ../../App/Controllers/CloudflareTokenCheck.swift */,
-				B15000000000000000000023 /* RemoteAccessChecklistTests.swift */,
 				B0D1DEADBEEF000000000005 /* MCPServiceLoop.swift */,
 				5EC5A1E70000000000000001 /* LocalSocket.swift */,
 				5EC5A1E70000000000000004 /* LocalSocketTests.swift */,
@@ -1139,12 +1121,6 @@
 				B15000000000000000000094 /* KnownClientTests.swift in Sources */,
 				B15000000000000000000012 /* ../../App/Models/OnboardingFlow.swift in Sources */,
 				B15000000000000000000014 /* OnboardingFlowTests.swift in Sources */,
-				B15000000000000000000022 /* ../../App/Models/RemoteAccessChecklist.swift in Sources */,
-				B16000000000000000000008 /* TailscalePolicyAccessTests.swift in Sources */,
-				B16000000000000000000006 /* CloudflareTokenCheckTests.swift in Sources */,
-				B16000000000000000000004 /* ../../App/Controllers/TailscalePolicyAccess.swift in Sources */,
-				B16000000000000000000002 /* ../../App/Controllers/CloudflareTokenCheck.swift in Sources */,
-				B15000000000000000000024 /* RemoteAccessChecklistTests.swift in Sources */,
 				5EC5A1E70000000000000002 /* LocalSocket.swift in Sources */,
 				5EC5A1E70000000000000005 /* LocalSocketTests.swift in Sources */,
 				C1E5161A0000000000000002 /* ClientSignature.swift in Sources */,
