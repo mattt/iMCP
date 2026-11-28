@@ -33,7 +33,9 @@ final class ClientSignatureTests: XCTestCase {
             identifier: identifier,
             team: team,
             publisher: "Anthropic PBC",
-            status: ClientSignaturePolicy.Status.valid | ClientSignaturePolicy.Status.runtime,
+            status: passingStatus,
+            isSignatureValid: true,
+            form: isApplication ? .bundle : .executable,
             getTaskAllow: false,
             allowsDYLDEnvironment: false,
             isStaticallyValid: isApplication ? true : nil,
@@ -43,6 +45,8 @@ final class ClientSignatureTests: XCTestCase {
     }
 
     private static let claudeApp = "com.anthropic.claudefordesktop"
+
+    private static let passingStatus = ClientSignaturePolicy.Status.valid | ClientSignaturePolicy.Status.runtime
 
     private static let passingFuses = ElectronFuses(
         runAsNode: false,
@@ -62,10 +66,16 @@ final class ClientSignatureTests: XCTestCase {
         var holders: [Int32: Set<pid_t>] = [STDIN_FILENO: [100], STDOUT_FILENO: [100]]
         /// Changes the parent after the first read, as if the parent exited.
         var parentExitsAfterFirstRead = false
+        /// Changes that apply to each report from now on.
+        var change = Change()
         private let reads = Counter()
 
         final class Counter {
             var value = 0
+        }
+
+        final class Change {
+            var report: (inout ProcessReport) -> Void = { _ in }
         }
 
         func currentParentProcessID() -> pid_t {
@@ -87,7 +97,10 @@ final class ClientSignatureTests: XCTestCase {
         }
 
         func report(for token: AuditToken) -> ProcessReport? {
-            ClientSignatureTests.report(token.processID).with { $0.token = token }
+            ClientSignatureTests.report(token.processID).with {
+                $0.token = token
+                change.report(&$0)
+            }
         }
     }
 
@@ -96,7 +109,10 @@ final class ClientSignatureTests: XCTestCase {
         /// The real signing facts of each process.
         var signatures: [AuditToken: ClientSignature]
         var parents: [pid_t: pid_t]
+        /// The status words that the app reads, which pass by default.
         var statuses: [AuditToken: UInt32] = [:]
+        /// Processes whose status word the app can't read.
+        var unreadable: Set<AuditToken> = []
 
         func parentProcessID(of pid: pid_t) -> pid_t? { parents[pid] }
 
@@ -109,7 +125,9 @@ final class ClientSignatureTests: XCTestCase {
             return requirement == expected
         }
 
-        func dynamicStatus(of token: AuditToken) -> UInt32? { statuses[token] }
+        func dynamicStatus(of token: AuditToken) -> UInt32? {
+            unreadable.contains(token) ? nil : statuses[token] ?? ClientSignatureTests.passingStatus
+        }
     }
 
     /// Evidence for Claude Code as the direct parent of `imcp-server`, process 300.
@@ -423,9 +441,11 @@ final class ClientSignatureTests: XCTestCase {
                 identifier
             )
         }
-        for identifier in ["com.anthropic.claude-code", "com.anthropic.claudefordesktop", "disclaimer", "envoy"] {
+        for identifier in ["com.anthropic.claude-code", "com.anthropic.claudefordesktop", "codex", "envoy"] {
             XCTAssertFalse(ClientSignaturePolicy.isDenied(identifier: identifier), identifier)
         }
+        // A known launcher can't be the client.
+        XCTAssertTrue(ClientSignaturePolicy.isDenied(identifier: "disclaimer"))
     }
 
     func testEachElectronFuse() {
@@ -484,6 +504,127 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(
             ClientEvidenceCollector.collect(using: inspector),
             .failure(.holders(input: 1, output: 2, same: false))
+        )
+    }
+
+    func testFailedProxyValidityFailsWhateverTheAppReads() {
+        // `imcp-server` found that the code on disk doesn't match the running code,
+        // and the app's own status read is good.
+        let (evidence, verifier) = directEvidence { $0.isSignatureValid = false }
+        XCTAssertEqual(verifier.dynamicStatus(of: evidence.client.token), Self.passingStatus)
+        XCTAssertEqual(
+            ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
+            .failed(.invalidSignature)
+        )
+
+        // The same for the helper.
+        var (launched, launchedVerifier) = launcherEvidence()
+        launched.launcher?.isSignatureValid = false
+        launchedVerifier.statuses = [:]
+        XCTAssertEqual(
+            ClientVerification.verify(launched, serverProcessID: 300, using: launchedVerifier),
+            .failed(.unknownLauncher)
+        )
+    }
+
+    func testReportedStatusMustPassWhenLiveStatusPasses() {
+        // The live read passes, but the status that `imcp-server` read has no hardened runtime.
+        let (evidence, verifier) = directEvidence { $0.status = ClientSignaturePolicy.Status.valid }
+        XCTAssertEqual(
+            ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
+            .failed(.notHardened)
+        )
+    }
+
+    func testBundleNeedsPositiveStaticValidation() {
+        for result: Bool? in [nil, false] {
+            var (evidence, verifier) = launcherEvidence()
+            evidence.client.isStaticallyValid = result
+            verifier.statuses = [:]
+            XCTAssertEqual(
+                ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
+                .failed(.invalidSignature),
+                String(describing: result)
+            )
+        }
+
+        // Code that `imcp-server` couldn't find on disk has an unknown form.
+        let (unknown, verifier) = directEvidence { $0.form = .unknown }
+        XCTAssertEqual(
+            ClientVerification.verify(unknown, serverProcessID: 300, using: verifier),
+            .failed(.invalidSignature)
+        )
+    }
+
+    func testUnreadableLiveStatusFailsClosed() {
+        let (evidence, base) = directEvidence()
+        var verifier = base
+        verifier.unreadable = [evidence.client.token]
+        XCTAssertEqual(
+            ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
+            .failed(.statusUnavailable)
+        )
+
+        let (launched, launchedBase) = launcherEvidence()
+        var launchedVerifier = launchedBase
+        launchedVerifier.unreadable = [launched.launcher!.token]
+        XCTAssertEqual(
+            ClientVerification.verify(launched, serverProcessID: 300, using: launchedVerifier),
+            .failed(.statusUnavailable)
+        )
+    }
+
+    func testKnownLauncherIsRefusedAsClient() {
+        // `disclaimer` holds stdio and starts `imcp-server` itself: refused, whatever its team.
+        for team in [Self.team, Self.otherTeam] {
+            var (evidence, verifier) = directEvidence(identifier: "disclaimer")
+            evidence.client.team = team
+            verifier.signatures = [
+                evidence.client.token: ClientSignature(identifier: "disclaimer", team: team, publisher: "Anthropic PBC")
+            ]
+            XCTAssertEqual(
+                ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
+                .failed(.runsOtherCode),
+                team
+            )
+        }
+
+        // Between Claude.app and `imcp-server`, it's accepted.
+        let (launched, launchedVerifier) = launcherEvidence()
+        XCTAssertEqual(
+            ClientVerification.verify(launched, serverProcessID: 300, using: launchedVerifier).verifiedClient?
+                .launcherIdentifier,
+            "disclaimer"
+        )
+    }
+
+    func testEachHelloGathersFreshEvidence() {
+        // The first attempt finds a client that passes;
+        // by the second, the client restarted as a build without the hardened runtime.
+        let change = FakeInspector.Change()
+        var inspector = FakeInspector()
+        inspector.change = change
+        let verifier = FakeVerifier(
+            signatures: [
+                Self.token(100): ClientSignature(
+                    identifier: "com.anthropic.claude-code",
+                    team: Self.team,
+                    publisher: "Anthropic PBC"
+                )
+            ],
+            parents: [300: 100]
+        )
+
+        let (first, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        XCTAssertNotNil(
+            ClientVerification.verify(first.evidence, serverProcessID: 300, using: verifier).verifiedClient
+        )
+
+        change.report = { $0.status = ClientSignaturePolicy.Status.valid }
+        let (second, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        XCTAssertEqual(
+            ClientVerification.verify(second.evidence, serverProcessID: 300, using: verifier),
+            .failed(.notHardened)
         )
     }
 
@@ -737,6 +878,45 @@ final class ClientSignatureTests: XCTestCase {
         let status = try XCTUnwrap(verifier.dynamicStatus(of: token))
         XCTAssertNotEqual(status & ClientSignaturePolicy.Status.valid, 0)
         XCTAssertEqual(verifier.parentProcessID(of: getpid()), getppid())
+    }
+
+    func testReportFailsWhenCodeOnDiskIsNotTheRunningCode() throws {
+        // Run a copy of a signed executable, then replace the file, as an update does.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("probe")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+
+        let child = Process()
+        child.executableURL = executable
+        child.arguments = ["30"]
+        try child.run()
+        defer { child.terminate() }
+
+        let inspector = SystemProcessInspector()
+        let token = try XCTUnwrap(inspector.auditToken(of: child.processIdentifier))
+        let before = try XCTUnwrap(inspector.report(for: token))
+        XCTAssertTrue(before.isSignatureValid)
+        XCTAssertEqual(before.form, .executable)
+        XCTAssertNil(before.isStaticallyValid)
+
+        let replacement = directory.appendingPathComponent("replacement")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/cat"), to: replacement)
+        XCTAssertEqual(rename(replacement.path, executable.path), 0)
+
+        let after = try XCTUnwrap(inspector.report(for: token))
+        XCTAssertFalse(after.isSignatureValid)
+        XCTAssertNil(after.identifier)
+        // The app's own status read can't replace the failure.
+        XCTAssertEqual(
+            ClientSignaturePolicy.failure(
+                of: after,
+                liveStatus: before.status | ClientSignaturePolicy.Status.runtime,
+                role: .client
+            ),
+            .invalidSignature
+        )
     }
 
     func testCollectorRefusesThisTestProcess() {

@@ -101,12 +101,20 @@ struct ProcessReport: Codable, Equatable, Sendable {
     var publisher: String?
     /// The dynamic code-signing status of the process, from the kernel.
     var status: UInt32
+    /// Whether the running code passed `imcp-server`'s validity check against the code on disk.
+    ///
+    /// The app reads the status word again itself, but it can't repeat this check,
+    /// so a failure here fails the client whatever the app reads.
+    /// `imcp-server` reads the rest of the signing facts only after the check passes.
+    var isSignatureValid: Bool
+    /// Whether the code is a single executable or a bundle.
+    var form: CodeForm
     /// Whether the signature has the `com.apple.security.get-task-allow` entitlement.
     var getTaskAllow: Bool
     /// Whether the signature has the `com.apple.security.cs.allow-dyld-environment-variables` entitlement.
     var allowsDYLDEnvironment: Bool
     /// Whether the bundle on disk passes a static validation of its resources and nested code,
-    /// or `nil` if the code isn't a bundle.
+    /// or `nil` for a single executable.
     ///
     /// A changed resource leaves the code hash the same,
     /// so only a static validation finds it.
@@ -117,6 +125,16 @@ struct ProcessReport: Codable, Equatable, Sendable {
     var isApplication: Bool
     /// The Electron fuses, or `nil` if the bundle doesn't contain Electron.
     var electron: ElectronFuses?
+}
+
+/// The form of signed code on disk.
+enum CodeForm: String, Codable, Sendable {
+    /// A single executable file, such as Claude Code.
+    case executable
+    /// A bundle directory, such as an app.
+    case bundle
+    /// `imcp-server` couldn't find or read the code on disk.
+    case unknown
 }
 
 /// The Electron fuses that decide whether a signed Electron app can run other code.
@@ -202,8 +220,16 @@ enum ClientSignaturePolicy {
         "ruby", "sh", "tclsh", "tcsh", "wish", "xonsh", "zsh",
     ]
 
-    /// Returns whether `identifier` names an interpreter, a shell, or a launcher.
+    /// Returns whether `identifier` names an interpreter, a shell, or a launcher,
+    /// which can't be the client.
+    ///
+    /// A known launcher runs whatever command it's given,
+    /// so it's refused as the client whatever its team,
+    /// and accepted only as the one helper between the client and `imcp-server`.
     static func isDenied(identifier: String) -> Bool {
+        if knownLaunchers.contains(where: { $0.identifier == identifier }) {
+            return true
+        }
         let components = identifier.split(separator: ".")
         // A version such as the one in `python3.13` splits into its own component,
         // so check the last two components together as well.
@@ -257,21 +283,44 @@ enum ClientSignaturePolicy {
         }
     }
 
+    /// The part that a process plays between the client and `imcp-server`.
+    enum Role: Sendable {
+        /// The process that holds `imcp-server`'s stdin and stdout.
+        case client
+        /// The one helper between the client and `imcp-server`,
+        /// which must also match ``knownLaunchers``.
+        case launcher
+    }
+
     /// Returns why a process fails the rules for its signature, or `nil` if it passes.
     ///
-    /// - Parameter status: The dynamic status word to check,
-    ///   which the app reads itself when it can.
-    static func failure(of report: ProcessReport, status: UInt32) -> ClientSignatureFailure? {
-        guard status & Status.valid != 0, report.isStaticallyValid != false else {
+    /// - Parameters:
+    ///   - liveStatus: The dynamic status word that the app read itself at admission.
+    ///     The status word in `report` must pass as well.
+    ///   - role: The part that the process plays.
+    static func failure(
+        of report: ProcessReport,
+        liveStatus: UInt32,
+        role: Role
+    ) -> ClientSignatureFailure? {
+        guard report.isSignatureValid else { return .invalidSignature }
+        switch report.form {
+        case .executable:
+            guard report.isStaticallyValid != false else { return .invalidSignature }
+        case .bundle:
+            guard report.isStaticallyValid == true else { return .invalidSignature }
+        case .unknown:
             return .invalidSignature
         }
-        guard status & Status.platformBinary == 0 else { return .platformBinary }
-        guard status & Status.runtime != 0 else { return .notHardened }
-        guard status & (Status.getTaskAllow | Status.debugged) == 0, !report.getTaskAllow else {
-            return .debuggable
+        for status in [liveStatus, report.status] {
+            guard status & Status.valid != 0 else { return .invalidSignature }
+            guard status & Status.platformBinary == 0 else { return .platformBinary }
+            guard status & Status.runtime != 0 else { return .notHardened }
+            guard status & (Status.getTaskAllow | Status.debugged) == 0 else { return .debuggable }
         }
+        guard !report.getTaskAllow else { return .debuggable }
         guard !report.allowsDYLDEnvironment else { return .allowsDYLDEnvironment }
-        if let identifier = report.identifier, isDenied(identifier: identifier) {
+        if role == .client, let identifier = report.identifier, isDenied(identifier: identifier) {
             return .runsOtherCode
         }
         if let electron = report.electron {
@@ -324,6 +373,8 @@ struct VerifiedClient: Hashable, Sendable {
 enum ClientSignatureFailure: Equatable, Sendable {
     /// The process tree doesn't match what `imcp-server` reported.
     case processTree
+    /// The app couldn't read the code-signing status of the client or its helper itself.
+    case statusUnavailable
     /// The signature isn't valid, or Apple didn't issue its certificate to a team.
     case invalidSignature
     /// The client is part of macOS.
@@ -348,6 +399,8 @@ enum ClientSignatureFailure: Equatable, Sendable {
         switch self {
         case .processTree:
             return "iMCP can't confirm which app started this connection."
+        case .statusUnavailable:
+            return "iMCP can't read this app's code-signing status."
         case .invalidSignature:
             return "iMCP can't verify this app's signature."
         case .platformBinary:
@@ -419,8 +472,11 @@ enum ClientVerification: Hashable, Sendable {
         guard let signature = verifiedSignature(of: client, using: verifier) else {
             return .failed(.invalidSignature)
         }
-        let clientStatus = verifier.dynamicStatus(of: client.token) ?? client.status
-        if let failure = ClientSignaturePolicy.failure(of: client, status: clientStatus) {
+        // The app reads each status word itself; it doesn't fall back to the reported one.
+        guard let clientStatus = verifier.dynamicStatus(of: client.token) else {
+            return .failed(.statusUnavailable)
+        }
+        if let failure = ClientSignaturePolicy.failure(of: client, liveStatus: clientStatus, role: .client) {
             return .failed(failure)
         }
 
@@ -432,8 +488,10 @@ enum ClientVerification: Hashable, Sendable {
                 })
             else { return .failed(.unknownLauncher) }
             guard known.team == signature.team else { return .failed(.launcherTeam) }
-            let launcherStatus = verifier.dynamicStatus(of: launcher.token) ?? launcher.status
-            if ClientSignaturePolicy.failure(of: launcher, status: launcherStatus) != nil {
+            guard let launcherStatus = verifier.dynamicStatus(of: launcher.token) else {
+                return .failed(.statusUnavailable)
+            }
+            if ClientSignaturePolicy.failure(of: launcher, liveStatus: launcherStatus, role: .launcher) != nil {
                 return .failed(.unknownLauncher)
             }
         }
@@ -619,6 +677,19 @@ enum ClientEvidenceCollector {
     }
 }
 
+extension LocalSocketHello {
+    /// Returns the hello for one connection attempt,
+    /// with the credential from `environment` and evidence that `inspector` gathers now,
+    /// and the result of gathering it.
+    static func forConnection(
+        environment: [String: String],
+        inspector: some ProcessInspecting
+    ) -> (hello: Self, evidence: Result<ClientEvidence, ClientEvidenceCollector.Unavailable>) {
+        let result = ClientEvidenceCollector.collect(using: inspector)
+        return (fromEnvironment(environment, evidence: try? result.get()), result)
+    }
+}
+
 // MARK: - System inspection
 
 /// Process inspection with `libproc`, Mach, and the code-signing services.
@@ -701,48 +772,72 @@ struct SystemProcessInspector: ProcessInspecting {
     }
 
     func report(for token: AuditToken) -> ProcessReport? {
-        guard let code = ProcessInspection.code(for: token, usesDynamicCode: false),
-            let information = ProcessInspection.signingInformation(
-                of: code,
-                flags: kSecCSSigningInformation | kSecCSRequirementInformation | kSecCSDynamicInformation
-            )
-        else { return nil }
-
-        let isValid = SecCodeCheckValidity(code, [], nil) == errSecSuccess
-        let entitlements = information[kSecCodeInfoEntitlementsDict] as? [String: Any] ?? [:]
-        let certificates = information[kSecCodeInfoCertificates] as? [SecCertificate] ?? []
         var report = ProcessReport(
             token: token,
-            identifier: information[kSecCodeInfoIdentifier] as? String,
-            team: information[kSecCodeInfoTeamIdentifier] as? String,
-            publisher: certificates.first.flatMap(ProcessInspection.organization(of:)),
-            status: isValid ? (information[kSecCodeInfoStatus] as? NSNumber)?.uint32Value ?? 0 : 0,
-            getTaskAllow: entitlements["com.apple.security.get-task-allow"] as? Bool == true,
-            allowsDYLDEnvironment: entitlements["com.apple.security.cs.allow-dyld-environment-variables"] as? Bool
-                == true,
+            identifier: nil,
+            team: nil,
+            publisher: nil,
+            status: 0,
+            isSignatureValid: false,
+            form: .unknown,
+            getTaskAllow: false,
+            allowsDYLDEnvironment: false,
             isStaticallyValid: nil,
             isApplication: false,
             electron: nil
         )
 
+        // A guest made with dynamic code reports the kernel's code directory hash for the process.
+        // A guest made without it reads the code on disk,
+        // and `SecCodeCheckValidity` on it fails with `errSecCSStaticCodeChanged`
+        // when the main executable on disk isn't the one that runs.
+        // Its hash is the hash on disk, which must equal the kernel's.
+        guard let running = ProcessInspection.code(for: token, usesDynamicCode: true),
+            let runningHash = ProcessInspection.signingInformation(of: running, flags: 0)?[kSecCodeInfoUnique]
+                as? Data,
+            let code = ProcessInspection.code(for: token, usesDynamicCode: false),
+            SecCodeCheckValidity(code, [], nil) == errSecSuccess,
+            // `SecCode.h` says to validate code before reading its signing information.
+            let information = ProcessInspection.signingInformation(
+                of: code,
+                flags: kSecCSSigningInformation | kSecCSRequirementInformation | kSecCSDynamicInformation
+            ),
+            information[kSecCodeInfoUnique] as? Data == runningHash
+        else { return report }
+
+        // The entitlements and the resource seal are bound to the code directory,
+        // so they're the running code's too.
+        let entitlements = information[kSecCodeInfoEntitlementsDict] as? [String: Any] ?? [:]
+        let certificates = information[kSecCodeInfoCertificates] as? [SecCertificate] ?? []
+        report.isSignatureValid = true
+        report.identifier = information[kSecCodeInfoIdentifier] as? String
+        report.team = information[kSecCodeInfoTeamIdentifier] as? String
+        report.publisher = certificates.first.flatMap(ProcessInspection.organization(of:))
+        report.status = (information[kSecCodeInfoStatus] as? NSNumber)?.uint32Value ?? 0
+        report.getTaskAllow = entitlements["com.apple.security.get-task-allow"] as? Bool == true
+        report.allowsDYLDEnvironment =
+            entitlements["com.apple.security.cs.allow-dyld-environment-variables"] as? Bool == true
+
+        // Without a path or a file, the form stays unknown, which fails the client.
         var staticCode: SecStaticCode?
         var path: CFURL?
+        var status = stat()
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
-            SecCodeCopyPath(staticCode, [], &path) == errSecSuccess, let url = path as URL?
-        else {
-            report.isStaticallyValid = false
-            return report
-        }
+            SecCodeCopyPath(staticCode, [], &path) == errSecSuccess, let url = path as URL?,
+            stat(url.path, &status) == 0
+        else { return report }
 
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+        switch status.st_mode & S_IFMT {
+        case S_IFREG:
+            report.form = .executable
+        case S_IFDIR:
+            report.form = .bundle
             report.isApplication = url.pathExtension == "app"
-            report.isStaticallyValid = ProcessInspection.bundleIsValid(staticCode, runningCode: information)
-            let framework = url.appendingPathComponent(ElectronFuses.frameworkPath)
-            if FileManager.default.fileExists(atPath: framework.path) {
-                let binary = try? Data(contentsOf: framework, options: .alwaysMapped)
-                report.electron = binary.flatMap(ElectronFuses.read(from:)) ?? ElectronFuses()
-            }
+            // Read the fuses before the validation, so that the validation covers what was read.
+            report.electron = ProcessInspection.electronFuses(inBundle: url)
+            report.isStaticallyValid = ProcessInspection.bundleIsValid(staticCode, runningHash: runningHash)
+        default:
+            break
         }
         return report
     }
@@ -811,14 +906,18 @@ enum ProcessInspection {
         return information as? [CFString: Any]
     }
 
-    /// Returns whether a bundle's resources and nested code on disk pass a strict validation,
-    /// and whether the bundle is the code that runs.
+    /// Returns whether a bundle's resources and nested code on disk pass a strict validation
+    /// against the code directory that the kernel holds for the running process.
     ///
     /// The kernel checks the main executable's pages at run time,
     /// so this skips the executable.
     /// For Claude.app, the validation took about 0.1 seconds;
     /// hashing a 330 MB executable, as for Claude Code, took about 0.6 seconds.
-    static func bundleIsValid(_ staticCode: SecStaticCode, runningCode: [CFString: Any]) -> Bool {
+    ///
+    /// - Parameter runningHash: The kernel's code directory hash for the process.
+    ///   The bundle's hash, read after the validation, must equal it,
+    ///   so that the bundle wasn't replaced while it was validated.
+    static func bundleIsValid(_ staticCode: SecStaticCode, runningHash: Data) -> Bool {
         let flags = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSCheckNestedCode | kSecCSStrictValidate)
         guard SecStaticCodeCheckValidity(staticCode, flags, nil) == errSecSuccess else { return false }
 
@@ -826,7 +925,21 @@ enum ProcessInspection {
         guard SecCodeCopySigningInformation(staticCode, [], &information) == errSecSuccess,
             let unique = (information as? [CFString: Any])?[kSecCodeInfoUnique] as? Data
         else { return false }
-        return unique == runningCode[kSecCodeInfoUnique] as? Data
+        return unique == runningHash
+    }
+
+    /// Returns the Electron fuses in a bundle, or `nil` if the bundle doesn't contain Electron.
+    ///
+    /// A framework that exists but can't be read, or that has no fuse wire,
+    /// gives fuses with no values, which fail the client.
+    static func electronFuses(inBundle url: URL) -> ElectronFuses? {
+        let framework = url.appendingPathComponent(ElectronFuses.frameworkPath)
+        var status = stat()
+        guard stat(framework.path, &status) == 0 else {
+            return errno == ENOENT ? nil : ElectronFuses()
+        }
+        guard let binary = try? Data(contentsOf: framework, options: .alwaysMapped) else { return ElectronFuses() }
+        return ElectronFuses.read(from: binary) ?? ElectronFuses()
     }
 
     /// Returns the organization in the subject of `certificate`.
