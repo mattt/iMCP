@@ -303,17 +303,17 @@ enum ClientSignaturePolicy {
         liveStatus: UInt32,
         role: Role
     ) -> ClientSignatureFailure? {
-        guard report.isSignatureValid else { return .invalidSignature }
+        guard report.isSignatureValid else { return .invalidSignature(.proxyValidity) }
         switch report.form {
         case .executable:
-            guard report.isStaticallyValid != false else { return .invalidSignature }
+            guard report.isStaticallyValid != false else { return .invalidSignature(.staticValidation) }
         case .bundle:
-            guard report.isStaticallyValid == true else { return .invalidSignature }
+            guard report.isStaticallyValid == true else { return .invalidSignature(.staticValidation) }
         case .unknown:
-            return .invalidSignature
+            return .invalidSignature(.unknownForm)
         }
-        for status in [liveStatus, report.status] {
-            guard status & Status.valid != 0 else { return .invalidSignature }
+        for (status, isLive) in [(liveStatus, true), (report.status, false)] {
+            guard status & Status.valid != 0 else { return .invalidSignature(.statusNotValid(isLive: isLive)) }
             guard status & Status.platformBinary == 0 else { return .platformBinary }
             guard status & Status.runtime != 0 else { return .notHardened }
             guard status & (Status.getTaskAllow | Status.debugged) == 0 else { return .debuggable }
@@ -370,13 +370,15 @@ struct VerifiedClient: Hashable, Sendable {
 }
 
 /// Why iMCP doesn't trust a client by its signature.
-enum ClientSignatureFailure: Equatable, Sendable {
+enum ClientSignatureFailure: Hashable, Sendable {
     /// The process tree doesn't match what `imcp-server` reported.
     case processTree
     /// The app couldn't read the code-signing status of the client or its helper itself.
     case statusUnavailable
     /// The signature isn't valid, or Apple didn't issue its certificate to a team.
-    case invalidSignature
+    ///
+    /// The dialog shows one sentence for every cause; the log names the cause.
+    case invalidSignature(InvalidSignatureCause)
     /// The client is part of macOS.
     case platformBinary
     /// The client doesn't use the hardened runtime.
@@ -415,14 +417,70 @@ enum ClientSignatureFailure: Equatable, Sendable {
             return "iMCP doesn't recognize the helper that started this connection."
         }
     }
+
+    /// The failure for the log, with its cause.
+    var logDescription: String {
+        if case .invalidSignature(let cause) = self {
+            return "invalidSignature: \(cause)"
+        }
+        return String(describing: self)
+    }
+}
+
+/// Why a process fails as ``ClientSignatureFailure/invalidSignature(_:)``, for the log.
+enum InvalidSignatureCause: Error, Hashable, Sendable, CustomStringConvertible {
+    /// `imcp-server`'s check of the running code against the code on disk failed.
+    case proxyValidity
+    /// `imcp-server` couldn't find the code on disk as a single executable or a bundle.
+    case unknownForm
+    /// The bundle didn't pass a static validation, or has no result for one.
+    case staticValidation
+    /// The status word lacks the valid bit:
+    /// the one that the app read itself, or the one that `imcp-server` reported.
+    case statusNotValid(isLive: Bool)
+    /// The report has no identifier or team, or one that can't be quoted in a requirement.
+    case missingIdentity
+    /// The app couldn't examine the running code: `SecCodeCopyGuestWithAttributes` failed.
+    case unexamined(OSStatus)
+    /// The running code doesn't satisfy the requirement: `SecCodeCheckValidity` failed.
+    case unsatisfied(OSStatus)
+    /// The requirement didn't compile.
+    case invalidRequirement(OSStatus)
+
+    var description: String {
+        switch self {
+        case .proxyValidity:
+            return "imcp-server found that the code on disk doesn't match the running code"
+        case .unknownForm:
+            return "imcp-server couldn't find the code on disk"
+        case .staticValidation:
+            return "the bundle on disk didn't pass static validation"
+        case .statusNotValid(let isLive):
+            return "the \(isLive ? "kernel's" : "reported") status isn't valid"
+        case .missingIdentity:
+            return "the report has no usable identifier or team"
+        case .unexamined(let status):
+            return "iMCP couldn't examine the running code (OSStatus \(status))"
+        case .unsatisfied(let status):
+            return "the code doesn't satisfy the requirement (OSStatus \(status))"
+        case .invalidRequirement(let status):
+            return "the requirement didn't compile (OSStatus \(status))"
+        }
+    }
+}
+
+/// The result of checking a running process against a code requirement.
+enum RequirementCheck: Hashable, Sendable {
+    case satisfied
+    case failed(InvalidSignatureCause)
 }
 
 /// The checks that the app runs itself on a process that `imcp-server` reported.
 protocol CodeVerifying {
     /// Returns the parent process ID of `pid`, or `nil` if it can't be read.
     func parentProcessID(of pid: pid_t) -> pid_t?
-    /// Returns whether the running process with `token` satisfies `requirement`.
-    func satisfies(_ token: AuditToken, requirement: String) -> Bool
+    /// Checks the running process with `token` against `requirement`.
+    func check(_ token: AuditToken, requirement: String) -> RequirementCheck
     /// Returns the dynamic code-signing status of the process with `token`,
     /// or `nil` if it can't be read.
     func dynamicStatus(of token: AuditToken) -> UInt32?
@@ -469,8 +527,12 @@ enum ClientVerification: Hashable, Sendable {
             guard serverParent == client.token.processID else { return .failed(.processTree) }
         }
 
-        guard let signature = verifiedSignature(of: client, using: verifier) else {
-            return .failed(.invalidSignature)
+        let signature: ClientSignature
+        switch verifiedSignature(of: client, using: verifier) {
+        case .success(let verified):
+            signature = verified
+        case .failure(let cause):
+            return .failed(.invalidSignature(cause))
         }
         // The app reads each status word itself; it doesn't fall back to the reported one.
         guard let clientStatus = verifier.dynamicStatus(of: client.token) else {
@@ -484,7 +546,7 @@ enum ClientVerification: Hashable, Sendable {
             guard
                 let known = ClientSignaturePolicy.knownLaunchers.first(where: {
                     launcher.identifier == $0.identifier
-                        && verifier.satisfies(launcher.token, requirement: $0.requirement)
+                        && verifier.check(launcher.token, requirement: $0.requirement) == .satisfied
                 })
             else { return .failed(.unknownLauncher) }
             guard known.team == signature.team else { return .failed(.launcherTeam) }
@@ -510,11 +572,11 @@ enum ClientVerification: Hashable, Sendable {
     /// The requirement pins Apple's certificate, the identifier, the team,
     /// and the publisher that the dialog shows.
     private static func verifiedSignature(of report: ProcessReport, using verifier: some CodeVerifying)
-        -> ClientSignature?
+        -> Result<ClientSignature, InvalidSignatureCause>
     {
         guard let identifier = report.identifier, ClientSignaturePolicy.isSafeField(identifier),
             let team = report.team, ClientSignaturePolicy.isSafeField(team)
-        else { return nil }
+        else { return .failure(.missingIdentity) }
         let publisher = report.publisher.flatMap { ClientSignaturePolicy.isSafeField($0) ? $0 : nil }
         let signature = ClientSignature(identifier: identifier, team: team, publisher: publisher)
 
@@ -522,8 +584,10 @@ enum ClientVerification: Hashable, Sendable {
         if let publisher {
             requirement += #" and certificate leaf[subject.O] = "\#(publisher)""#
         }
-        guard verifier.satisfies(report.token, requirement: requirement) else { return nil }
-        return signature
+        if case .failed(let cause) = verifier.check(report.token, requirement: requirement) {
+            return .failure(cause)
+        }
+        return .success(signature)
     }
 }
 
@@ -536,8 +600,19 @@ struct SystemCodeVerifier: CodeVerifying {
         ProcessInspection.parentProcessID(of: pid)
     }
 
-    func satisfies(_ token: AuditToken, requirement: String) -> Bool {
-        (try? CodeRequirement.check(auditToken: token.value, against: requirement, usesDynamicCode: true)) != nil
+    func check(_ token: AuditToken, requirement: String) -> RequirementCheck {
+        do {
+            try CodeRequirement.check(auditToken: token.value, against: requirement, usesDynamicCode: true)
+            return .satisfied
+        } catch CodeRequirement.Error.noSuchCode(let status) {
+            return .failed(.unexamined(status))
+        } catch CodeRequirement.Error.rejected(let status) {
+            return .failed(.unsatisfied(status))
+        } catch CodeRequirement.Error.invalidRequirement(let status) {
+            return .failed(.invalidRequirement(status))
+        } catch {
+            return .failed(.unexamined(errSecCSInternalError))
+        }
     }
 
     func dynamicStatus(of token: AuditToken) -> UInt32? {

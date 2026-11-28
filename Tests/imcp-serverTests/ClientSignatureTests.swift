@@ -46,6 +46,9 @@ final class ClientSignatureTests: XCTestCase {
 
     private static let claudeApp = "com.anthropic.claudefordesktop"
 
+    /// `errSecErrnoBase` plus `EPERM`, which App Sandbox returns for a signature over about 1 MB.
+    private static let permissionDenied: OSStatus = 100_001
+
     private static let passingStatus = ClientSignaturePolicy.Status.valid | ClientSignaturePolicy.Status.runtime
 
     private static let passingFuses = ElectronFuses(
@@ -116,13 +119,18 @@ final class ClientSignatureTests: XCTestCase {
 
         func parentProcessID(of pid: pid_t) -> pid_t? { parents[pid] }
 
-        func satisfies(_ token: AuditToken, requirement: String) -> Bool {
-            guard let signature = signatures[token] else { return false }
+        /// Processes that the app can't examine, as for a signature over the sandbox's limit.
+        var unexaminable: Set<AuditToken> = []
+
+        func check(_ token: AuditToken, requirement: String) -> RequirementCheck {
+            guard !unexaminable.contains(token), let signature = signatures[token] else {
+                return .failed(.unexamined(ClientSignatureTests.permissionDenied))
+            }
             var expected = CodeRequirement.signed(identifier: signature.identifier, team: signature.team)
             if requirement.contains("subject.O]"), let publisher = signature.publisher {
                 expected += #" and certificate leaf[subject.O] = "\#(publisher)""#
             }
-            return requirement == expected
+            return requirement == expected ? .satisfied : .failed(.unsatisfied(errSecCSReqFailed))
         }
 
         func dynamicStatus(of token: AuditToken) -> UInt32? {
@@ -367,7 +375,7 @@ final class ClientSignatureTests: XCTestCase {
         evidence.client.identifier = "com.anthropic.claudefordesktop"
         XCTAssertEqual(
             ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-            .failed(.invalidSignature)
+            .failed(.invalidSignature(.unsatisfied(errSecCSReqFailed)))
         )
 
         // The publisher is part of the requirement too.
@@ -375,7 +383,7 @@ final class ClientSignatureTests: XCTestCase {
         evidence.client.publisher = "Someone Else"
         XCTAssertEqual(
             ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-            .failed(.invalidSignature)
+            .failed(.invalidSignature(.unsatisfied(errSecCSReqFailed)))
         )
     }
 
@@ -389,15 +397,15 @@ final class ClientSignatureTests: XCTestCase {
             let (evidence, verifier) = directEvidence(change: change)
             XCTAssertEqual(
                 ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-                .failed(.invalidSignature)
+                .failed(.invalidSignature(.missingIdentity))
             )
         }
     }
 
     func testEachRuleOfTheBar() {
         let cases: [(ClientSignatureFailure, (inout ProcessReport) -> Void)] = [
-            (.invalidSignature, { $0.status &= ~ClientSignaturePolicy.Status.valid }),
-            (.invalidSignature, { $0.isStaticallyValid = false }),
+            (.invalidSignature(.statusNotValid(isLive: false)), { $0.status &= ~ClientSignaturePolicy.Status.valid }),
+            (.invalidSignature(.staticValidation), { $0.isStaticallyValid = false }),
             (.notHardened, { $0.status &= ~ClientSignaturePolicy.Status.runtime }),
             (.debuggable, { $0.getTaskAllow = true }),
             (.debuggable, { $0.status |= ClientSignaturePolicy.Status.getTaskAllow }),
@@ -514,7 +522,7 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(verifier.dynamicStatus(of: evidence.client.token), Self.passingStatus)
         XCTAssertEqual(
             ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-            .failed(.invalidSignature)
+            .failed(.invalidSignature(.proxyValidity))
         )
 
         // The same for the helper.
@@ -543,7 +551,7 @@ final class ClientSignatureTests: XCTestCase {
             verifier.statuses = [:]
             XCTAssertEqual(
                 ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-                .failed(.invalidSignature),
+                .failed(.invalidSignature(.staticValidation)),
                 String(describing: result)
             )
         }
@@ -552,8 +560,41 @@ final class ClientSignatureTests: XCTestCase {
         let (unknown, verifier) = directEvidence { $0.form = .unknown }
         XCTAssertEqual(
             ClientVerification.verify(unknown, serverProcessID: 300, using: verifier),
-            .failed(.invalidSignature)
+            .failed(.invalidSignature(.unknownForm))
         )
+    }
+
+    func testLogNamesWhyTheAppCouldNotExamineTheClient() {
+        // In App Sandbox, the app can't examine a client whose signature is over about 1 MB.
+        let (evidence, base) = directEvidence(identifier: "codex")
+        var verifier = base
+        verifier.unexaminable = [evidence.client.token]
+        let verification = ClientVerification.verify(evidence, serverProcessID: 300, using: verifier)
+        XCTAssertEqual(verification, .failed(.invalidSignature(.unexamined(Self.permissionDenied))))
+
+        guard case .failed(let failure) = verification else { return XCTFail("Expected a failure") }
+        XCTAssertEqual(
+            failure.logDescription,
+            "invalidSignature: iMCP couldn't examine the running code (OSStatus 100001)"
+        )
+        XCTAssertEqual(failure.message, "iMCP can't verify this app's signature.")
+        XCTAssertEqual(
+            ClientSignatureFailure.invalidSignature(.unsatisfied(errSecCSReqFailed)).logDescription,
+            "invalidSignature: the code doesn't satisfy the requirement (OSStatus \(errSecCSReqFailed))"
+        )
+        XCTAssertEqual(ClientSignatureFailure.debuggable.logDescription, "debuggable")
+    }
+
+    func testRealVerifierNamesTheCause() throws {
+        let verifier = SystemCodeVerifier()
+        let token = ownToken()
+        XCTAssertEqual(verifier.check(token, requirement: "always"), .satisfied)
+        guard case .failed(.unsatisfied) = verifier.check(token, requirement: "never") else {
+            return XCTFail("A requirement that the code fails is unsatisfied")
+        }
+        guard case .failed(.invalidRequirement) = verifier.check(token, requirement: "identifier") else {
+            return XCTFail("A requirement that doesn't compile is invalid")
+        }
     }
 
     func testUnreadableLiveStatusFailsClosed() {
@@ -856,10 +897,11 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(report.token, token)
 
         let verifier = SystemCodeVerifier()
-        XCTAssertTrue(verifier.satisfies(token, requirement: "always"))
-        XCTAssertFalse(verifier.satisfies(token, requirement: "never"))
-        XCTAssertFalse(
-            verifier.satisfies(token, requirement: CodeRequirement.signed(identifier: "com.anthropic.claude-code"))
+        XCTAssertEqual(verifier.check(token, requirement: "always"), .satisfied)
+        XCTAssertNotEqual(verifier.check(token, requirement: "never"), .satisfied)
+        XCTAssertNotEqual(
+            verifier.check(token, requirement: CodeRequirement.signed(identifier: "com.anthropic.claude-code")),
+            .satisfied
         )
         let status = try XCTUnwrap(verifier.dynamicStatus(of: token))
         XCTAssertNotEqual(status & ClientSignaturePolicy.Status.valid, 0)

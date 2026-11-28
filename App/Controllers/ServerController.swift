@@ -1295,7 +1295,7 @@ actor ServerNetworkManager {
             )
         case .failed(let failure):
             log.notice(
-                "Connection \(connectionID) is from \(client ?? "", privacy: .public)\(launcher, privacy: .public), which fails the signature check: \(String(describing: failure), privacy: .public)"
+                "Connection \(connectionID) is from \(client ?? "", privacy: .public)\(launcher, privacy: .public), which fails the signature check: \(failure.logDescription, privacy: .public)"
             )
         case .unidentified:
             log.info("Connection \(connectionID) didn't identify its client")

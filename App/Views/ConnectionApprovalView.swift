@@ -307,7 +307,7 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
             record: nil,
             hasUnrecognizedCredential: false,
             wasTrustedByName: true,
-            verification: .failed(.invalidSignature)
+            verification: .failed(.invalidSignature(.unexamined(100001)))
         ),
         enabledServiceNames: ["Calendar", "Contacts", "Location"],
         onApprove: { alwaysTrust in
