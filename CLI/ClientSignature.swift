@@ -787,16 +787,11 @@ struct SystemProcessInspector: ProcessInspecting {
             electron: nil
         )
 
-        // A guest made with dynamic code reports the kernel's code directory hash for the process.
-        // A guest made without it reads the code on disk,
-        // and `SecCodeCheckValidity` on it fails with `errSecCSStaticCodeChanged`
-        // when the main executable on disk isn't the one that runs.
-        // Its hash is the hash on disk, which must equal the kernel's.
-        guard let running = ProcessInspection.code(for: token, usesDynamicCode: true),
-            let runningHash = ProcessInspection.signingInformation(of: running, flags: 0)?[kSecCodeInfoUnique]
-                as? Data,
-            let code = ProcessInspection.code(for: token, usesDynamicCode: false),
-            SecCodeCheckValidity(code, [], nil) == errSecSuccess,
+        // `SecCodeCheckValidity` checks that the code on disk agrees with the running code,
+        // and fails with `errSecCSStaticCodeChanged` when it doesn't (`CSCommon.h`).
+        // That documented check decides; see ``ProcessInspection/binding(for:)`` for the hashes.
+        let binding = ProcessInspection.binding(for: token)
+        guard binding.validity == errSecSuccess, let code = binding.code, let runningHash = binding.runningHash,
             // `SecCode.h` says to validate code before reading its signing information.
             let information = ProcessInspection.signingInformation(
                 of: code,
@@ -818,27 +813,27 @@ struct SystemProcessInspector: ProcessInspecting {
         report.allowsDYLDEnvironment =
             entitlements["com.apple.security.cs.allow-dyld-environment-variables"] as? Bool == true
 
-        // Without a path or a file, the form stays unknown, which fails the client.
+        // The form comes from the validated code object, not from the file system:
+        // a single executable is its own main executable, and a bundle contains its main executable.
+        // Without a path or a main executable, the form stays unknown, which fails the client.
         var staticCode: SecStaticCode?
         var path: CFURL?
-        var status = stat()
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
-            SecCodeCopyPath(staticCode, [], &path) == errSecSuccess, let url = path as URL?,
-            stat(url.path, &status) == 0
+            SecCodeCopyPath(staticCode, [], &path) == errSecSuccess, let url = (path as URL?)?.standardizedFileURL,
+            let mainExecutable = (information[kSecCodeInfoMainExecutable] as? URL)?.standardizedFileURL
         else { return report }
 
-        switch status.st_mode & S_IFMT {
-        case S_IFREG:
+        guard mainExecutable != url else {
             report.form = .executable
-        case S_IFDIR:
-            report.form = .bundle
-            report.isApplication = url.pathExtension == "app"
-            // Read the fuses before the validation, so that the validation covers what was read.
-            report.electron = ProcessInspection.electronFuses(inBundle: url)
-            report.isStaticallyValid = ProcessInspection.bundleIsValid(staticCode, runningHash: runningHash)
-        default:
-            break
+            return report
         }
+        report.form = .bundle
+        report.isApplication = url.pathExtension == "app"
+        let check = ProcessInspection.checkBundle(at: url) {
+            ProcessInspection.bundleIsValid(staticCode, runningHash: runningHash)
+        }
+        report.electron = check.electron
+        report.isStaticallyValid = check.isValid
         return report
     }
 }
@@ -928,18 +923,126 @@ enum ProcessInspection {
         return unique == runningHash
     }
 
-    /// Returns the Electron fuses in a bundle, or `nil` if the bundle doesn't contain Electron.
+    /// What ``binding(for:)`` found about a running process and its code on disk.
+    struct CodeBinding {
+        /// The guest that reads the code on disk, made without dynamic code.
+        var code: SecCode?
+        /// The result of `SecCodeCheckValidity` on ``code``.
+        var validity: OSStatus
+        /// `kSecCodeInfoUnique` of a guest made with dynamic code.
+        var runningHash: Data?
+        /// `kSecCodeInfoUnique` of ``code``, read even when ``validity`` fails, for tests.
+        var diskHash: Data?
+    }
+
+    /// Checks the running process with `token` against its code on disk.
     ///
-    /// A framework that exists but can't be read, or that has no fuse wire,
-    /// gives fuses with no values, which fail the client.
-    static func electronFuses(inBundle url: URL) -> ElectronFuses? {
-        let framework = url.appendingPathComponent(ElectronFuses.frameworkPath)
-        var status = stat()
-        guard stat(framework.path, &status) == 0 else {
-            return errno == ENOENT ? nil : ElectronFuses()
+    /// The documented check is `SecCodeCheckValidity`,
+    /// which fails with `errSecCSStaticCodeChanged` when the code on disk doesn't match what runs.
+    /// The hashes are observed behavior on macOS 27.0.1, not documented behavior:
+    /// a guest made with dynamic code kept the old hash after the file was replaced,
+    /// while the guest made without it took the new file's hash.
+    /// ``SystemProcessInspector/report(for:)`` requires the two to be equal as well,
+    /// and compares the bundle's hash with ``runningHash`` after the static validation.
+    static func binding(for token: AuditToken) -> CodeBinding {
+        let running = code(for: token, usesDynamicCode: true)
+        let runningHash = running.flatMap { signingInformation(of: $0, flags: 0)?[kSecCodeInfoUnique] as? Data }
+        guard let disk = code(for: token, usesDynamicCode: false) else {
+            return CodeBinding(code: nil, validity: errSecCSNoSuchCode, runningHash: runningHash, diskHash: nil)
         }
-        guard let binary = try? Data(contentsOf: framework, options: .alwaysMapped) else { return ElectronFuses() }
-        return ElectronFuses.read(from: binary) ?? ElectronFuses()
+        return CodeBinding(
+            code: disk,
+            validity: SecCodeCheckValidity(disk, [], nil),
+            runningHash: runningHash,
+            diskHash: signingInformation(of: disk, flags: 0)?[kSecCodeInfoUnique] as? Data
+        )
+    }
+
+    /// The identity of a file: which file it is, and whether it changed.
+    ///
+    /// A process of the same user can set the modification time,
+    /// but not the status change time, which a write or a rename updates.
+    struct FileIdentity: Equatable {
+        var device: dev_t
+        var inode: ino_t
+        var size: off_t
+        var modified: timespec
+        var changed: timespec
+
+        init(_ status: stat) {
+            device = status.st_dev
+            inode = status.st_ino
+            size = status.st_size
+            modified = status.st_mtimespec
+            changed = status.st_ctimespec
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.device == rhs.device && lhs.inode == rhs.inode && lhs.size == rhs.size
+                && lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec
+                && lhs.changed.tv_sec == rhs.changed.tv_sec && lhs.changed.tv_nsec == rhs.changed.tv_nsec
+        }
+    }
+
+    /// What a path names: nothing, a file with an identity, or something that can't be read.
+    enum PathState: Equatable {
+        case absent
+        case file(FileIdentity)
+        case unreadable
+    }
+
+    /// Returns what `path` names now, following symbolic links.
+    static func state(of path: String) -> PathState {
+        var status = stat()
+        guard stat(path, &status) == 0 else { return errno == ENOENT ? .absent : .unreadable }
+        return status.st_mode & S_IFMT == S_IFREG ? .file(FileIdentity(status)) : .unreadable
+    }
+
+    /// Reads a bundle's Electron fuses, runs `validate`, and checks that the framework didn't change meanwhile.
+    ///
+    /// The fuses are read through one open descriptor,
+    /// and the file's identity comes from that descriptor.
+    /// After `validate`, the path must name the same file,
+    /// or still name nothing if it named nothing before.
+    /// The validator opens the bundle's files by path itself,
+    /// so this can't show that it read the same bytes;
+    /// it shows only that the framework file was the same before and after.
+    ///
+    /// - Returns: The fuses, `nil` if the bundle doesn't contain Electron,
+    ///   and whether the bundle is valid and unchanged.
+    static func checkBundle(at url: URL, validate: () -> Bool) -> (electron: ElectronFuses?, isValid: Bool) {
+        let path = url.appendingPathComponent(ElectronFuses.frameworkPath).path
+        let before: PathState
+        let electron: ElectronFuses?
+        let descriptor = open(path, O_RDONLY | O_CLOEXEC)
+        if descriptor < 0 {
+            before = errno == ENOENT ? .absent : .unreadable
+            electron = before == .absent ? nil : ElectronFuses()
+        } else {
+            defer { close(descriptor) }
+            var status = stat()
+            if fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == S_IFREG {
+                before = .file(FileIdentity(status))
+                electron = fuses(in: descriptor, size: Int(status.st_size)) ?? ElectronFuses()
+            } else {
+                before = .unreadable
+                electron = ElectronFuses()
+            }
+        }
+
+        let isValid = validate()
+        guard before != .unreadable, state(of: path) == before else { return (electron, false) }
+        return (electron, isValid)
+    }
+
+    /// Reads the fuses from the file open as `descriptor`.
+    private static func fuses(in descriptor: Int32, size: Int) -> ElectronFuses? {
+        guard size > 0 else { return nil }
+        guard let mapping = mmap(nil, size, PROT_READ, MAP_PRIVATE, descriptor, 0), mapping != MAP_FAILED else {
+            return nil
+        }
+        defer { munmap(mapping, size) }
+        return ElectronFuses.read(from: Data(bytesNoCopy: mapping, count: size, deallocator: .none))
     }
 
     /// Returns the organization in the subject of `certificate`.

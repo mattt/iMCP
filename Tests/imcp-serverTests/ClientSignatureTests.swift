@@ -866,43 +866,177 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(verifier.parentProcessID(of: getpid()), getppid())
     }
 
-    func testReportFailsWhenCodeOnDiskIsNotTheRunningCode() throws {
-        // Run a copy of a signed executable, then replace the file, as an update does.
+    /// Builds two ad hoc signed executables with one signing identifier and different code hashes,
+    /// or skips if the tools aren't installed.
+    private func makeSignedVersions(in directory: URL) throws -> (first: URL, second: URL) {
+        func run(_ tool: String, _ arguments: [String]) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() } catch { return false }
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        }
+
+        var versions: [URL] = []
+        for version in 1 ... 2 {
+            let source = directory.appendingPathComponent("v\(version).c")
+            try Data("#include <unistd.h>\nint main(void) { sleep(30); return \(version); }\n".utf8).write(to: source)
+            let executable = directory.appendingPathComponent("v\(version)")
+            guard try run("/usr/bin/xcrun", ["clang", "-o", executable.path, source.path]),
+                try run("/usr/bin/codesign", ["-f", "-s", "-", "-i", "com.example.imcp-probe", executable.path])
+            else { throw XCTSkip("Building and signing the probes needs clang and codesign, which aren't available") }
+            versions.append(executable)
+        }
+        return (versions[0], versions[1])
+    }
+
+    func testReportFollowsTheCodeThatRuns() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let (first, second) = try makeSignedVersions(in: directory)
         let executable = directory.appendingPathComponent("probe")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+        try FileManager.default.copyItem(at: first, to: executable)
 
-        let child = Process()
-        child.executableURL = executable
-        child.arguments = ["30"]
-        try child.run()
-        defer { child.terminate() }
-
+        func start() throws -> Process {
+            let process = Process()
+            process.executableURL = executable
+            try process.run()
+            return process
+        }
         let inspector = SystemProcessInspector()
-        let token = try XCTUnwrap(inspector.auditToken(of: child.processIdentifier))
-        let before = try XCTUnwrap(inspector.report(for: token))
-        XCTAssertTrue(before.isSignatureValid)
-        XCTAssertEqual(before.form, .executable)
-        XCTAssertNil(before.isStaticallyValid)
 
+        // The first version runs from the path.
+        let old = try start()
+        defer { old.terminate() }
+        let oldToken = try XCTUnwrap(inspector.auditToken(of: old.processIdentifier))
+        let before = ProcessInspection.binding(for: oldToken)
+        XCTAssertEqual(before.validity, errSecSuccess)
+        let oldHash = try XCTUnwrap(before.runningHash)
+        XCTAssertEqual(before.diskHash, oldHash)
+        let passing = try XCTUnwrap(inspector.report(for: oldToken))
+        XCTAssertTrue(passing.isSignatureValid)
+        XCTAssertEqual(passing.identifier, "com.example.imcp-probe")
+        XCTAssertEqual(passing.form, .executable)
+
+        // An update replaces the file while the old process runs.
         let replacement = directory.appendingPathComponent("replacement")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/cat"), to: replacement)
+        try FileManager.default.copyItem(at: second, to: replacement)
         XCTAssertEqual(rename(replacement.path, executable.path), 0)
 
-        let after = try XCTUnwrap(inspector.report(for: token))
-        XCTAssertFalse(after.isSignatureValid)
-        XCTAssertNil(after.identifier)
-        // The app's own status read can't replace the failure.
-        XCTAssertEqual(
-            ClientSignaturePolicy.failure(
-                of: after,
-                liveStatus: before.status | ClientSignaturePolicy.Status.runtime,
-                role: .client
-            ),
-            .invalidSignature
+        let replaced = ProcessInspection.binding(for: oldToken)
+        XCTAssertEqual(replaced.validity, errSecCSStaticCodeChanged)
+        // Observed on macOS 27.0.1: the guest with dynamic code keeps the running hash,
+        // and the guest without it takes the new file's hash.
+        XCTAssertEqual(replaced.runningHash, oldHash)
+        let newHash = try XCTUnwrap(replaced.diskHash)
+        XCTAssertNotEqual(newHash, oldHash)
+        let failing = try XCTUnwrap(inspector.report(for: oldToken))
+        XCTAssertFalse(failing.isSignatureValid)
+        XCTAssertNil(failing.identifier)
+
+        // A new process from the replaced file passes again.
+        let new = try start()
+        defer { new.terminate() }
+        let newToken = try XCTUnwrap(inspector.auditToken(of: new.processIdentifier))
+        let restarted = ProcessInspection.binding(for: newToken)
+        XCTAssertEqual(restarted.validity, errSecSuccess)
+        XCTAssertEqual(restarted.runningHash, newHash)
+        XCTAssertEqual(restarted.diskHash, newHash)
+        let passingAgain = try XCTUnwrap(inspector.report(for: newToken))
+        XCTAssertTrue(passingAgain.isSignatureValid)
+        XCTAssertEqual(passingAgain.identifier, "com.example.imcp-probe")
+    }
+
+    // MARK: - Bundle checks
+
+    /// Makes a bundle directory with an Electron Framework binary whose fuses pass.
+    private func makeElectronBundle() throws -> (bundle: URL, framework: URL) {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).app")
+        let framework = bundle.appendingPathComponent(ElectronFuses.frameworkPath)
+        try FileManager.default.createDirectory(
+            at: framework.deletingLastPathComponent(),
+            withIntermediateDirectories: true
         )
+        try Self.fuseWire("010011011").write(to: framework)
+        return (bundle, framework)
+    }
+
+    private static func fuseWire(_ fuses: String) -> Data {
+        var data = Data(repeating: 0, count: 16)
+        data.append(ElectronFuses.sentinel)
+        data.append(contentsOf: [1, UInt8(fuses.count)])
+        data.append(Data(fuses.utf8))
+        return data
+    }
+
+    func testBundleCheckPassesWhenNothingChanges() throws {
+        let (bundle, _) = try makeElectronBundle()
+        defer { try? FileManager.default.removeItem(at: bundle) }
+
+        let check = ProcessInspection.checkBundle(at: bundle) { true }
+        XCTAssertTrue(check.isValid)
+        XCTAssertEqual(check.electron, Self.passingFuses)
+
+        XCTAssertFalse(ProcessInspection.checkBundle(at: bundle) { false }.isValid)
+    }
+
+    func testBundleCheckFailsWhenFrameworkIsReplacedDuringValidation() throws {
+        let (bundle, framework) = try makeElectronBundle()
+        defer { try? FileManager.default.removeItem(at: bundle) }
+
+        // The fuses were read from one file; the validation sees another.
+        let check = ProcessInspection.checkBundle(at: bundle) {
+            let other = bundle.appendingPathComponent("other")
+            try? Self.fuseWire("110011011").write(to: other)
+            return rename(other.path, framework.path) == 0
+        }
+        XCTAssertFalse(check.isValid)
+    }
+
+    func testBundleCheckFailsWhenFrameworkIsRewrittenInPlace() throws {
+        let (bundle, framework) = try makeElectronBundle()
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let attributes = try FileManager.default.attributesOfItem(atPath: framework.path)
+
+        // A rewrite of the same size that puts the modification time back still changes the status change time.
+        let check = ProcessInspection.checkBundle(at: bundle) {
+            guard let handle = try? FileHandle(forWritingTo: framework) else { return false }
+            try? handle.write(contentsOf: Self.fuseWire("110011011"))
+            try? handle.close()
+            try? FileManager.default.setAttributes(
+                [.modificationDate: attributes[.modificationDate] as Any],
+                ofItemAtPath: framework.path
+            )
+            return true
+        }
+        XCTAssertFalse(check.isValid)
+    }
+
+    func testBundleCheckFailsWhenFrameworkAppearsOrDisappears() throws {
+        let (bundle, framework) = try makeElectronBundle()
+        defer { try? FileManager.default.removeItem(at: bundle) }
+
+        let removed = ProcessInspection.checkBundle(at: bundle) {
+            (try? FileManager.default.removeItem(at: framework)) != nil
+        }
+        XCTAssertFalse(removed.isValid)
+
+        // No framework when the fuses were read, and one when the bundle was validated.
+        let appeared = ProcessInspection.checkBundle(at: bundle) {
+            (try? Self.fuseWire("110011011").write(to: framework)) != nil
+        }
+        XCTAssertNil(appeared.electron)
+        XCTAssertFalse(appeared.isValid)
+
+        // A bundle without Electron that stays without it passes with no fuses.
+        try FileManager.default.removeItem(at: framework)
+        let plain = ProcessInspection.checkBundle(at: bundle) { true }
+        XCTAssertNil(plain.electron)
+        XCTAssertTrue(plain.isValid)
     }
 
     private func ownToken() -> AuditToken {
