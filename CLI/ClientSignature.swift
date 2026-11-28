@@ -373,8 +373,8 @@ struct VerifiedClient: Hashable, Sendable {
 enum ClientSignatureFailure: Hashable, Sendable {
     /// The process tree doesn't match what `imcp-server` reported.
     case processTree
-    /// The app couldn't read the code-signing status of the client or its helper itself.
-    case statusUnavailable
+    /// The app couldn't read the code-signing status of the client.
+    case statusUnavailable(InvalidSignatureCause)
     /// The signature isn't valid, or Apple didn't issue its certificate to a team.
     ///
     /// The log names the cause; the dialog shows only that the client is unverified.
@@ -395,13 +395,21 @@ enum ClientSignatureFailure: Hashable, Sendable {
     case unknownLauncher
     /// The helper that started `imcp-server` has a different team from the client.
     case launcherTeam
+    /// The known helper that started `imcp-server` failed a check.
+    indirect case launcher(ClientSignatureFailure)
 
     /// The failure for the log, with its cause.
     var logDescription: String {
-        if case .invalidSignature(let cause) = self {
+        switch self {
+        case .invalidSignature(let cause):
             return "invalidSignature: \(cause)"
+        case .statusUnavailable(let cause):
+            return "statusUnavailable: \(cause)"
+        case .launcher(let failure):
+            return "launcher: \(failure.logDescription)"
+        default:
+            return String(describing: self)
         }
-        return String(describing: self)
     }
 }
 
@@ -436,7 +444,7 @@ enum InvalidSignatureCause: Error, Hashable, Sendable, CustomStringConvertible {
         case .staticValidation:
             return "the bundle on disk didn't pass static validation"
         case .statusNotValid(let isLive):
-            return "the \(isLive ? "kernel's" : "reported") status isn't valid"
+            return "the \(isLive ? "live" : "reported") status isn't valid"
         case .missingIdentity:
             return "the report has no usable identifier or team"
         case .unexamined(let status):
@@ -468,8 +476,8 @@ protocol CodeVerifying {
     /// Checks the running process with `token` against `requirement`.
     func check(_ token: AuditToken, requirement: String) -> RequirementCheck
     /// Returns the dynamic code-signing status of the process with `token`,
-    /// or `nil` if it can't be read.
-    func dynamicStatus(of token: AuditToken) -> UInt32?
+    /// or why it can't be read.
+    func dynamicStatus(of token: AuditToken) -> Result<UInt32, InvalidSignatureCause>
 }
 
 /// What iMCP knows about the signature of the client on a connection.
@@ -513,6 +521,9 @@ enum ClientVerification: Hashable, Sendable {
             guard serverParent == client.token.processID else { return .failed(.processTree) }
         }
 
+        // A failed check in `imcp-server` leaves the report without an identity,
+        // so name that cause before looking for the identity.
+        guard client.isSignatureValid else { return .failed(.invalidSignature(.proxyValidity)) }
         let signature: ClientSignature
         switch verifiedSignature(of: client, using: verifier) {
         case .success(let verified):
@@ -521,26 +532,44 @@ enum ClientVerification: Hashable, Sendable {
             return .failed(.invalidSignature(cause))
         }
         // The app reads each status word itself; it doesn't fall back to the reported one.
-        guard let clientStatus = verifier.dynamicStatus(of: client.token) else {
-            return .failed(.statusUnavailable)
+        let clientStatus: UInt32
+        switch verifier.dynamicStatus(of: client.token) {
+        case .success(let status):
+            clientStatus = status
+        case .failure(let cause):
+            return .failed(.statusUnavailable(cause))
         }
         if let failure = ClientSignaturePolicy.failure(of: client, liveStatus: clientStatus, role: .client) {
             return .failed(failure)
         }
 
         if let launcher = evidence.launcher {
-            guard
-                let known = ClientSignaturePolicy.knownLaunchers.first(where: {
-                    launcher.identifier == $0.identifier
-                        && verifier.check(launcher.token, requirement: $0.requirement) == .satisfied
-                })
-            else { return .failed(.unknownLauncher) }
-            guard known.team == signature.team else { return .failed(.launcherTeam) }
-            guard let launcherStatus = verifier.dynamicStatus(of: launcher.token) else {
-                return .failed(.statusUnavailable)
+            guard launcher.isSignatureValid else { return .failed(.launcher(.invalidSignature(.proxyValidity))) }
+            // A helper that doesn't satisfy a known helper's requirement is unknown.
+            // A check that couldn't run keeps its cause.
+            var known: ClientSignaturePolicy.KnownLauncher?
+            for candidate in ClientSignaturePolicy.knownLaunchers where launcher.identifier == candidate.identifier {
+                switch verifier.check(launcher.token, requirement: candidate.requirement) {
+                case .satisfied:
+                    known = candidate
+                case .failed(.unsatisfied):
+                    continue
+                case .failed(let cause):
+                    return .failed(.launcher(.invalidSignature(cause)))
+                }
+                break
             }
-            if ClientSignaturePolicy.failure(of: launcher, liveStatus: launcherStatus, role: .launcher) != nil {
-                return .failed(.unknownLauncher)
+            guard let known else { return .failed(.unknownLauncher) }
+            guard known.team == signature.team else { return .failed(.launcherTeam) }
+            let launcherStatus: UInt32
+            switch verifier.dynamicStatus(of: launcher.token) {
+            case .success(let status):
+                launcherStatus = status
+            case .failure(let cause):
+                return .failed(.launcher(.statusUnavailable(cause)))
+            }
+            if let failure = ClientSignaturePolicy.failure(of: launcher, liveStatus: launcherStatus, role: .launcher) {
+                return .failed(.launcher(failure))
             }
         }
 

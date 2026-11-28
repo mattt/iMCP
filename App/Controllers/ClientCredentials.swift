@@ -551,6 +551,16 @@ final class ClientCredentialStore {
             return signature.publisher ?? "Team \(signature.team)"
         }
 
+        /// What VoiceOver reads for the line under the seal, which names a team
+        /// when the certificate names no organization.
+        var verifiedPublisherAccessibilityLabel: String? {
+            guard let signature = verifiedClient?.signature else { return nil }
+            if let publisher = signature.publisher {
+                return "Verified publisher: \(publisher)"
+            }
+            return "Verified team: \(signature.team)"
+        }
+
         /// What iMCP knows about a client that it couldn't verify, in one sentence,
         /// or `nil` for a verified client.
         var identityNote: String? {

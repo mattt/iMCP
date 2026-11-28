@@ -102,7 +102,9 @@ enum SignatureService {
     }
 
     /// Checks the running process with the request's token against its requirement,
-    /// and reads its dynamic status, from the code signature that the kernel holds.
+    /// and reads its dynamic status, with `kSecGuestAttributeDynamicCode`.
+    /// Observed on macOS 27.0.1, not documented: for a code directory over about 1 MB,
+    /// that guest reads the file at the process's path instead of the kernel's copy.
     static func examine(_ request: Request) -> Reply {
         let requirement: RequirementOutcome
         do {
@@ -291,6 +293,8 @@ final class SignatureServiceVerifier: CodeVerifying {
     private lazy var connection = session()
     /// The status that the service read with each requirement check, by token.
     private var statuses: [AuditToken: SignatureService.StatusRead] = [:]
+    /// Why the service gave no answer for a token.
+    private var failures: [AuditToken: InvalidSignatureCause] = [:]
 
     init(session: @escaping () -> SignatureService.Session = { SignatureService.Session() }) {
         self.session = session
@@ -306,16 +310,24 @@ final class SignatureServiceVerifier: CodeVerifying {
             statuses[token] = reply.status
             return reply.requirement.check
         case .failure(let failure):
-            return .failed(.service(failure.description))
+            let cause = InvalidSignatureCause.service(failure.description)
+            failures[token] = cause
+            return .failed(cause)
         }
     }
 
-    func dynamicStatus(of token: AuditToken) -> UInt32? {
-        if let status = statuses[token] {
-            return status.value
+    func dynamicStatus(of token: AuditToken) -> Result<UInt32, InvalidSignatureCause> {
+        if statuses[token] == nil, failures[token] == nil {
+            // The checks read the status with a requirement; ask with one that every process satisfies.
+            _ = check(token, requirement: "always")
         }
-        // The checks read the status with a requirement; ask with one that every process satisfies.
-        _ = check(token, requirement: "always")
-        return statuses[token]?.value
+        switch statuses[token] {
+        case .status(let status):
+            return .success(status)
+        case .failed(let status):
+            return .failure(.unexamined(status))
+        case nil:
+            return .failure(failures[token] ?? .unexamined(errSecCSInternalError))
+        }
     }
 }

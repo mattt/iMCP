@@ -534,6 +534,8 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("An untrusted signature must ask") }
         XCTAssertEqual(teamOnly.verifiedPublisher, "Team ABCDE12345")
+        XCTAssertEqual(teamOnly.verifiedPublisherAccessibilityLabel, "Verified team: ABCDE12345")
+        XCTAssertEqual(tool.verifiedPublisherAccessibilityLabel, "Verified publisher: Anthropic PBC")
     }
 
     func testSignatureRecordShowsSigningIdentifierNotReportedName() throws {

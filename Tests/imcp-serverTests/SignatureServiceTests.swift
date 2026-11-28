@@ -224,7 +224,7 @@ final class SignatureServiceTests: XCTestCase {
         let token = ClientSignatureTests.ownToken()
 
         XCTAssertEqual(verifier.check(token, requirement: "always"), .satisfied)
-        let status = try XCTUnwrap(verifier.dynamicStatus(of: token))
+        let status = try verifier.dynamicStatus(of: token).get()
         XCTAssertNotEqual(status & ClientSignaturePolicy.Status.valid, 0)
         // The status came with the check's reply.
         XCTAssertEqual(calls, 1)
@@ -262,6 +262,10 @@ final class SignatureServiceTests: XCTestCase {
             failure.logDescription,
             "invalidSignature: iMCP couldn't examine the running code: the signature service didn't answer in time"
         )
-        XCTAssertNil(verifier.dynamicStatus(of: evidence.client.token))
+        // The status read gives the same cause, without asking the service again.
+        XCTAssertEqual(
+            verifier.dynamicStatus(of: evidence.client.token),
+            .failure(.service(SignatureService.Failure.timedOut.description))
+        )
     }
 }

@@ -292,9 +292,12 @@ iMCP checks the signature each time the client connects.
 A client that updated on disk but hasn't restarted
 gets the credential flow until it restarts.
 If iMCP can't verify a client's signature,
-the dialog asks about an unverified app, with the name that it reports,
-and offers a credential instead.
+the dialog asks about an unverified app and offers a credential instead.
 The reason is in iMCP's log.
+The dialog gives the name that the app reports,
+or, if the app presents a credential that you haven't approved yet,
+the name of the client that iMCP created the credential for;
+for a credential that iMCP didn't create or has removed, it says so.
 
 > [!IMPORTANT]
 > A command-line client such as Claude Code or Codex
@@ -756,7 +759,9 @@ It accepts connections only from code that satisfies the app's requirement,
 and the app accepts only a service signed by the same team
 with the identifier `co.dododo.iMCP.SignatureService`.
 If the app can't reach the service or gets no answer in 3 seconds,
-the client is unverified and gets the approval dialog.
+the client is unverified and gets the approval dialog,
+unless it presents a trusted credential,
+which approves it without the service.
 See [`SignatureService`](/App/Controllers/SignatureService.swift).
 
 Debug builds made with `CODE_SIGNING_ALLOWED=NO` are signed ad hoc,

@@ -133,8 +133,11 @@ final class ClientSignatureTests: XCTestCase {
             return requirement == expected ? .satisfied : .failed(.unsatisfied(errSecCSReqFailed))
         }
 
-        func dynamicStatus(of token: AuditToken) -> UInt32? {
-            unreadable.contains(token) ? nil : statuses[token] ?? ClientSignatureTests.passingStatus
+        func dynamicStatus(of token: AuditToken) -> Result<UInt32, InvalidSignatureCause> {
+            guard !unreadable.contains(token) else {
+                return .failure(.unexamined(ClientSignatureTests.permissionDenied))
+            }
+            return .success(statuses[token] ?? ClientSignatureTests.passingStatus)
         }
     }
 
@@ -338,7 +341,20 @@ final class ClientSignatureTests: XCTestCase {
         evidence.launcher?.status |= ClientSignaturePolicy.Status.platformBinary
         XCTAssertEqual(
             ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-            .failed(.unknownLauncher)
+            .failed(.launcher(.platformBinary))
+        )
+    }
+
+    func testKnownLauncherThatCannotBeExaminedKeepsItsCause() {
+        let (evidence, base) = launcherEvidence()
+        var verifier = base
+        verifier.unexaminable = [evidence.launcher!.token]
+        let verification = ClientVerification.verify(evidence, serverProcessID: 300, using: verifier)
+        XCTAssertEqual(verification, .failed(.launcher(.invalidSignature(.unexamined(Self.permissionDenied)))))
+        guard case .failed(let failure) = verification else { return XCTFail("Expected a failure") }
+        XCTAssertEqual(
+            failure.logDescription,
+            "launcher: invalidSignature: iMCP couldn't examine the running code (OSStatus 100001)"
         )
     }
 
@@ -519,7 +535,7 @@ final class ClientSignatureTests: XCTestCase {
         // `imcp-server` found that the code on disk doesn't match the running code,
         // and the app's own status read is good.
         let (evidence, verifier) = directEvidence { $0.isSignatureValid = false }
-        XCTAssertEqual(verifier.dynamicStatus(of: evidence.client.token), Self.passingStatus)
+        XCTAssertEqual(verifier.dynamicStatus(of: evidence.client.token), .success(Self.passingStatus))
         XCTAssertEqual(
             ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
             .failed(.invalidSignature(.proxyValidity))
@@ -528,10 +544,21 @@ final class ClientSignatureTests: XCTestCase {
         // The same for the helper.
         var (launched, launchedVerifier) = launcherEvidence()
         launched.launcher?.isSignatureValid = false
+        launched.launcher?.identifier = nil
         launchedVerifier.statuses = [:]
         XCTAssertEqual(
             ClientVerification.verify(launched, serverProcessID: 300, using: launchedVerifier),
-            .failed(.unknownLauncher)
+            .failed(.launcher(.invalidSignature(.proxyValidity)))
+        )
+
+        // A failed check leaves the report without an identity; the log names the failed check.
+        var (unnamed, unnamedVerifier) = directEvidence { $0.isSignatureValid = false }
+        unnamed.client.identifier = nil
+        unnamed.client.team = nil
+        unnamedVerifier.statuses = [:]
+        XCTAssertEqual(
+            ClientVerification.verify(unnamed, serverProcessID: 300, using: unnamedVerifier),
+            .failed(.invalidSignature(.proxyValidity))
         )
     }
 
@@ -588,9 +615,12 @@ final class ClientSignatureTests: XCTestCase {
         let (evidence, base) = directEvidence()
         var verifier = base
         verifier.unreadable = [evidence.client.token]
+        let verification = ClientVerification.verify(evidence, serverProcessID: 300, using: verifier)
+        XCTAssertEqual(verification, .failed(.statusUnavailable(.unexamined(Self.permissionDenied))))
+        guard case .failed(let failure) = verification else { return XCTFail("Expected a failure") }
         XCTAssertEqual(
-            ClientVerification.verify(evidence, serverProcessID: 300, using: verifier),
-            .failed(.statusUnavailable)
+            failure.logDescription,
+            "statusUnavailable: iMCP couldn't examine the running code (OSStatus 100001)"
         )
 
         let (launched, launchedBase) = launcherEvidence()
@@ -598,7 +628,7 @@ final class ClientSignatureTests: XCTestCase {
         launchedVerifier.unreadable = [launched.launcher!.token]
         XCTAssertEqual(
             ClientVerification.verify(launched, serverProcessID: 300, using: launchedVerifier),
-            .failed(.statusUnavailable)
+            .failed(.launcher(.statusUnavailable(.unexamined(Self.permissionDenied))))
         )
     }
 
@@ -953,10 +983,7 @@ final class ClientSignatureTests: XCTestCase {
         let old = try start()
         defer { old.terminate() }
         let oldToken = try XCTUnwrap(inspector.auditToken(of: old.processIdentifier))
-        let before = ProcessInspection.binding(for: oldToken)
-        XCTAssertEqual(before.validity, errSecSuccess)
-        let oldHash = try XCTUnwrap(before.runningHash)
-        XCTAssertEqual(before.diskHash, oldHash)
+        XCTAssertEqual(ProcessInspection.binding(for: oldToken).validity, errSecSuccess)
         let passing = try XCTUnwrap(inspector.report(for: oldToken))
         XCTAssertTrue(passing.isSignatureValid)
         XCTAssertEqual(passing.identifier, "com.example.imcp-probe")
@@ -967,14 +994,11 @@ final class ClientSignatureTests: XCTestCase {
         try FileManager.default.copyItem(at: second, to: replacement)
         XCTAssertEqual(rename(replacement.path, executable.path), 0)
 
-        let replaced = ProcessInspection.binding(for: oldToken)
-        XCTAssertEqual(replaced.validity, errSecCSStaticCodeChanged)
-        let newHash = try XCTUnwrap(replaced.diskHash)
-        XCTAssertNotEqual(newHash, oldHash)
-        // Observed on macOS 27.0.1: for a small code directory,
-        // the guest with dynamic code keeps the running hash;
-        // for a large one, it reads the file too, so only the validity check tells them apart.
-        XCTAssertEqual(replaced.runningHash, isLarge ? newHash : oldHash)
+        // The documented check rejects the old process, for a code directory of either size.
+        // Observed on macOS 27.0.1, and not asserted: for a small code directory,
+        // the guest with dynamic code kept the running hash;
+        // for a large one, it read the file too, so only the validity check told them apart.
+        XCTAssertEqual(ProcessInspection.binding(for: oldToken).validity, errSecCSStaticCodeChanged)
         let failing = try XCTUnwrap(inspector.report(for: oldToken))
         XCTAssertFalse(failing.isSignatureValid)
         XCTAssertNil(failing.identifier)
@@ -983,10 +1007,7 @@ final class ClientSignatureTests: XCTestCase {
         let new = try start()
         defer { new.terminate() }
         let newToken = try XCTUnwrap(inspector.auditToken(of: new.processIdentifier))
-        let restarted = ProcessInspection.binding(for: newToken)
-        XCTAssertEqual(restarted.validity, errSecSuccess)
-        XCTAssertEqual(restarted.runningHash, newHash)
-        XCTAssertEqual(restarted.diskHash, newHash)
+        XCTAssertEqual(ProcessInspection.binding(for: newToken).validity, errSecSuccess)
         let passingAgain = try XCTUnwrap(inspector.report(for: newToken))
         XCTAssertTrue(passingAgain.isSignatureValid)
         XCTAssertEqual(passingAgain.identifier, "com.example.imcp-probe")

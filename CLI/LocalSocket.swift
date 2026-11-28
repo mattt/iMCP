@@ -758,9 +758,11 @@ enum CodeRequirement {
 
     /// Checks the running process with `auditToken` against `requirement`.
     ///
-    /// - Parameter usesDynamicCode: Whether to validate the process
-    ///   from the code directory that the kernel holds for it.
-    ///   A sandboxed caller needs this to validate a process outside its container.
+    /// - Parameter usesDynamicCode: Whether to pass `kSecGuestAttributeDynamicCode`,
+    ///   which a sandboxed caller needs to validate a process outside its container.
+    ///   Observed on macOS 27.0.1, not documented: such a guest uses the code directory
+    ///   that the kernel holds for a code directory up to about 1 MB,
+    ///   and reads the file at the process's path for a larger one.
     static func check(auditToken: audit_token_t, against requirement: String, usesDynamicCode: Bool) throws {
         let compiled = try compile(requirement)
         let tokenData = withUnsafeBytes(of: auditToken) { Data($0) }

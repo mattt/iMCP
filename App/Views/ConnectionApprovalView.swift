@@ -27,7 +27,9 @@ struct ConnectionApprovalView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                if let client = request.verifiedClient, let publisher = request.verifiedPublisher {
+                if let client = request.verifiedClient, let publisher = request.verifiedPublisher,
+                    let accessibilityLabel = request.verifiedPublisherAccessibilityLabel
+                {
                     Label {
                         Text(publisher)
                     } icon: {
@@ -36,7 +38,7 @@ struct ConnectionApprovalView: View {
                     }
                     .help("Team \(client.signature.team)")
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Verified publisher: \(publisher)")
+                    .accessibilityLabel(accessibilityLabel)
                     .accessibilityValue("Team \(client.signature.team)")
                 }
             }
