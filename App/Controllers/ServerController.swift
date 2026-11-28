@@ -753,7 +753,7 @@ final class ServerController: ObservableObject {
         alert.messageText = "iMCP Couldn't Trust \(clientName)"
         alert.informativeText = """
             The connection is allowed this time, \
-            but iMCP couldn't save a credential for the client: \(error)
+            but iMCP couldn't save its trust in the client's signature or credential: \(error)
             """
         alert.alertStyle = .warning
         Task { @MainActor in

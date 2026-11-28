@@ -334,7 +334,8 @@ which revokes their credentials or signatures and closes their connections.
 > [!NOTE]
 > Earlier versions of iMCP trusted clients by name.
 > Those clients need your approval again;
-> select "Always trust this client" to give each one a credential.
+> select "Always trust this client" to trust each one by its code signature,
+> or by a credential if iMCP can't verify its signature.
 
 <br clear="all">
 

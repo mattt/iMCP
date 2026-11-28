@@ -58,7 +58,13 @@ struct ConnectionApprovalView: View {
 
                 if let client = request.verifiedClient {
                     Label {
-                        Text("Verified publisher: \(client.signature.publisherDescription)")
+                        // The organization comes from the leaf certificate, which can lack one;
+                        // the team always comes from it.
+                        if let publisher = client.signature.publisher {
+                            Text("Verified publisher: \(publisher) (team \(client.signature.team))")
+                        } else {
+                            Text("Verified team: \(client.signature.team)")
+                        }
                     } icon: {
                         Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(.green)
