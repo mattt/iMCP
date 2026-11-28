@@ -280,9 +280,16 @@ and trusts later versions of the same app.
 You don't need to add anything to the client's settings.
 `imcp-server` finds the app that started it
 and the app that holds the other ends of its standard input and output,
-and iMCP accepts only an app with a valid signature from a certificate that Apple issued,
-the hardened runtime, and no way to run scripts that it doesn't contain.
+and iMCP accepts only an app whose running code matches a valid signature
+from a certificate that Apple issued to a team,
+with the hardened runtime and without entitlements for debugging
+or for loading libraries named in its environment.
+iMCP refuses parts of macOS, interpreters and shells by their signing identifiers,
+and Electron apps whose fuses let them run as Node.js
+or load code from outside their checked `app.asar`.
 iMCP checks the signature each time the client connects.
+A client that updated on disk but hasn't restarted
+gets the credential flow until it restarts.
 If iMCP can't verify a client's signature,
 the dialog says why and offers a credential instead.
 
