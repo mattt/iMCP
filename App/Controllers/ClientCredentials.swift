@@ -539,12 +539,20 @@ final class ClientCredentialStore {
             return "Other software that runs as you outside App Sandbox can use iMCP through this app's signature."
         }
 
+        /// A sentence for a client with a name that an earlier version trusted, or an empty string.
+        private var legacyNameNote: String {
+            guard wasTrustedByName else { return "" }
+            return
+                " You trusted a client with this name before. iMCP now trusts clients by their code signatures or by credentials, not by name."
+        }
+
         /// What iMCP knows about the client beyond the name it reported.
         var identityNote: String {
             if let verifiedClient {
                 let signature = verifiedClient.signature
                 return
                     "Signed by \(signature.publisherDescription) as \(signature.identifier). It reports the name \"\(claimedName)\"."
+                    + legacyNameNote
             }
             if let record {
                 let date = record.issuedAt.formatted(date: .abbreviated, time: .omitted)
@@ -553,12 +561,7 @@ final class ClientCredentialStore {
             if hasUnrecognizedCredential {
                 return "This client presented a credential that iMCP didn't create or has removed."
             }
-            let note = "This client presented no credential, so any app could have sent this name."
-            if wasTrustedByName {
-                return note
-                    + " You trusted a client with this name before. iMCP now trusts clients by credential instead of by name."
-            }
-            return note
+            return "This client presented no credential, so any app could have sent this name." + legacyNameNote
         }
     }
 

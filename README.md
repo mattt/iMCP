@@ -272,8 +272,9 @@ such as Claude Code, Claude, or Codex,
 and trusts other clients by a credential that iMCP created for them.
 
 For a client that passes the signature checks,
-the dialog shows the publisher and the signing identifier
-that iMCP verified, and then the name that the client reports.
+the dialog shows the publisher and team that iMCP verified,
+or only the team when the certificate names no organization,
+and the signing identifier, and then the name that the client reports.
 To skip the dialog next time, select "Always trust this client".
 iMCP stores the client's signing identifier and team in your Keychain,
 and trusts later versions of the same app.
@@ -305,7 +306,7 @@ the dialog says why and offers a credential instead.
 > A credential has the same limit,
 > because such an app can also read the client's settings.
 > Trust by signature saves you from copying a secret
-> and shows you which publisher made the client.
+> and shows you which team made the client.
 > It doesn't protect iMCP from other software that runs as you
 > outside App Sandbox.
 
@@ -716,9 +717,13 @@ such as Claude's `disclaimer`.
 with the facts that the sandboxed app can't read itself:
 entitlements, a static validation of the bundle on disk,
 and the fuses of an Electron app.
-The app checks each token against a requirement
-that pins Apple's certificate, the identifier, the team, and the publisher,
-checks the parent process IDs,
+The app checks the client's token against a requirement
+that pins Apple's certificate, the identifier, and the team,
+and the publisher when the certificate names one
+that iMCP can put in a requirement.
+It checks the helper's token against a requirement
+that pins the helper's identifier and team under Apple's certificate.
+It checks the parent process IDs,
 and then checks the rules in
 [`ClientSignaturePolicy`](/CLI/ClientSignature.swift):
 hardened runtime, no `get-task-allow`,

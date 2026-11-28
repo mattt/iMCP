@@ -253,6 +253,26 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertFalse(unknown.identityNote.contains("no credential"))
     }
 
+    func testLegacyNameNoteForVerifiedAndUnverifiedClients() throws {
+        defaults.set(try JSONEncoder().encode(Set(["claude"])), forKey: "trustedClients")
+        let store = makeStore()
+
+        guard
+            case .ask(let verified) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "claude"
+            ),
+            case .ask(let unverified) = store.evaluate(credential: nil, claimedName: "claude")
+        else { return XCTFail("Every connection must ask") }
+
+        for request in [verified, unverified] {
+            XCTAssertTrue(request.identityNote.contains("You trusted a client with this name before."))
+            XCTAssertTrue(request.identityNote.contains("by their code signatures or by credentials, not by name"))
+        }
+        XCTAssertTrue(verified.identityNote.hasPrefix("Signed by Anthropic PBC"))
+    }
+
     // MARK: - Trust by signature
 
     nonisolated private static let claudeCode = ClientSignature(
