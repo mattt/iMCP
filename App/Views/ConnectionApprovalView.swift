@@ -70,6 +70,15 @@ struct ConnectionApprovalView: View {
                             .foregroundStyle(.green)
                     }
                     .font(.caption)
+                } else {
+                    // iMCP couldn't verify the client; the reason follows in gray.
+                    Label {
+                        Text("Unverified client")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                    }
+                    .font(.caption)
                 }
 
                 Text(request.identityNote)
@@ -307,6 +316,22 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
         onDeny: {
             print("Denied")
         }
+    )
+    .frame(width: 500, height: 400)
+}
+
+#Preview("Unidentified") {
+    ConnectionApprovalView(
+        request: .init(
+            claimedName: "Terminal Script",
+            record: nil,
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: false,
+            verification: .unidentified
+        ),
+        enabledServiceNames: ["Calendar"],
+        onApprove: { _ in },
+        onDeny: {}
     )
     .frame(width: 500, height: 400)
 }
