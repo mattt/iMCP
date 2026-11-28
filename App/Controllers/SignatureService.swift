@@ -246,11 +246,14 @@ enum SignatureService {
             return answer.wait(timeout: timeout)
         }
 
-        /// The first result that arrives, from the reply or from the error handler.
-        private final class Answer: @unchecked Sendable {
+        /// The first result that arrives, from the reply or from the error handler,
+        /// or a timeout once the wait expires.
+        final class Answer: @unchecked Sendable {
             private let lock = NSLock()
             private let semaphore = DispatchSemaphore(value: 0)
             private var result: Result<Reply, Failure>?
+            /// Runs after the wait expires and before the answer is settled, for tests.
+            var afterExpiry: () -> Void = {}
 
             func finish(_ result: Result<Reply, Failure>) {
                 lock.lock()
@@ -261,8 +264,14 @@ enum SignatureService {
             }
 
             func wait(timeout: DispatchTimeInterval) -> Result<Reply, Failure> {
-                if semaphore.wait(timeout: .now() + timeout) == .timedOut {
-                    finish(.failure(.timedOut))
+                guard semaphore.wait(timeout: .now() + timeout) == .success else {
+                    // A reply can still arrive and store a result before this takes the lock.
+                    // The wait has expired, so the answer is a timeout whatever arrived.
+                    afterExpiry()
+                    lock.lock()
+                    defer { lock.unlock() }
+                    result = .failure(.timedOut)
+                    return .failure(.timedOut)
                 }
                 lock.lock()
                 defer { lock.unlock() }

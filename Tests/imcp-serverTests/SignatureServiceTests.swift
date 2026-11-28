@@ -177,6 +177,20 @@ final class SignatureServiceTests: XCTestCase {
         XCTAssertEqual(session.examine(request), .failure(.timedOut))
     }
 
+    func testExpiredWaitReturnsTimeoutEvenIfAReplyArrivesLate() {
+        let reply = SignatureService.Reply(requirement: .satisfied, status: .status(1))
+
+        // A success that arrives after the wait expired, before the answer is settled.
+        let late = SignatureService.Session.Answer()
+        late.afterExpiry = { late.finish(.success(reply)) }
+        XCTAssertEqual(late.wait(timeout: .milliseconds(10)), .failure(.timedOut))
+
+        // A success that arrives in time wins.
+        let prompt = SignatureService.Session.Answer()
+        prompt.finish(.success(reply))
+        XCTAssertEqual(prompt.wait(timeout: .seconds(1)), .success(reply))
+    }
+
     func testMalformedAndRefusedReplies() {
         let garbage = session(delegate: StubListener { $0(Data("{}".utf8)) })
         XCTAssertEqual(garbage.examine(request), .failure(.malformedReply))
