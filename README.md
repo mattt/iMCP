@@ -298,6 +298,10 @@ the dialog says why and offers a credential instead.
 > runs the MCP servers in its settings for whatever program starts it,
 > so any app on your Mac that can start that client can use iMCP through it
 > after you trust the client.
+> For an app such as Claude,
+> other software that runs as you outside App Sandbox
+> can use iMCP through the app's signature.
+> The approval dialog says so for each client that iMCP verifies.
 > A credential has the same limit,
 > because such an app can also read the client's settings.
 > Trust by signature saves you from copying a secret

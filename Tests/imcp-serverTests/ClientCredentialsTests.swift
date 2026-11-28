@@ -432,8 +432,14 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertTrue(tool.identityNote.hasPrefix("Signed by Anthropic PBC (Q6L2SF6YDW) as com.anthropic.claude-code."))
         XCTAssertTrue(tool.identityNote.hasSuffix(#"It reports the name "claude"."#))
         XCTAssertNil(tool.signatureNote)
-        XCTAssertNotNil(tool.sharedAccessNote)
-        XCTAssertNil(app.sharedAccessNote)
+        XCTAssertEqual(
+            tool.sharedAccessNote,
+            "Any app on this Mac that can start com.anthropic.claude-code can use iMCP through it."
+        )
+        XCTAssertEqual(
+            app.sharedAccessNote,
+            "Other software that runs as you outside App Sandbox can use iMCP through this app's signature."
+        )
     }
 
     func testRecordsFromEarlierVersionsDecodeWithoutSignature() throws {

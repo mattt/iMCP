@@ -490,14 +490,19 @@ final class ClientCredentialStore {
             }
         }
 
-        /// A warning for a verified client that runs for whatever process starts it, or `nil`.
+        /// A warning about who else can use iMCP through a verified client's signature, or `nil`.
         ///
         /// A command-line tool, such as Claude Code, runs the MCP servers that it's told to run,
         /// so trusting its signature trusts every app that can start it.
+        /// An unsandboxed process can also hand an app's connection to another process,
+        /// so trusting an app's signature trusts such processes too.
         var sharedAccessNote: String? {
-            guard let verifiedClient, !verifiedClient.isApplication else { return nil }
-            return
-                "Any app on this Mac that can start \(verifiedClient.signature.identifier) can use iMCP through it."
+            guard let verifiedClient else { return nil }
+            guard verifiedClient.isApplication else {
+                return
+                    "Any app on this Mac that can start \(verifiedClient.signature.identifier) can use iMCP through it."
+            }
+            return "Other software that runs as you outside App Sandbox can use iMCP through this app's signature."
         }
 
         /// What iMCP knows about the client beyond the name it reported.
