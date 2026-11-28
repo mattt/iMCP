@@ -246,13 +246,12 @@ the Phone app asks you to confirm before dialing.
 
 ### Approve connections
 
-<img align="right" width="372" src="/Assets/imcp-screenshot-approve-connection.png" alt="Screenshot of the iMCP Connection Request dialog with Deny and Allow buttons" />
+<img align="right" width="372" src="/Assets/imcp-screenshot-approve-connection.png" alt="Screenshot of the iMCP dialog that asks whether to allow an app to connect, with Don't Allow and Allow buttons" />
 
 The first time an AI app connects,
-iMCP shows a "Client Connection Request" dialog
-with the name the app reports
-and the services that the app can use.
-Click "Allow" to connect.
+iMCP asks whether to allow it to connect
+and names the services that the app can use.
+Click "Allow" to connect, or "Don't Allow" to refuse.
 "Allow" turns on a second after the dialog opens,
 and pressing Return doesn't click it,
 so that a click or a key press meant for another window
@@ -272,10 +271,11 @@ such as Claude Code, Claude, or Codex,
 and trusts other clients by a credential that iMCP created for them.
 
 For a client that passes the signature checks,
-the dialog shows the publisher and team that iMCP verified,
-or only the team when the certificate names no organization,
-and the signing identifier, and then the name that the client reports.
-To skip the dialog next time, select "Always trust this client".
+the dialog names the signing identifier
+and the publisher that iMCP verified,
+or the team when the certificate names no organization;
+the team is in the publisher's tooltip.
+To skip the dialog next time, select "Always allow this app".
 iMCP stores the client's signing identifier and team in your Keychain,
 and trusts later versions of the same app.
 You don't need to add anything to the client's settings.
@@ -292,7 +292,9 @@ iMCP checks the signature each time the client connects.
 A client that updated on disk but hasn't restarted
 gets the credential flow until it restarts.
 If iMCP can't verify a client's signature,
-the dialog says why and offers a credential instead.
+the dialog asks about an unverified app, with the name that it reports,
+and offers a credential instead.
+The reason is in iMCP's log.
 
 > [!IMPORTANT]
 > A command-line client such as Claude Code or Codex
@@ -317,7 +319,7 @@ environment variable in the client's MCP settings,
 and sends it to iMCP after it checks that iMCP is genuine.
 iMCP stores only a hash of each credential, in your Keychain.
 
-To skip the dialog next time, select "Always trust this client".
+To skip the dialog next time, select "Always allow this client".
 If the client already presents a credential,
 for example because an earlier version of iMCP
 [set up Claude Desktop](#connect-to-claude-desktop),
@@ -335,8 +337,9 @@ which revokes their credentials or signatures and closes their connections.
 > [!NOTE]
 > Earlier versions of iMCP trusted clients by name.
 > Those clients need your approval again;
-> select "Always trust this client" to trust each one by its code signature,
-> or by a credential if iMCP can't verify its signature.
+> select "Always allow this app" to trust each one by its code signature,
+> or "Always allow this client" to trust it by a credential
+> if iMCP can't verify its signature.
 
 <br clear="all">
 
@@ -454,7 +457,7 @@ so that Claude Desktop starts the `imcp-server` executable in the app.
 iMCP keeps the other MCP servers in the file,
 and keeps a credential that an earlier version of iMCP wrote there.
 The first time Claude Desktop connects, iMCP still asks you to approve it;
-select "Always trust this client" to trust it by its code signature.
+select "Always allow this app" to trust it by its code signature.
 
 <details>
 <summary>Configure Claude Desktop manually</summary>

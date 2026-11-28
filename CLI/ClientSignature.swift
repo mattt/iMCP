@@ -377,7 +377,7 @@ enum ClientSignatureFailure: Hashable, Sendable {
     case statusUnavailable
     /// The signature isn't valid, or Apple didn't issue its certificate to a team.
     ///
-    /// The dialog shows one sentence for every cause; the log names the cause.
+    /// The log names the cause; the dialog shows only that the client is unverified.
     case invalidSignature(InvalidSignatureCause)
     /// The client is part of macOS.
     case platformBinary
@@ -395,28 +395,6 @@ enum ClientSignatureFailure: Hashable, Sendable {
     case unknownLauncher
     /// The helper that started `imcp-server` has a different team from the client.
     case launcherTeam
-
-    /// One line for the approval dialog.
-    var message: String {
-        switch self {
-        case .processTree:
-            return "iMCP can't confirm which app started this connection."
-        case .statusUnavailable:
-            return "iMCP can't read this app's code-signing status."
-        case .invalidSignature:
-            return "iMCP can't verify this app's signature."
-        case .platformBinary:
-            return "iMCP doesn't trust parts of macOS by their signature."
-        case .notHardened, .debuggable, .allowsDYLDEnvironment:
-            return "This app's signature lets other code change it."
-        case .runsOtherCode:
-            return "This app runs scripts or other programs, so its signature doesn't identify the client."
-        case .electronFuses:
-            return "This app's settings let it run scripts that it doesn't contain."
-        case .unknownLauncher, .launcherTeam:
-            return "iMCP doesn't recognize the helper that started this connection."
-        }
-    }
 
     /// The failure for the log, with its cause.
     var logDescription: String {

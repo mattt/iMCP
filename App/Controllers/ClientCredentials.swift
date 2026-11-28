@@ -511,20 +511,44 @@ final class ClientCredentialStore {
             clientKey
         }
 
-        /// Why iMCP can't trust the client by its signature, in one line,
-        /// or `nil` if the client passes every check.
-        var signatureNote: String? {
-            switch verification {
-            case .verified:
-                return nil
-            case .failed(let failure):
-                return failure.message
-            case .unidentified:
-                return "iMCP can't tell which app started this connection, so it can't check a signature."
+        // MARK: Dialog text
+        //
+        // The dialog follows the Human Interface Guidelines for alerts:
+        // the title is the question, and each other line adds something the person needs.
+        // Why a client failed the signature check goes to the log, not the dialog.
+
+        /// The dialog's title.
+        ///
+        /// For a client that iMCP couldn't verify, the title leaves out the name that it reports,
+        /// because any process can send any name.
+        var title: String {
+            if let verifiedClient {
+                return "Allow “\(verifiedClient.signature.identifier)” to connect to iMCP?"
             }
+            return "Allow an unverified app to connect to iMCP?"
         }
 
-        /// A warning about who else can use iMCP through a verified client's signature, or `nil`.
+        /// The line under the seal for a verified client:
+        /// the publisher, or the team when the certificate names no organization.
+        var verifiedPublisher: String? {
+            guard let signature = verifiedClient?.signature else { return nil }
+            return signature.publisher ?? "Team \(signature.team)"
+        }
+
+        /// What iMCP knows about a client that it couldn't verify, in one sentence,
+        /// or `nil` for a verified client.
+        var identityNote: String? {
+            guard verifiedClient == nil else { return nil }
+            if let record {
+                return "It has the credential that iMCP created for “\(record.name)”."
+            }
+            if hasUnrecognizedCredential {
+                return "It has a credential that iMCP didn’t create or has removed."
+            }
+            return "iMCP can’t verify the app that calls itself “\(claimedName)”."
+        }
+
+        /// Who else gets the access that the person gives a verified client, or `nil`.
         ///
         /// A command-line tool, such as Claude Code, runs the MCP servers that it's told to run,
         /// so trusting its signature trusts every app that can start it.
@@ -533,35 +557,33 @@ final class ClientCredentialStore {
         var sharedAccessNote: String? {
             guard let verifiedClient else { return nil }
             guard verifiedClient.isApplication else {
-                return
-                    "Any app on this Mac that can start \(verifiedClient.signature.identifier) can use iMCP through it."
+                return "Other apps that run it get the same access."
             }
-            return "Other software that runs as you outside App Sandbox can use iMCP through this app's signature."
+            return "Software that runs as you outside App Sandbox can use its connection."
         }
 
-        /// A sentence for a client with a name that an earlier version trusted, or an empty string.
-        private var legacyNameNote: String {
-            guard wasTrustedByName else { return "" }
-            return
-                " You trusted a client with this name before. iMCP now trusts clients by their code signatures or by credentials, not by name."
+        /// A sentence for a client with a name that an earlier version trusted, or `nil`.
+        var legacyNameNote: String? {
+            wasTrustedByName ? "iMCP no longer trusts clients by name." : nil
         }
 
-        /// What iMCP knows about the client beyond the name it reported.
-        var identityNote: String {
-            if let verifiedClient {
-                let signature = verifiedClient.signature
-                return
-                    "Signed by \(signature.publisherDescription) as \(signature.identifier). It reports the name \"\(claimedName)\"."
-                    + legacyNameNote
-            }
-            if let record {
-                let date = record.issuedAt.formatted(date: .abbreviated, time: .omitted)
-                return "This client uses the credential that iMCP created for \"\(record.name)\" on \(date)."
-            }
-            if hasUnrecognizedCredential {
-                return "This client presented a credential that iMCP didn't create or has removed."
-            }
-            return "This client presented no credential, so any app could have sent this name." + legacyNameNote
+        /// The label of the checkbox that trusts the client.
+        var alwaysAllowLabel: String {
+            verifiedClient != nil ? "Always allow this app" : "Always allow this client"
+        }
+
+        /// What the person must do after choosing the checkbox, or `nil` if nothing.
+        ///
+        /// iMCP issues a credential only for an unverified client without one that iMCP knows.
+        var alwaysAllowNote: String? {
+            guard verifiedClient == nil, record == nil else { return nil }
+            return "iMCP gives you a credential to add to the client’s settings."
+        }
+
+        /// The sentence that names the services that the client can use.
+        static func servicesNote(for serviceNames: [String]) -> String {
+            guard !serviceNames.isEmpty else { return "No services are turned on." }
+            return "It can use \(ListFormatter.localizedString(byJoining: serviceNames))."
         }
     }
 

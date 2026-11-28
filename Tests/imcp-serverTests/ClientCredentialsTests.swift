@@ -247,10 +247,38 @@ final class ClientCredentialsTests: XCTestCase {
             case .ask(let unknown) = store.evaluate(credential: ClientCredential.generate(), claimedName: "Client")
         else { return XCTFail("Every connection must ask") }
 
-        XCTAssertTrue(unnamed.identityNote.hasPrefix("This client presented no credential"))
-        XCTAssertTrue(formerlyTrusted.identityNote.hasPrefix("This client presented no credential"))
-        XCTAssertTrue(formerlyTrusted.identityNote.contains("You trusted a client with this name before"))
-        XCTAssertFalse(unknown.identityNote.contains("no credential"))
+        XCTAssertEqual(unnamed.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(unnamed.identityNote, "iMCP can’t verify the app that calls itself “Client”.")
+        XCTAssertNil(unnamed.legacyNameNote)
+        XCTAssertEqual(formerlyTrusted.identityNote, "iMCP can’t verify the app that calls itself “Claude”.")
+        XCTAssertEqual(formerlyTrusted.legacyNameNote, "iMCP no longer trusts clients by name.")
+        XCTAssertEqual(unknown.identityNote, "It has a credential that iMCP didn’t create or has removed.")
+        XCTAssertEqual(unknown.alwaysAllowLabel, "Always allow this client")
+        XCTAssertEqual(unknown.alwaysAllowNote, "iMCP gives you a credential to add to the client’s settings.")
+    }
+
+    func testDialogTextForKnownCredential() throws {
+        let store = makeStore()
+        let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
+        guard case .ask(let request) = store.evaluate(credential: credential, claimedName: "Claude") else {
+            return XCTFail("An untrusted credential must ask")
+        }
+
+        XCTAssertEqual(request.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(request.identityNote, "It has the credential that iMCP created for “Claude Desktop”.")
+        XCTAssertEqual(request.alwaysAllowLabel, "Always allow this client")
+        // Trusting the client trusts the credential that it already has, so there's nothing to add.
+        XCTAssertNil(request.alwaysAllowNote)
+        XCTAssertNil(request.sharedAccessNote)
+    }
+
+    func testServicesNote() {
+        XCTAssertEqual(
+            ClientCredentialStore.Request.servicesNote(for: ["Calendar", "Contacts", "Reminders"]),
+            "It can use Calendar, Contacts, and Reminders."
+        )
+        XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: ["Calendar"]), "It can use Calendar.")
+        XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: []), "No services are turned on.")
     }
 
     func testLegacyNameNoteForVerifiedAndUnverifiedClients() throws {
@@ -267,10 +295,9 @@ final class ClientCredentialsTests: XCTestCase {
         else { return XCTFail("Every connection must ask") }
 
         for request in [verified, unverified] {
-            XCTAssertTrue(request.identityNote.contains("You trusted a client with this name before."))
-            XCTAssertTrue(request.identityNote.contains("by their code signatures or by credentials, not by name"))
+            XCTAssertEqual(request.legacyNameNote, "iMCP no longer trusts clients by name.")
         }
-        XCTAssertTrue(verified.identityNote.hasPrefix("Signed by Anthropic PBC"))
+        XCTAssertNil(verified.identityNote)
     }
 
     // MARK: - Trust by signature
@@ -356,7 +383,9 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("A client that fails the checks must ask") }
 
-        XCTAssertEqual(request.signatureNote, ClientSignatureFailure.electronFuses.message)
+        // The reason for the failure goes to the log; the dialog says only that the app is unverified.
+        XCTAssertEqual(request.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(request.identityNote, "iMCP can’t verify the app that calls itself “Code”.")
         XCTAssertNil(request.verifiedClient)
         XCTAssertNotNil(try store.alwaysTrust(request).credential)
     }
@@ -488,17 +517,23 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("Every connection must ask") }
 
-        XCTAssertTrue(tool.identityNote.hasPrefix("Signed by Anthropic PBC (Q6L2SF6YDW) as com.anthropic.claude-code."))
-        XCTAssertTrue(tool.identityNote.hasSuffix(#"It reports the name "claude"."#))
-        XCTAssertNil(tool.signatureNote)
-        XCTAssertEqual(
-            tool.sharedAccessNote,
-            "Any app on this Mac that can start com.anthropic.claude-code can use iMCP through it."
-        )
-        XCTAssertEqual(
-            app.sharedAccessNote,
-            "Other software that runs as you outside App Sandbox can use iMCP through this app's signature."
-        )
+        XCTAssertEqual(tool.title, "Allow “com.anthropic.claude-code” to connect to iMCP?")
+        XCTAssertEqual(tool.verifiedPublisher, "Anthropic PBC")
+        XCTAssertNil(tool.identityNote)
+        XCTAssertEqual(tool.sharedAccessNote, "Other apps that run it get the same access.")
+        XCTAssertEqual(tool.alwaysAllowLabel, "Always allow this app")
+        XCTAssertNil(tool.alwaysAllowNote)
+        XCTAssertEqual(app.sharedAccessNote, "Software that runs as you outside App Sandbox can use its connection.")
+
+        // A certificate without an organization shows the team.
+        guard
+            case .ask(let teamOnly) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(ClientSignature(identifier: "com.example.app", team: "ABCDE12345")),
+                claimedName: "x"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+        XCTAssertEqual(teamOnly.verifiedPublisher, "Team ABCDE12345")
     }
 
     func testRecordsFromEarlierVersionsDecodeWithoutSignature() throws {

@@ -577,7 +577,6 @@ final class ClientSignatureTests: XCTestCase {
             failure.logDescription,
             "invalidSignature: iMCP couldn't examine the running code (OSStatus 100001)"
         )
-        XCTAssertEqual(failure.message, "iMCP can't verify this app's signature.")
         XCTAssertEqual(
             ClientSignatureFailure.invalidSignature(.unsatisfied(errSecCSReqFailed)).logDescription,
             "invalidSignature: the code doesn't satisfy the requirement (OSStatus \(errSecCSReqFailed))"
