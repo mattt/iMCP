@@ -244,9 +244,11 @@ struct ClientsSettingsView: View {
                             }
                         } label: {
                             let since = client.issuedAt.formatted(date: .abbreviated, time: .omitted)
-                            Text(client.name)
+                            Text(client.displayName)
                             if let signature = client.signature {
-                                Text("\(signature.identifier), signed by \(signature.publisherDescription)")
+                                // The verified publisher, not the name that the client reported.
+                                Text(signature.publisher ?? "Team \(signature.team)")
+                                    .help("Team \(signature.team)")
                                 Text("Trusted by signature since \(since)")
                             } else {
                                 Text("Trusted by credential since \(since)")

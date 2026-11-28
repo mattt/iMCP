@@ -111,6 +111,16 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     /// The identity has no path or code hash, so it keeps working when the client updates.
     var signature: ClientSignature?
 
+    /// The name to show for the client: the signing identifier for a signature,
+    /// or the stored name for a credential.
+    ///
+    /// For a signature, ``name`` is the name that the client reported when the person approved it,
+    /// which any process can send, so iMCP doesn't show it.
+    /// The approval dialog showed the signing identifier, and so does everything after it.
+    var displayName: String {
+        signature?.identifier ?? name
+    }
+
     /// Returns the record identifier for a signing identity.
     ///
     /// A credential's identifier is a hexadecimal hash, so the two kinds can't collide.
@@ -237,7 +247,7 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
 
         let attributes: [CFString: Any] = [
             kSecAttrGeneric: data,
-            kSecAttrLabel: "iMCP client: \(record.name)",
+            kSecAttrLabel: "iMCP client: \(record.displayName)",
         ]
         var status = SecItemUpdate(item as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
@@ -333,7 +343,7 @@ final class ClientCredentialStore {
     var trustedRecords: [ClientRecord] {
         records.values
             .filter(\.isTrusted)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     /// Returns the record for `credential`, if iMCP issued it and hasn't revoked it.
@@ -516,6 +526,12 @@ final class ClientCredentialStore {
         // The dialog follows the Human Interface Guidelines for alerts:
         // the title is the question, and each other line adds something the person needs.
         // Why a client failed the signature check goes to the log, not the dialog.
+
+        /// The name for the log and for alerts after the dialog:
+        /// the signing identifier of a verified client, or the name that the client reported.
+        var displayName: String {
+            verifiedClient?.signature.identifier ?? claimedName
+        }
 
         /// The dialog's title.
         ///

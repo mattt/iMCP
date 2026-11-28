@@ -536,6 +536,50 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(teamOnly.verifiedPublisher, "Team ABCDE12345")
     }
 
+    func testSignatureRecordShowsSigningIdentifierNotReportedName() throws {
+        let store = makeStore()
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Totally Not Claude"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+        XCTAssertEqual(request.displayName, "com.anthropic.claude-code")
+
+        let record = try store.alwaysTrust(request).record
+        XCTAssertEqual(record.displayName, "com.anthropic.claude-code")
+        // A later connection's notification names what the person approved.
+        guard
+            case .approve(let approved) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Something Else"
+            )
+        else { return XCTFail("A trusted signature must approve") }
+        XCTAssertEqual(approved.displayName, "com.anthropic.claude-code")
+
+        // A credential keeps its stored name, and an unverified request its reported one.
+        let credential = try store.issue(name: "Cursor", trusted: true).record
+        XCTAssertEqual(credential.displayName, "Cursor")
+        guard case .ask(let unverified) = store.evaluate(credential: nil, claimedName: "node-test") else {
+            return XCTFail("An unverified client must ask")
+        }
+        XCTAssertEqual(unverified.displayName, "node-test")
+        XCTAssertEqual(store.trustedRecords.map(\.displayName), ["com.anthropic.claude-code", "Cursor"])
+    }
+
+    func testSignatureRecordFromEarlierBuildShowsSigningIdentifier() throws {
+        // A record that this branch stored before the display name existed, with the reported name.
+        let data = Data(
+            #"{"id":"signature:Q6L2SF6YDW:com.anthropic.claude-code","isTrusted":true,"issuedAt":0,"name":"claude","signature":{"identifier":"com.anthropic.claude-code","publisher":"Anthropic PBC","team":"Q6L2SF6YDW"}}"#
+                .utf8
+        )
+        let record = try JSONDecoder().decode(ClientRecord.self, from: data)
+        XCTAssertEqual(record.name, "claude")
+        XCTAssertEqual(record.displayName, "com.anthropic.claude-code")
+    }
+
     func testRecordsFromEarlierVersionsDecodeWithoutSignature() throws {
         let data = Data(#"{"id":"abc","isTrusted":true,"issuedAt":0,"name":"Client"}"#.utf8)
         let record = try JSONDecoder().decode(ClientRecord.self, from: data)

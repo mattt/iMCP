@@ -477,7 +477,7 @@ final class ServerController: ObservableObject {
                 }
             } catch {
                 log.error("Failed to trust client: \(String(describing: error), privacy: .public)")
-                showTrustError(error, clientName: request.claimedName)
+                showTrustError(error, clientName: request.displayName)
             }
 
             // Ask for notification permission to alert on future trusted connections.
@@ -495,7 +495,7 @@ final class ServerController: ObservableObject {
         }
 
         log.notice(
-            "\(approved ? "Approving" : "Denying") \(entry.waiters.count) connection(s) for client: \(request.claimedName)"
+            "\(approved ? "Approving" : "Denying") \(entry.waiters.count) connection(s) for client: \(request.displayName)"
         )
         for (_, waiter) in entry.waiters {
             approved ? waiter.approve() : waiter.deny()
@@ -513,7 +513,7 @@ final class ServerController: ObservableObject {
     private func expireApprovals() {
         let resolution = approvals.expire(now: .now)
         for entry in resolution.removed {
-            log.notice("Approval request for client \(entry.request.claimedName) expired")
+            log.notice("Approval request for client \(entry.request.displayName) expired")
             approvalWindowController.closeWindow(for: entry.key)
             for (_, waiter) in entry.waiters {
                 waiter.deny()
@@ -664,13 +664,13 @@ final class ServerController: ObservableObject {
         switch credentials.evaluate(credential: credential, verification: verification, claimedName: clientName) {
         case .approve(let record):
             log.notice(
-                "Client \(clientName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
+                "Client \(record.displayName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
             )
             credentialSessions.add(connectionID, credentialID: record.id)
             approve()
 
             // Notify the user on auto-approved connections.
-            sendClientConnectionNotification(clientName: record.name)
+            sendClientConnectionNotification(clientName: record.displayName)
 
             return
         case .ask(let pendingRequest):
