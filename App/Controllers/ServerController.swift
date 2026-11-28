@@ -341,12 +341,11 @@ final class ServerController: ObservableObject {
     /// Revokes the credential or the trusted signature of a client and closes its connections.
     func removeTrustedClient(_ record: ClientRecord) {
         objectWillChange.send()
-        do {
-            try credentials.revoke(id: record.id)
-        } catch {
+        let removal = credentials.remove(id: record.id, sessions: &credentialSessions)
+        if let error = removal.error {
             log.error("Failed to remove trusted client: \(String(describing: error), privacy: .public)")
         }
-        closeConnections(credentialSessions.revoke(credentialID: record.id))
+        closeConnections(removal.connections)
     }
 
     func removeLegacyTrustedClient(_ name: String) {
@@ -357,12 +356,11 @@ final class ServerController: ObservableObject {
     /// Revokes every credential and trusted signature, and closes the connections that used one.
     func resetTrustedClients() {
         objectWillChange.send()
-        do {
-            try credentials.revokeAll()
-        } catch {
+        let removal = credentials.removeAll(sessions: &credentialSessions)
+        if let error = removal.error {
             log.error("Failed to remove trusted clients: \(String(describing: error), privacy: .public)")
         }
-        closeConnections(credentialSessions.revokeAll())
+        closeConnections(removal.connections)
     }
 
     /// Closes connections whose credential or trusted signature was removed.

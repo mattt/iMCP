@@ -389,16 +389,55 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertFalse(store.record(for: credential)?.isTrusted ?? true)
     }
 
-    func testRemovingSignatureEndsItsSessions() throws {
+    func testRemovingSignatureReturnsItsConnectionsToClose() throws {
+        // The same calls that `ServerController` makes when it approves and then removes a client.
+        let store = makeStore()
+        let record = try store.trust(Self.claudeCode, name: "claude")
+        let credentialRecord = try store.issue(name: "Other", trusted: true).record
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        let other = UUID()
+        sessions.add(connection, credentialID: record.id)
+        sessions.add(other, credentialID: credentialRecord.id)
+
+        let removal = store.remove(id: record.id, sessions: &sessions)
+        XCTAssertEqual(removal.connections, [connection])
+        XCTAssertNil(removal.error)
+        XCTAssertEqual(sessions.connections, [credentialRecord.id: [other]])
+        XCTAssertNil(store.records[record.id])
+        guard case .ask = store.evaluate(credential: nil, verification: Self.verified(), claimedName: "claude") else {
+            return XCTFail("A removed signature must ask")
+        }
+    }
+
+    func testFailedRemovalStillReturnsConnectionsToClose() throws {
+        struct Failure: Error {}
         let store = makeStore()
         let record = try store.trust(Self.claudeCode, name: "claude")
         var sessions = CredentialSessions()
         let connection = UUID()
         sessions.add(connection, credentialID: record.id)
+        storage.error = Failure()
 
-        try store.revoke(id: record.id)
-        XCTAssertEqual(sessions.revoke(credentialID: record.id), [connection])
-        XCTAssertTrue(storage.records.isEmpty)
+        let removal = store.remove(id: record.id, sessions: &sessions)
+        XCTAssertEqual(removal.connections, [connection])
+        XCTAssertNotNil(removal.error)
+    }
+
+    func testRemovingAllReturnsEveryConnectionToClose() throws {
+        let store = makeStore()
+        let signature = try store.trust(Self.claudeCode, name: "claude")
+        let credential = try store.issue(name: "Other", trusted: true).record
+        var sessions = CredentialSessions()
+        let first = UUID()
+        let second = UUID()
+        sessions.add(first, credentialID: signature.id)
+        sessions.add(second, credentialID: credential.id)
+
+        let removal = store.removeAll(sessions: &sessions)
+        XCTAssertEqual(removal.connections, [first, second])
+        XCTAssertTrue(store.records.isEmpty)
+        XCTAssertTrue(sessions.connections.isEmpty)
     }
 
     func testSignatureKeysCoalescingAndCooldown() {

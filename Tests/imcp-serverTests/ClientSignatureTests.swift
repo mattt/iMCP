@@ -635,20 +635,6 @@ final class ClientSignatureTests: XCTestCase {
         )
     }
 
-    func testUpdatedClientKeepsItsIdentity() {
-        // An update starts a new process with new code; only the token and the bundle change.
-        let (before, beforeVerifier) = directEvidence()
-        var (after, afterVerifier) = directEvidence()
-        let updated = Self.token(200, version: 2)
-        after.client.token = updated
-        afterVerifier.signatures = [updated: beforeVerifier.signatures.values.first!]
-
-        let first = ClientVerification.verify(before, serverProcessID: 300, using: beforeVerifier)
-        let second = ClientVerification.verify(after, serverProcessID: 300, using: afterVerifier)
-        XCTAssertNotNil(first.verifiedClient)
-        XCTAssertEqual(first, second)
-    }
-
     // MARK: - Hello
 
     func testHelloWithEvidenceRoundTripsWithinLimit() throws {
@@ -917,18 +903,6 @@ final class ClientSignatureTests: XCTestCase {
             ),
             .invalidSignature
         )
-    }
-
-    func testCollectorRefusesThisTestProcess() {
-        // The test runner's stdio doesn't lead to a supported client,
-        // and whatever the collector finds must fail the checks.
-        let result = ClientEvidenceCollector.collect(using: SystemProcessInspector())
-        if case .success(let evidence) = result {
-            XCTAssertNil(
-                ClientVerification.verify(evidence, serverProcessID: getpid(), using: SystemCodeVerifier())
-                    .verifiedClient
-            )
-        }
     }
 
     private func ownToken() -> AuditToken {

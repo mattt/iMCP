@@ -394,6 +394,40 @@ final class ClientCredentialStore {
         records.removeValue(forKey: id)
     }
 
+    /// What removing trusted clients did.
+    struct Removal {
+        /// The connections that the removed records approved, which the caller closes.
+        var connections: Set<UUID>
+        /// The error from storage, if a record couldn't be deleted.
+        var error: (any Error)?
+    }
+
+    /// Deletes the record with `id` and returns the connections that it approved.
+    ///
+    /// The connections are returned even if storage fails,
+    /// so that the caller closes them.
+    func remove(id: String, sessions: inout CredentialSessions) -> Removal {
+        let connections = sessions.revoke(credentialID: id)
+        do {
+            try revoke(id: id)
+            return Removal(connections: connections)
+        } catch {
+            return Removal(connections: connections, error: error)
+        }
+    }
+
+    /// Deletes every record and every name from earlier versions,
+    /// and returns every connection that a record approved.
+    func removeAll(sessions: inout CredentialSessions) -> Removal {
+        let connections = sessions.revokeAll()
+        do {
+            try revokeAll()
+            return Removal(connections: connections)
+        } catch {
+            return Removal(connections: connections, error: error)
+        }
+    }
+
     /// Deletes every record and every name from earlier versions.
     func revokeAll() throws {
         try storage.deleteAll()
