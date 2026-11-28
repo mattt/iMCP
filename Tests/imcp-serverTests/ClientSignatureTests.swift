@@ -910,7 +910,10 @@ final class ClientSignatureTests: XCTestCase {
 
     /// Builds two ad hoc signed executables with one signing identifier and different code hashes,
     /// or skips if the tools aren't installed.
-    private func makeSignedVersions(in directory: URL) throws -> (first: URL, second: URL) {
+    ///
+    /// - Parameter isLarge: Whether to make each code directory larger than 1 MB,
+    ///   with 150 MB of data signed in 4 KB pages.
+    private func makeSignedVersions(in directory: URL, isLarge: Bool = false) throws -> (first: URL, second: URL) {
         func run(_ tool: String, _ arguments: [String]) throws -> Bool {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
@@ -925,10 +928,18 @@ final class ClientSignatureTests: XCTestCase {
         var versions: [URL] = []
         for version in 1 ... 2 {
             let source = directory.appendingPathComponent("v\(version).c")
-            try Data("#include <unistd.h>\nint main(void) { sleep(30); return \(version); }\n".utf8).write(to: source)
+            let program =
+                isLarge
+                ? "#include <unistd.h>\nchar blob[150 * 1024 * 1024] = {\(version)};\nint main(void) { sleep(30); return blob[0]; }\n"
+                : "#include <unistd.h>\nint main(void) { sleep(30); return \(version); }\n"
+            try Data(program.utf8).write(to: source)
             let executable = directory.appendingPathComponent("v\(version)")
+            let pageSize = isLarge ? ["--pagesize", "4096"] : []
             guard try run("/usr/bin/xcrun", ["clang", "-o", executable.path, source.path]),
-                try run("/usr/bin/codesign", ["-f", "-s", "-", "-i", "com.example.imcp-probe", executable.path])
+                try run(
+                    "/usr/bin/codesign",
+                    ["-f", "-s", "-", "-i", "com.example.imcp-probe"] + pageSize + [executable.path]
+                )
             else { throw XCTSkip("Building and signing the probes needs clang and codesign, which aren't available") }
             versions.append(executable)
         }
@@ -936,10 +947,20 @@ final class ClientSignatureTests: XCTestCase {
     }
 
     func testReportFollowsTheCodeThatRuns() throws {
+        try checkReportFollowsTheCodeThatRuns(isLarge: false)
+    }
+
+    /// A code directory over 1 MB, as for Codex 0.170.0, which App Sandbox can't examine.
+    /// `imcp-server` runs outside the sandbox, and its documented check still rejects a replaced file.
+    func testReportFollowsTheCodeThatRunsWithLargeSignature() throws {
+        try checkReportFollowsTheCodeThatRuns(isLarge: true)
+    }
+
+    private func checkReportFollowsTheCodeThatRuns(isLarge: Bool) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (first, second) = try makeSignedVersions(in: directory)
+        let (first, second) = try makeSignedVersions(in: directory, isLarge: isLarge)
         let executable = directory.appendingPathComponent("probe")
         try FileManager.default.copyItem(at: first, to: executable)
 
@@ -971,11 +992,12 @@ final class ClientSignatureTests: XCTestCase {
 
         let replaced = ProcessInspection.binding(for: oldToken)
         XCTAssertEqual(replaced.validity, errSecCSStaticCodeChanged)
-        // Observed on macOS 27.0.1: the guest with dynamic code keeps the running hash,
-        // and the guest without it takes the new file's hash.
-        XCTAssertEqual(replaced.runningHash, oldHash)
         let newHash = try XCTUnwrap(replaced.diskHash)
         XCTAssertNotEqual(newHash, oldHash)
+        // Observed on macOS 27.0.1: for a small code directory,
+        // the guest with dynamic code keeps the running hash;
+        // for a large one, it reads the file too, so only the validity check tells them apart.
+        XCTAssertEqual(replaced.runningHash, isLarge ? newHash : oldHash)
         let failing = try XCTUnwrap(inspector.report(for: oldToken))
         XCTAssertFalse(failing.isSignatureValid)
         XCTAssertNil(failing.identifier)
@@ -991,6 +1013,62 @@ final class ClientSignatureTests: XCTestCase {
         let passingAgain = try XCTUnwrap(inspector.report(for: newToken))
         XCTAssertTrue(passingAgain.isSignatureValid)
         XCTAssertEqual(passingAgain.identifier, "com.example.imcp-probe")
+    }
+
+    func testReportValidatesARunningBundle() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (executable, _) = try makeSignedVersions(in: directory)
+
+        // A small app with one sealed resource.
+        let bundle = directory.appendingPathComponent("Probe.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(
+            at: contents.appendingPathComponent("MacOS"),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: contents.appendingPathComponent("Resources"),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.copyItem(at: executable, to: contents.appendingPathComponent("MacOS/Probe"))
+        let plist: [String: Any] = [
+            "CFBundleExecutable": "Probe",
+            "CFBundleIdentifier": "com.example.imcp-probe-app",
+            "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let resource = contents.appendingPathComponent("Resources/data.txt")
+        try Data("sealed".utf8).write(to: resource)
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["-f", "-s", "-", bundle.path]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        guard sign.terminationStatus == 0 else { throw XCTSkip("codesign couldn't sign the probe app") }
+
+        let child = Process()
+        child.executableURL = contents.appendingPathComponent("MacOS/Probe")
+        try child.run()
+        defer { child.terminate() }
+        let inspector = SystemProcessInspector()
+        let token = try XCTUnwrap(inspector.auditToken(of: child.processIdentifier))
+
+        let before = try XCTUnwrap(inspector.report(for: token))
+        XCTAssertTrue(before.isSignatureValid)
+        XCTAssertEqual(before.form, .bundle)
+        XCTAssertTrue(before.isApplication)
+        XCTAssertEqual(before.isStaticallyValid, true)
+        XCTAssertNil(before.electron)
+
+        // A changed resource leaves the code hash the same; only the static validation finds it.
+        try Data("changed".utf8).write(to: resource)
+        let after = try XCTUnwrap(inspector.report(for: token))
+        XCTAssertTrue(after.isSignatureValid)
+        XCTAssertEqual(after.isStaticallyValid, false)
     }
 
     // MARK: - Bundle checks

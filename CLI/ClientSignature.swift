@@ -593,8 +593,11 @@ enum ClientVerification: Hashable, Sendable {
 
 /// Runs the app's checks with the system's code-signing services.
 ///
-/// It validates each token against the kernel's copy of the code signature,
-/// which a sandboxed process can do for a process outside its container.
+/// It validates each token with `kSecGuestAttributeDynamicCode`,
+/// which a sandboxed process needs for a process outside its container.
+/// In App Sandbox on macOS 27.0, that failed with 100001 (`errSecErrnoBase` plus `EPERM`)
+/// for a process whose code directory was larger than about 1 MB, as for Codex 0.170.0,
+/// so such a client fails as ``InvalidSignatureCause/unexamined(_:)``.
 struct SystemCodeVerifier: CodeVerifying {
     func parentProcessID(of pid: pid_t) -> pid_t? {
         ProcessInspection.parentProcessID(of: pid)
@@ -864,7 +867,8 @@ struct SystemProcessInspector: ProcessInspecting {
 
         // `SecCodeCheckValidity` checks that the code on disk agrees with the running code,
         // and fails with `errSecCSStaticCodeChanged` when it doesn't (`CSCommon.h`).
-        // That documented check decides; see ``ProcessInspection/binding(for:)`` for the hashes.
+        // That documented check decides, for a signature of any size;
+        // see ``ProcessInspection/binding(for:)`` for the hashes.
         let binding = ProcessInspection.binding(for: token)
         guard binding.validity == errSecSuccess, let code = binding.code, let runningHash = binding.runningHash,
             // `SecCode.h` says to validate code before reading its signing information.
@@ -905,7 +909,7 @@ struct SystemProcessInspector: ProcessInspecting {
         report.form = .bundle
         report.isApplication = url.pathExtension == "app"
         let check = ProcessInspection.checkBundle(at: url) {
-            ProcessInspection.bundleIsValid(staticCode, runningHash: runningHash)
+            ProcessInspection.bundleIsValid(staticCode, token: token)
         }
         report.electron = check.electron
         report.isStaticallyValid = check.isValid
@@ -948,8 +952,11 @@ enum ProcessInspection {
 
     /// Returns the code object for the running process with `token`.
     ///
-    /// - Parameter usesDynamicCode: Whether to use the kernel's copy of the code signature,
+    /// - Parameter usesDynamicCode: Whether to pass `kSecGuestAttributeDynamicCode`,
     ///   which a sandboxed caller needs for a process outside its container.
+    ///   Observed on macOS 27.0.1: for a code directory up to about 1 MB,
+    ///   such a guest describes the code that the kernel holds;
+    ///   for a larger one, it reads the file at the process's path, like a guest without it.
     static func code(for token: AuditToken, usesDynamicCode: Bool) -> SecCode? {
         var attributes: [CFString: Any] = [kSecGuestAttributeAudit: token.data]
         if usesDynamicCode {
@@ -976,18 +983,20 @@ enum ProcessInspection {
         return information as? [CFString: Any]
     }
 
-    /// Returns whether a bundle's resources and nested code on disk pass a strict validation
-    /// against the code directory that the kernel holds for the running process.
+    /// Returns whether a bundle's resources and nested code on disk pass a strict validation,
+    /// and whether the bundle that passed is still the code that the process with `token` runs.
     ///
     /// The kernel checks the main executable's pages at run time,
     /// so this skips the executable.
     /// For Claude.app, the validation took about 0.1 seconds;
     /// hashing a 330 MB executable, as for Claude Code, took about 0.6 seconds.
     ///
-    /// - Parameter runningHash: The kernel's code directory hash for the process.
-    ///   The bundle's hash, read after the validation, must equal it,
-    ///   so that the bundle wasn't replaced while it was validated.
-    static func bundleIsValid(_ staticCode: SecStaticCode, runningHash: Data) -> Bool {
+    /// After the validation, a new ``binding(for:)`` must pass `SecCodeCheckValidity`,
+    /// the documented check that the code on disk agrees with the running code,
+    /// and its code on disk must have the hash of the bundle that passed.
+    /// This doesn't depend on the size of the signature,
+    /// unlike a comparison with ``CodeBinding/runningHash``.
+    static func bundleIsValid(_ staticCode: SecStaticCode, token: AuditToken) -> Bool {
         let flags = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSCheckNestedCode | kSecCSStrictValidate)
         guard SecStaticCodeCheckValidity(staticCode, flags, nil) == errSecSuccess else { return false }
 
@@ -995,7 +1004,8 @@ enum ProcessInspection {
         guard SecCodeCopySigningInformation(staticCode, [], &information) == errSecSuccess,
             let unique = (information as? [CFString: Any])?[kSecCodeInfoUnique] as? Data
         else { return false }
-        return unique == runningHash
+        let after = binding(for: token)
+        return after.validity == errSecSuccess && after.diskHash == unique
     }
 
     /// What ``binding(for:)`` found about a running process and its code on disk.
@@ -1005,6 +1015,9 @@ enum ProcessInspection {
         /// The result of `SecCodeCheckValidity` on ``code``.
         var validity: OSStatus
         /// `kSecCodeInfoUnique` of a guest made with dynamic code.
+        ///
+        /// Observed on macOS 27.0.1, not documented: this is the running code's hash
+        /// for a code directory up to about 1 MB, and the file's hash for a larger one.
         var runningHash: Data?
         /// `kSecCodeInfoUnique` of ``code``, read even when ``validity`` fails, for tests.
         var diskHash: Data?
@@ -1014,11 +1027,14 @@ enum ProcessInspection {
     ///
     /// The documented check is `SecCodeCheckValidity`,
     /// which fails with `errSecCSStaticCodeChanged` when the code on disk doesn't match what runs.
-    /// The hashes are observed behavior on macOS 27.0.1, not documented behavior:
+    /// The hashes are observed behavior on macOS 27.0.1, not documented behavior.
+    /// For a code directory up to about 1 MB,
     /// a guest made with dynamic code kept the old hash after the file was replaced,
     /// while the guest made without it took the new file's hash.
-    /// ``SystemProcessInspector/report(for:)`` requires the two to be equal as well,
-    /// and compares the bundle's hash with ``runningHash`` after the static validation.
+    /// For a larger one, both took the new file's hash,
+    /// and both failed `SecCodeCheckValidity` with `errSecCSStaticCodeChanged`.
+    /// ``SystemProcessInspector/report(for:)`` requires the two hashes to be equal as well,
+    /// which adds a check only for the smaller code directories.
     static func binding(for token: AuditToken) -> CodeBinding {
         let running = code(for: token, usesDynamicCode: true)
         let runningHash = running.flatMap { signingInformation(of: $0, flags: 0)?[kSecCodeInfoUnique] as? Data }
