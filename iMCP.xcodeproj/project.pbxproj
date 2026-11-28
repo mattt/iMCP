@@ -99,6 +99,12 @@
 		D1E000000000000000000020 /* NotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E000000000000000000010 /* NotesTests.swift */; };
 		D1E000000000000000000021 /* ../../App/Services/NotesQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E000000000000000000011 /* ../../App/Services/NotesQuery.swift */; };
 		D1E000000000000000000030 /* TopoText in Frameworks */ = {isa = PBXBuildFile; productRef = D1E000000000000000000040 /* TopoText */; };
+		C1E5161B0000000000000010 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
+		C1E5161B0000000000000011 /* ClientSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161A0000000000000001 /* ClientSignature.swift */; };
+		C1E5161B0000000000000012 /* SignatureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000004 /* SignatureService.swift */; };
+		C1E5161B0000000000000013 /* SignatureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000004 /* SignatureService.swift */; };
+		C1E5161B0000000000000014 /* SignatureServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000005 /* SignatureServiceTests.swift */; };
+		C1E5161B0000000000000015 /* SignatureService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000001 /* SignatureService.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -122,7 +128,28 @@
 			);
 			runOnlyForDeploymentPostprocessing = 1;
 		};
+		C1E5161B0000000000000023 /* Embed XPC Services */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				C1E5161B0000000000000015 /* SignatureService.xpc in Embed XPC Services */,
+			);
+			name = "Embed XPC Services";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		C1E5161B0000000000000024 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F8F44E652D59038D0075D79C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C1E5161B0000000000000030;
+			remoteInfo = SignatureService;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "imcp-serverTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -189,6 +216,9 @@
 		B13600000000000000000040 /* ../../Shared/Models/OutboundConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/OutboundConfirmation.swift; sourceTree = "<group>"; };
 		D1E000000000000000000010 /* NotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesTests.swift; sourceTree = "<group>"; };
 		D1E000000000000000000011 /* ../../App/Services/NotesQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesQuery.swift; sourceTree = "<group>"; };
+		C1E5161B0000000000000001 /* SignatureService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = SignatureService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1E5161B0000000000000004 /* SignatureService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SignatureService.swift; path = ../../App/Controllers/SignatureService.swift; sourceTree = "<group>"; };
+		C1E5161B0000000000000005 /* SignatureServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignatureServiceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -205,6 +235,13 @@
 				Info.plist,
 			);
 			target = F8F44E6C2D59038D0075D79C /* iMCP */;
+		};
+		C1E5161B0000000000000003 /* Exceptions for "SignatureService" folder in "SignatureService" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = C1E5161B0000000000000030 /* SignatureService */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -233,6 +270,14 @@
 		F8F44EB72D5908D00075D79C /* CLI */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = CLI;
+			sourceTree = "<group>";
+		};
+		C1E5161B0000000000000002 /* SignatureService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				C1E5161B0000000000000003 /* Exceptions for "SignatureService" folder in "SignatureService" target */,
+			);
+			path = SignatureService;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -292,6 +337,13 @@
 				F825BDBF2D9AD00E0063ADD7 /* ServiceLifecycle in Frameworks */,
 				F8CE997B2D591CF200C61CA2 /* MCP in Frameworks */,
 				F825BDC12D9AD00E0063ADD7 /* UnixSignals in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1E5161B0000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -362,6 +414,8 @@
 				5EC5A1E70000000000000004 /* LocalSocketTests.swift */,
 				C1E5161A0000000000000001 /* ClientSignature.swift */,
 				C1E5161A0000000000000004 /* ClientSignatureTests.swift */,
+				C1E5161B0000000000000004 /* SignatureService.swift */,
+				C1E5161B0000000000000005 /* SignatureServiceTests.swift */,
 				5EC5A1E70000000000000006 /* SocketTransport.swift */,
 				5EC5A1E70000000000000008 /* SocketTransportTests.swift */,
 				5EC5A1E7000000000000000A /* ClientCredentials.swift */,
@@ -395,6 +449,7 @@
 				A10000000000000000000002 /* Helper */,
 				A20000000000000000000001 /* Shared */,
 				F8F44EB72D5908D00075D79C /* CLI */,
+				C1E5161B0000000000000002 /* SignatureService */,
 				F8F44E6E2D59038D0075D79C /* Products */,
 				13058B0C8A894B6DB0A7D2A8 /* Frameworks */,
 				04ABF9BC0B3C420EBACC3053 /* Tests */,
@@ -407,6 +462,7 @@
 				F8F44E6D2D59038D0075D79C /* iMCP.app */,
 				A10000000000000000000001 /* iMCP Helper.app */,
 				F8F44EB62D5908D00075D79C /* imcp-server */,
+				C1E5161B0000000000000001 /* SignatureService.xpc */,
 				6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */,
 			);
 			name = Products;
@@ -477,11 +533,13 @@
 				F8F44E6A2D59038D0075D79C /* Frameworks */,
 				F8F44E6B2D59038D0075D79C /* Resources */,
 				F84900952D63C74F0044AA81 /* Copy Executables */,
+				C1E5161B0000000000000023 /* Embed XPC Services */,
 				A20000000000000000000035 /* Build and Embed Home Helper */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C1E5161B0000000000000025 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A20000000000000000000001 /* Shared */,
@@ -531,6 +589,26 @@
 			productName = "imcp-server";
 			productReference = F8F44EB62D5908D00075D79C /* imcp-server */;
 			productType = "com.apple.product-type.tool";
+		};
+		C1E5161B0000000000000030 /* SignatureService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1E5161B0000000000000031 /* Build configuration list for PBXNativeTarget "SignatureService" */;
+			buildPhases = (
+				C1E5161B0000000000000020 /* Sources */,
+				C1E5161B0000000000000021 /* Frameworks */,
+				C1E5161B0000000000000022 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C1E5161B0000000000000002 /* SignatureService */,
+			);
+			name = SignatureService;
+			productName = SignatureService;
+			productReference = C1E5161B0000000000000001 /* SignatureService.xpc */;
+			productType = "com.apple.product-type.xpc-service";
 		};
 /* End PBXNativeTarget section */
 
@@ -594,6 +672,7 @@
 				F8F44E6C2D59038D0075D79C /* iMCP */,
 				F8F44EB52D5908D00075D79C /* imcp-server */,
 				8F6A71ADC0CC6BD168A9167D /* imcp-serverTests */,
+				C1E5161B0000000000000030 /* SignatureService */,
 			);
 		};
 /* End PBXProject section */
@@ -614,6 +693,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F8F44E6B2D59038D0075D79C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1E5161B0000000000000022 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -705,6 +791,8 @@
 				5EC5A1E70000000000000005 /* LocalSocketTests.swift in Sources */,
 				C1E5161A0000000000000002 /* ClientSignature.swift in Sources */,
 				C1E5161A0000000000000005 /* ClientSignatureTests.swift in Sources */,
+				C1E5161B0000000000000013 /* SignatureService.swift in Sources */,
+				C1E5161B0000000000000014 /* SignatureServiceTests.swift in Sources */,
 				5EC5A1E70000000000000007 /* SocketTransport.swift in Sources */,
 				5EC5A1E70000000000000009 /* SocketTransportTests.swift in Sources */,
 				5EC5A1E7000000000000000B /* ClientCredentials.swift in Sources */,
@@ -731,7 +819,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C1E5161B0000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1E5161B0000000000000010 /* LocalSocket.swift in Sources */,
+				C1E5161B0000000000000011 /* ClientSignature.swift in Sources */,
+				C1E5161B0000000000000012 /* SignatureService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C1E5161B0000000000000025 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C1E5161B0000000000000030 /* SignatureService */;
+			targetProxy = C1E5161B0000000000000024 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		730CCB1C20FB35151860DD40 /* Release */ = {
@@ -1146,6 +1252,50 @@
 			};
 			name = Release;
 		};
+		C1E5161B0000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 29;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SignatureService/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 15.1;
+				MARKETING_VERSION = 1.8.4;
+				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				DEVELOPMENT_TEAM = R7AYS6Z734;
+			};
+			name = Debug;
+		};
+		C1E5161B0000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 29;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SignatureService/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 15.1;
+				MARKETING_VERSION = 1.8.4;
+				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				DEVELOPMENT_TEAM = "";
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = TTY35UM57S;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1190,6 +1340,15 @@
 			buildConfigurations = (
 				F8F44EBB2D5908D00075D79C /* Debug */,
 				F8F44EBC2D5908D00075D79C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C1E5161B0000000000000031 /* Build configuration list for PBXNativeTarget "SignatureService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1E5161B0000000000000032 /* Debug */,
+				C1E5161B0000000000000033 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

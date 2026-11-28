@@ -1266,12 +1266,13 @@ actor ServerNetworkManager {
                             timeout: .seconds(5)
                         )
                         let hello = try LocalSocketHello.decode(line)
-                        // `imcp-server` passed the signature check, so the app trusts its report,
-                        // and checks the tokens and the process tree itself.
+                        // `imcp-server` passed the signature check, so the app trusts its report.
+                        // The app checks the process tree itself,
+                        // and the tokens through the signature service outside App Sandbox.
                         let verification = ClientVerification.verify(
                             hello.evidence,
                             serverProcessID: LocalSocket.processID(of: token),
-                            using: SystemCodeVerifier()
+                            using: SignatureServiceVerifier()
                         )
                         return (hello, verification)
                     }

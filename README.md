@@ -718,7 +718,8 @@ with the facts that the sandboxed app can't read itself:
 entitlements, a static validation of the bundle on disk,
 and the fuses of an Electron app.
 The app checks the client's token against a requirement
-that pins Apple's certificate, the identifier, and the team,
+through its signature service (see below),
+which pins Apple's certificate, the identifier, and the team,
 and the publisher when the certificate names one
 that iMCP can put in a requirement.
 It checks the helper's token against a requirement
@@ -735,11 +736,32 @@ A process that runs as the same user outside App Sandbox can still
 start a trusted client with commands of its choice,
 so this check identifies the client but doesn't stop such a process.
 
+The app bundle contains an XPC service,
+`Contents/XPCServices/SignatureService.xpc`,
+that runs outside App Sandbox
+and checks each client's audit token against a requirement for the app.
+It also reads the client's code-signing status,
+and returns the results without making any decision.
+Inside App Sandbox, the same check failed with `EPERM`
+for a process whose code signature was larger than about 1 MB,
+such as Codex:
+in tests on macOS 27.0, a code directory of 819,688 bytes passed
+and one of 1,229,288 bytes failed.
+That limit is observed behavior, not documented behavior.
+Every client goes through the service.
+It accepts connections only from code that satisfies the app's requirement,
+and the app accepts only a service signed by the same team
+with the identifier `co.dododo.iMCP.SignatureService`.
+If the app can't reach the service or gets no answer in 3 seconds,
+the client is unverified and gets the approval dialog.
+See [`SignatureService`](/App/Controllers/SignatureService.swift).
+
 Debug builds made with `CODE_SIGNING_ALLOWED=NO` are signed ad hoc,
 so they have no team to check and no App Sandbox entitlement.
 In Debug builds only,
 each side also accepts a peer that has the expected identifier
-(`imcp-server`, or `iMCP` or `co.dododo.iMCP` for the app),
+(`imcp-server`, `iMCP` or `co.dododo.iMCP` for the app,
+or `SignatureService` or `co.dododo.iMCP.SignatureService` for the service),
 and an unsandboxed app listens at
 `~/Library/Caches/co.dododo.iMCP/imcp.sock`,
 which the Debug CLI tries after the container path.

@@ -585,18 +585,6 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(ClientSignatureFailure.debuggable.logDescription, "debuggable")
     }
 
-    func testRealVerifierNamesTheCause() throws {
-        let verifier = SystemCodeVerifier()
-        let token = ownToken()
-        XCTAssertEqual(verifier.check(token, requirement: "always"), .satisfied)
-        guard case .failed(.unsatisfied) = verifier.check(token, requirement: "never") else {
-            return XCTFail("A requirement that the code fails is unsatisfied")
-        }
-        guard case .failed(.invalidRequirement) = verifier.check(token, requirement: "identifier") else {
-            return XCTFail("A requirement that doesn't compile is invalid")
-        }
-    }
-
     func testUnreadableLiveStatusFailsClosed() {
         let (evidence, base) = directEvidence()
         var verifier = base
@@ -771,7 +759,7 @@ final class ClientSignatureTests: XCTestCase {
         let inspector = SystemProcessInspector()
         let token = try XCTUnwrap(inspector.auditToken(of: getpid()))
         XCTAssertEqual(token.processID, getpid())
-        XCTAssertEqual(token, ownToken())
+        XCTAssertEqual(token, Self.ownToken())
         XCTAssertNil(inspector.auditToken(of: -5))
     }
 
@@ -891,21 +879,11 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(inspector.processesHoldingPeer(of: inspector.standardStream(ends[0])), [getpid()])
     }
 
-    func testReportsAndVerifiesThisProcess() throws {
-        let token = ownToken()
+    func testReportsThisProcess() throws {
+        let token = Self.ownToken()
         let report = try XCTUnwrap(SystemProcessInspector().report(for: token))
         XCTAssertEqual(report.token, token)
-
-        let verifier = SystemCodeVerifier()
-        XCTAssertEqual(verifier.check(token, requirement: "always"), .satisfied)
-        XCTAssertNotEqual(verifier.check(token, requirement: "never"), .satisfied)
-        XCTAssertNotEqual(
-            verifier.check(token, requirement: CodeRequirement.signed(identifier: "com.anthropic.claude-code")),
-            .satisfied
-        )
-        let status = try XCTUnwrap(verifier.dynamicStatus(of: token))
-        XCTAssertNotEqual(status & ClientSignaturePolicy.Status.valid, 0)
-        XCTAssertEqual(verifier.parentProcessID(of: getpid()), getppid())
+        XCTAssertEqual(ProcessInspection.parentProcessID(of: getpid()), getppid())
     }
 
     /// Builds two ad hoc signed executables with one signing identifier and different code hashes,
@@ -913,7 +891,7 @@ final class ClientSignatureTests: XCTestCase {
     ///
     /// - Parameter isLarge: Whether to make each code directory larger than 1 MB,
     ///   with 150 MB of data signed in 4 KB pages.
-    private func makeSignedVersions(in directory: URL, isLarge: Bool = false) throws -> (first: URL, second: URL) {
+    static func makeSignedVersions(in directory: URL, isLarge: Bool = false) throws -> (first: URL, second: URL) {
         func run(_ tool: String, _ arguments: [String]) throws -> Bool {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
@@ -960,7 +938,7 @@ final class ClientSignatureTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (first, second) = try makeSignedVersions(in: directory, isLarge: isLarge)
+        let (first, second) = try Self.makeSignedVersions(in: directory, isLarge: isLarge)
         let executable = directory.appendingPathComponent("probe")
         try FileManager.default.copyItem(at: first, to: executable)
 
@@ -1019,7 +997,7 @@ final class ClientSignatureTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (executable, _) = try makeSignedVersions(in: directory)
+        let (executable, _) = try Self.makeSignedVersions(in: directory)
 
         // A small app with one sealed resource.
         let bundle = directory.appendingPathComponent("Probe.app")
@@ -1159,7 +1137,7 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertTrue(plain.isValid)
     }
 
-    private func ownToken() -> AuditToken {
+    static func ownToken() -> AuditToken {
         var token = audit_token_t()
         var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
         _ = withUnsafeMutablePointer(to: &token) {

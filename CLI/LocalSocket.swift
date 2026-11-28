@@ -688,6 +688,16 @@ enum CodeRequirement {
         #"anchor apple generic and identifier "\#(identifier)" and certificate leaf[subject.OU] = "\#(team)""#
     }
 
+    /// The signing identifier of the signature service in the app bundle, which is its bundle identifier.
+    static let signatureServiceSigningIdentifier = "\(LocalSocket.appBundleIdentifier).SignatureService"
+
+    /// The signing identifier of a Debug build of the signature service made with `CODE_SIGNING_ALLOWED=NO`,
+    /// which the linker signs ad hoc with the executable's name.
+    static let unsignedSignatureServiceSigningIdentifier = "SignatureService"
+
+    /// The requirement that the app checks in its signature service.
+    static let releaseSignatureService = signed(identifier: signatureServiceSigningIdentifier)
+
     /// The requirement that the app checks in `imcp-server`.
     static let releaseClient = signed(identifier: serverSigningIdentifier)
 
@@ -704,6 +714,8 @@ enum CodeRequirement {
         static let debugClient = "(\(releaseClient)) or identifier \"\(serverSigningIdentifier)\""
         static let debugServer =
             "(\(releaseServer)) or identifier \"\(appSigningIdentifier)\" or identifier \"\(unsignedAppSigningIdentifier)\""
+        static let debugSignatureService =
+            "(\(releaseSignatureService)) or identifier \"\(signatureServiceSigningIdentifier)\" or identifier \"\(unsignedSignatureServiceSigningIdentifier)\""
     #endif
 
     /// The requirement for the process that connects to the app.
@@ -712,6 +724,16 @@ enum CodeRequirement {
             debugClient
         #else
             releaseClient
+        #endif
+    }
+
+    /// The requirement for the signature service, which the app checks when it connects.
+    /// The service checks ``server`` in the app.
+    static var signatureService: String {
+        #if DEBUG
+            debugSignatureService
+        #else
+            releaseSignatureService
         #endif
     }
 

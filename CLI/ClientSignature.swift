@@ -8,10 +8,10 @@ import Security
 // gathers facts about the client's signature,
 // and sends them to the app in its hello as ``ClientEvidence``.
 // The app has already checked `imcp-server`'s own signature,
-// so it trusts the report,
-// and it checks again what a sandboxed process can check itself:
-// each forwarded audit token against a code requirement,
-// and the process IDs that link `imcp-server` to the client.
+// so it trusts the report, and it checks two things again:
+// the process IDs that link `imcp-server` to the client, which it reads itself,
+// and each forwarded audit token against a code requirement,
+// which its signature service checks outside App Sandbox.
 // See ``ClientEvidenceCollector`` and ``ClientVerification``.
 //
 // The check removes the need for a pasted credential
@@ -446,6 +446,8 @@ enum InvalidSignatureCause: Error, Hashable, Sendable, CustomStringConvertible {
     case unsatisfied(OSStatus)
     /// The requirement didn't compile.
     case invalidRequirement(OSStatus)
+    /// The app got no answer from its signature service.
+    case service(String)
 
     var description: String {
         switch self {
@@ -465,6 +467,8 @@ enum InvalidSignatureCause: Error, Hashable, Sendable, CustomStringConvertible {
             return "the code doesn't satisfy the requirement (OSStatus \(status))"
         case .invalidRequirement(let status):
             return "the requirement didn't compile (OSStatus \(status))"
+        case .service(let reason):
+            return "iMCP couldn't examine the running code: \(reason)"
         }
     }
 }
@@ -475,7 +479,11 @@ enum RequirementCheck: Hashable, Sendable {
     case failed(InvalidSignatureCause)
 }
 
-/// The checks that the app runs itself on a process that `imcp-server` reported.
+/// The checks that the app runs on a process that `imcp-server` reported.
+///
+/// The app reads parent process IDs itself
+/// and checks code signatures through its signature service,
+/// `SignatureServiceVerifier` in App/Controllers/SignatureService.swift.
 protocol CodeVerifying {
     /// Returns the parent process ID of `pid`, or `nil` if it can't be read.
     func parentProcessID(of pid: pid_t) -> pid_t?
@@ -506,7 +514,7 @@ enum ClientVerification: Hashable, Sendable {
     /// - Parameters:
     ///   - evidence: The evidence from the hello.
     ///   - serverProcessID: The process ID of `imcp-server`, from the socket's audit token.
-    ///   - verifier: The checks that the app runs itself.
+    ///   - verifier: The checks that the app runs, itself and through its signature service.
     static func verify(
         _ evidence: ClientEvidence?,
         serverProcessID: pid_t,
@@ -588,40 +596,6 @@ enum ClientVerification: Hashable, Sendable {
             return .failure(cause)
         }
         return .success(signature)
-    }
-}
-
-/// Runs the app's checks with the system's code-signing services.
-///
-/// It validates each token with `kSecGuestAttributeDynamicCode`,
-/// which a sandboxed process needs for a process outside its container.
-/// In App Sandbox on macOS 27.0, that failed with 100001 (`errSecErrnoBase` plus `EPERM`)
-/// for a process whose code directory was larger than about 1 MB, as for Codex 0.170.0,
-/// so such a client fails as ``InvalidSignatureCause/unexamined(_:)``.
-struct SystemCodeVerifier: CodeVerifying {
-    func parentProcessID(of pid: pid_t) -> pid_t? {
-        ProcessInspection.parentProcessID(of: pid)
-    }
-
-    func check(_ token: AuditToken, requirement: String) -> RequirementCheck {
-        do {
-            try CodeRequirement.check(auditToken: token.value, against: requirement, usesDynamicCode: true)
-            return .satisfied
-        } catch CodeRequirement.Error.noSuchCode(let status) {
-            return .failed(.unexamined(status))
-        } catch CodeRequirement.Error.rejected(let status) {
-            return .failed(.unsatisfied(status))
-        } catch CodeRequirement.Error.invalidRequirement(let status) {
-            return .failed(.invalidRequirement(status))
-        } catch {
-            return .failed(.unexamined(errSecCSInternalError))
-        }
-    }
-
-    func dynamicStatus(of token: AuditToken) -> UInt32? {
-        guard let code = ProcessInspection.code(for: token, usesDynamicCode: true) else { return nil }
-        let information = ProcessInspection.signingInformation(of: code, flags: kSecCSDynamicInformation)
-        return (information?[kSecCodeInfoStatus] as? NSNumber)?.uint32Value
     }
 }
 
