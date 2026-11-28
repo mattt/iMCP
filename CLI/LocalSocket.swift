@@ -249,6 +249,14 @@ enum LocalSocket {
         return .socket(device: status.st_dev, inode: status.st_ino)
     }
 
+    /// Returns whether a socket exists at `path`, following a symbolic link.
+    ///
+    /// A missing path, or a file that isn't a socket, can't take a connection.
+    static func hasSocket(at path: String) -> Bool {
+        var status = stat()
+        return stat(path, &status) == 0 && status.st_mode & S_IFMT == S_IFSOCK
+    }
+
     /// Removes the socket file at `path` unless a copy of iMCP listens on it.
     static func removeStaleSocket(at path: String, isServer: (Int32) -> Bool) throws {
         var status = stat()
