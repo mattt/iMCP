@@ -167,14 +167,15 @@ resolve_bundle_id() {
   fi
   # Match the PRODUCT_BUNDLE_IDENTIFIER key exactly,
   # not settings that contain it, such as DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER,
-  # and skip the CLI, its tests, and values set from other build settings,
+  # and skip the CLI, its tests, the signature service in the app bundle,
+  # and values set from other build settings,
   # such as the helper's $(HELPER_BUNDLE_IDENTIFIER).
   local pattern='^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;'
   while IFS= read -r line; do
     if [[ "${line}" =~ ${pattern} ]]; then
       local value="${BASH_REMATCH[1]}"
       # shellcheck disable=SC2016 # A literal "$(" marks a build-setting reference.
-      if [[ "${value}" != *"imcp-server"* && "${value}" != *'$('* ]]; then
+      if [[ "${value}" != *"imcp-server"* && "${value}" != *".SignatureService" && "${value}" != *'$('* ]]; then
         BUNDLE_ID="${value}"
         return 0
       fi

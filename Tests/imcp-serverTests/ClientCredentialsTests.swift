@@ -168,7 +168,7 @@ final class ClientCredentialsTests: XCTestCase {
             return XCTFail("A connection without a credential must ask")
         }
 
-        let credential = try XCTUnwrap(try store.alwaysTrust(request))
+        let credential = try XCTUnwrap(try store.alwaysTrust(request).credential)
         guard case .approve(let record) = store.evaluate(credential: credential, claimedName: "Cursor") else {
             return XCTFail("The issued credential must approve")
         }
@@ -180,17 +180,17 @@ final class ClientCredentialsTests: XCTestCase {
         }
     }
 
-    func testSettingsCredentialIsTrustedOnlyAfterApproval() throws {
+    func testUntrustedCredentialIsTrustedOnlyAfterApproval() throws {
         let store = makeStore()
-        let credential = try store.credentialForSettings(name: "Claude Desktop", existing: nil)
+        let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
 
         guard case .ask(let request) = store.evaluate(credential: credential, claimedName: "Claude") else {
-            return XCTFail("A credential from settings must ask until it's approved")
+            return XCTFail("An untrusted credential must ask until it's approved")
         }
         XCTAssertEqual(request.record?.name, "Claude Desktop")
         XCTAssertTrue(store.trustedRecords.isEmpty)
 
-        XCTAssertNil(try store.alwaysTrust(request))
+        XCTAssertNil(try store.alwaysTrust(request).credential)
         guard case .approve(let record) = store.evaluate(credential: credential, claimedName: "Claude") else {
             return XCTFail("An approved credential must approve")
         }
@@ -198,20 +198,9 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(store.records.count, 1)
     }
 
-    func testSettingsKeepExistingCredential() throws {
-        let store = makeStore()
-        let credential = try store.credentialForSettings(name: "Claude Desktop", existing: nil)
-
-        XCTAssertEqual(try store.credentialForSettings(name: "Claude Desktop", existing: credential), credential)
-        XCTAssertNotEqual(
-            try store.credentialForSettings(name: "Claude Desktop", existing: ClientCredential.generate()),
-            credential
-        )
-    }
-
     func testApprovalKeyFollowsCredentialNotName() throws {
         let store = makeStore()
-        let credential = try store.credentialForSettings(name: "Client", existing: nil)
+        let credential = try store.issue(name: "Client", trusted: false).credential
         let first = UUID()
         let second = UUID()
 
@@ -231,7 +220,7 @@ final class ClientCredentialsTests: XCTestCase {
 
     func testCooldownKeyFollowsCredentialAndIgnoresName() throws {
         let store = makeStore()
-        let credential = try store.credentialForSettings(name: "Client", existing: nil)
+        let credential = try store.issue(name: "Client", trusted: false).credential
 
         guard case .ask(let withCredential) = store.evaluate(credential: credential, claimedName: "Client"),
             case .ask(let renamed) = store.evaluate(credential: credential, claimedName: "Other Name"),
@@ -258,10 +247,346 @@ final class ClientCredentialsTests: XCTestCase {
             case .ask(let unknown) = store.evaluate(credential: ClientCredential.generate(), claimedName: "Client")
         else { return XCTFail("Every connection must ask") }
 
-        XCTAssertTrue(unnamed.identityNote.hasPrefix("This client presented no credential"))
-        XCTAssertTrue(formerlyTrusted.identityNote.hasPrefix("This client presented no credential"))
-        XCTAssertTrue(formerlyTrusted.identityNote.contains("You trusted a client with this name before"))
-        XCTAssertFalse(unknown.identityNote.contains("no credential"))
+        XCTAssertEqual(unnamed.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(unnamed.identityNote, "iMCP can’t verify the app that calls itself “Client”.")
+        XCTAssertNil(unnamed.legacyNameNote)
+        XCTAssertEqual(formerlyTrusted.identityNote, "iMCP can’t verify the app that calls itself “Claude”.")
+        XCTAssertEqual(formerlyTrusted.legacyNameNote, "iMCP no longer trusts clients by name.")
+        XCTAssertEqual(unknown.identityNote, "It has a credential that iMCP didn’t create or has removed.")
+        XCTAssertEqual(unknown.alwaysAllowLabel, "Always allow this client")
+        XCTAssertEqual(unknown.alwaysAllowNote, "iMCP gives you a credential to add to the client’s settings.")
+    }
+
+    func testDialogTextForKnownCredential() throws {
+        let store = makeStore()
+        let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
+        guard case .ask(let request) = store.evaluate(credential: credential, claimedName: "Claude") else {
+            return XCTFail("An untrusted credential must ask")
+        }
+
+        XCTAssertEqual(request.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(request.identityNote, "It has the credential that iMCP created for “Claude Desktop”.")
+        XCTAssertEqual(request.alwaysAllowLabel, "Always allow this client")
+        // Trusting the client trusts the credential that it already has, so there's nothing to add.
+        XCTAssertNil(request.alwaysAllowNote)
+        XCTAssertNil(request.sharedAccessNote)
+    }
+
+    func testServicesNote() {
+        XCTAssertEqual(
+            ClientCredentialStore.Request.servicesNote(for: ["Calendar", "Contacts", "Reminders"]),
+            "It can use Calendar, Contacts, and Reminders."
+        )
+        XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: ["Calendar"]), "It can use Calendar.")
+        XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: []), "No services are turned on.")
+    }
+
+    func testLegacyNameNoteForVerifiedAndUnverifiedClients() throws {
+        defaults.set(try JSONEncoder().encode(Set(["claude"])), forKey: "trustedClients")
+        let store = makeStore()
+
+        guard
+            case .ask(let verified) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "claude"
+            ),
+            case .ask(let unverified) = store.evaluate(credential: nil, claimedName: "claude")
+        else { return XCTFail("Every connection must ask") }
+
+        for request in [verified, unverified] {
+            XCTAssertEqual(request.legacyNameNote, "iMCP no longer trusts clients by name.")
+        }
+        XCTAssertNil(verified.identityNote)
+    }
+
+    // MARK: - Trust by signature
+
+    nonisolated private static let claudeCode = ClientSignature(
+        identifier: "com.anthropic.claude-code",
+        team: "Q6L2SF6YDW",
+        publisher: "Anthropic PBC"
+    )
+
+    private static func verified(
+        _ signature: ClientSignature = claudeCode,
+        isApplication: Bool = false
+    ) -> ClientVerification {
+        .verified(VerifiedClient(signature: signature, launcherIdentifier: nil, isApplication: isApplication))
+    }
+
+    func testAlwaysTrustStoresVerifiedSignatureWithoutCredential() throws {
+        let store = makeStore()
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "claude"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+
+        let trust = try store.alwaysTrust(request)
+        XCTAssertNil(trust.credential)
+        XCTAssertEqual(trust.record.signature, Self.claudeCode)
+        XCTAssertEqual(trust.record.name, "claude")
+        XCTAssertEqual(trust.record.id, "signature:Q6L2SF6YDW:com.anthropic.claude-code")
+        XCTAssertEqual(Array(storage.records.values), [trust.record])
+
+        XCTAssertEqual(
+            store.evaluate(credential: nil, verification: Self.verified(), claimedName: "Other"),
+            .approve(trust.record)
+        )
+        XCTAssertEqual(store.trustedRecords, [trust.record])
+        XCTAssertEqual(
+            makeStore().evaluate(credential: nil, verification: Self.verified(), claimedName: "Other"),
+            .approve(trust.record)
+        )
+    }
+
+    func testTrustedSignatureApprovesAfterUpdate() throws {
+        let store = makeStore()
+        let record = try store.trust(Self.claudeCode, name: "claude")
+
+        // An update can change the publisher's name; the identifier and the team stay.
+        var updated = Self.claudeCode
+        updated.publisher = "Anthropic, PBC"
+        XCTAssertEqual(
+            store.evaluate(credential: nil, verification: Self.verified(updated), claimedName: "x"),
+            .approve(record)
+        )
+    }
+
+    func testSignatureApprovesOnlyItsIdentifierAndTeam() throws {
+        let store = makeStore()
+        _ = try store.trust(Self.claudeCode, name: "claude")
+
+        var otherTeam = Self.claudeCode
+        otherTeam.team = "ABCDE12345"
+        var otherIdentifier = Self.claudeCode
+        otherIdentifier.identifier = "com.anthropic.claudefordesktop"
+        for verification in [
+            Self.verified(otherTeam), Self.verified(otherIdentifier), .failed(.notHardened), .unidentified,
+        ] {
+            guard case .ask = store.evaluate(credential: nil, verification: verification, claimedName: "claude") else {
+                return XCTFail("\(verification) must ask")
+            }
+        }
+    }
+
+    func testUnverifiedClientKeepsCredentialFlow() throws {
+        let store = makeStore()
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: nil,
+                verification: .failed(.electronFuses),
+                claimedName: "Code"
+            )
+        else { return XCTFail("A client that fails the checks must ask") }
+
+        // The reason for the failure goes to the log; the dialog says only that the app is unverified.
+        XCTAssertEqual(request.title, "Allow an unverified app to connect to iMCP?")
+        XCTAssertEqual(request.identityNote, "iMCP can’t verify the app that calls itself “Code”.")
+        XCTAssertNil(request.verifiedClient)
+        XCTAssertNotNil(try store.alwaysTrust(request).credential)
+    }
+
+    func testTrustedCredentialAndTrustedSignatureTogether() throws {
+        let store = makeStore()
+        let (credential, credentialRecord) = try store.issue(name: "Claude Desktop", trusted: true)
+        let signatureRecord = try store.trust(Self.claudeCode, name: "claude")
+
+        // The credential decides first.
+        XCTAssertEqual(
+            store.evaluate(credential: credential, verification: Self.verified(), claimedName: "claude"),
+            .approve(credentialRecord)
+        )
+        // An unknown credential doesn't stop a trusted signature.
+        XCTAssertEqual(
+            store.evaluate(
+                credential: ClientCredential.generate(),
+                verification: Self.verified(),
+                claimedName: "claude"
+            ),
+            .approve(signatureRecord)
+        )
+        XCTAssertEqual(Set(store.trustedRecords.map(\.id)), [credentialRecord.id, signatureRecord.id])
+
+        try store.revoke(id: credentialRecord.id)
+        XCTAssertEqual(
+            store.evaluate(credential: credential, verification: Self.verified(), claimedName: "claude"),
+            .approve(signatureRecord)
+        )
+        try store.revoke(id: signatureRecord.id)
+        guard case .ask = store.evaluate(credential: credential, verification: Self.verified(), claimedName: "claude")
+        else { return XCTFail("Both records are removed") }
+    }
+
+    func testVerifiedSignatureWithUntrustedSettingsCredentialTrustsSignature() throws {
+        let store = makeStore()
+        let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: credential,
+                verification: Self.verified(),
+                claimedName: "Claude"
+            )
+        else { return XCTFail("An untrusted credential must ask") }
+
+        let trust = try store.alwaysTrust(request)
+        XCTAssertNil(trust.credential)
+        XCTAssertNotNil(trust.record.signature)
+        XCTAssertFalse(store.record(for: credential)?.isTrusted ?? true)
+    }
+
+    func testRemovingSignatureReturnsItsConnectionsToClose() throws {
+        // The same calls that `ServerController` makes when it approves and then removes a client.
+        let store = makeStore()
+        let record = try store.trust(Self.claudeCode, name: "claude")
+        let credentialRecord = try store.issue(name: "Other", trusted: true).record
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        let other = UUID()
+        sessions.add(connection, credentialID: record.id)
+        sessions.add(other, credentialID: credentialRecord.id)
+
+        let removal = store.remove(id: record.id, sessions: &sessions)
+        XCTAssertEqual(removal.connections, [connection])
+        XCTAssertNil(removal.error)
+        XCTAssertEqual(sessions.connections, [credentialRecord.id: [other]])
+        XCTAssertNil(store.records[record.id])
+        guard case .ask = store.evaluate(credential: nil, verification: Self.verified(), claimedName: "claude") else {
+            return XCTFail("A removed signature must ask")
+        }
+    }
+
+    func testFailedRemovalStillReturnsConnectionsToClose() throws {
+        struct Failure: Error {}
+        let store = makeStore()
+        let record = try store.trust(Self.claudeCode, name: "claude")
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        sessions.add(connection, credentialID: record.id)
+        storage.error = Failure()
+
+        let removal = store.remove(id: record.id, sessions: &sessions)
+        XCTAssertEqual(removal.connections, [connection])
+        XCTAssertNotNil(removal.error)
+    }
+
+    func testRemovingAllReturnsEveryConnectionToClose() throws {
+        let store = makeStore()
+        let signature = try store.trust(Self.claudeCode, name: "claude")
+        let credential = try store.issue(name: "Other", trusted: true).record
+        var sessions = CredentialSessions()
+        let first = UUID()
+        let second = UUID()
+        sessions.add(first, credentialID: signature.id)
+        sessions.add(second, credentialID: credential.id)
+
+        let removal = store.removeAll(sessions: &sessions)
+        XCTAssertEqual(removal.connections, [first, second])
+        XCTAssertTrue(store.records.isEmpty)
+        XCTAssertTrue(sessions.connections.isEmpty)
+    }
+
+    func testSignatureKeysCoalescingAndCooldown() {
+        let store = makeStore()
+        guard case .ask(let first) = store.evaluate(credential: nil, verification: Self.verified(), claimedName: "a"),
+            case .ask(let renamed) = store.evaluate(credential: nil, verification: Self.verified(), claimedName: "b"),
+            case .ask(let failed) = store.evaluate(
+                credential: nil,
+                verification: .failed(.notHardened),
+                claimedName: "a"
+            )
+        else { return XCTFail("Every connection must ask") }
+
+        XCTAssertEqual(first.approvalKey(connectionID: UUID()), renamed.approvalKey(connectionID: UUID()))
+        XCTAssertEqual(first.cooldownKey, "signature:Q6L2SF6YDW:com.anthropic.claude-code")
+        XCTAssertEqual(first.cooldownKey, renamed.cooldownKey)
+        XCTAssertNil(failed.cooldownKey)
+    }
+
+    func testDialogNotesForVerifiedClients() {
+        let store = makeStore()
+        guard
+            case .ask(let tool) = store.evaluate(credential: nil, verification: Self.verified(), claimedName: "claude"),
+            case .ask(let app) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(isApplication: true),
+                claimedName: "Claude"
+            )
+        else { return XCTFail("Every connection must ask") }
+
+        XCTAssertEqual(tool.title, "Allow “com.anthropic.claude-code” to connect to iMCP?")
+        XCTAssertEqual(tool.verifiedPublisher, "Anthropic PBC")
+        XCTAssertNil(tool.identityNote)
+        XCTAssertEqual(tool.sharedAccessNote, "Other apps that run it get the same access.")
+        XCTAssertEqual(tool.alwaysAllowLabel, "Always allow this app")
+        XCTAssertNil(tool.alwaysAllowNote)
+        XCTAssertEqual(app.sharedAccessNote, "Software that runs as you outside App Sandbox can use its connection.")
+
+        // A certificate without an organization shows the team.
+        guard
+            case .ask(let teamOnly) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(ClientSignature(identifier: "com.example.app", team: "ABCDE12345")),
+                claimedName: "x"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+        XCTAssertEqual(teamOnly.verifiedPublisher, "Team ABCDE12345")
+        XCTAssertEqual(teamOnly.verifiedPublisherAccessibilityLabel, "Verified team: ABCDE12345")
+        XCTAssertEqual(tool.verifiedPublisherAccessibilityLabel, "Verified publisher: Anthropic PBC")
+    }
+
+    func testSignatureRecordShowsSigningIdentifierNotReportedName() throws {
+        let store = makeStore()
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Totally Not Claude"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+        XCTAssertEqual(request.displayName, "com.anthropic.claude-code")
+
+        let record = try store.alwaysTrust(request).record
+        XCTAssertEqual(record.displayName, "com.anthropic.claude-code")
+        // A later connection's notification names what the person approved.
+        guard
+            case .approve(let approved) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Something Else"
+            )
+        else { return XCTFail("A trusted signature must approve") }
+        XCTAssertEqual(approved.displayName, "com.anthropic.claude-code")
+
+        // A credential keeps its stored name, and an unverified request its reported one.
+        let credential = try store.issue(name: "Cursor", trusted: true).record
+        XCTAssertEqual(credential.displayName, "Cursor")
+        guard case .ask(let unverified) = store.evaluate(credential: nil, claimedName: "node-test") else {
+            return XCTFail("An unverified client must ask")
+        }
+        XCTAssertEqual(unverified.displayName, "node-test")
+        XCTAssertEqual(store.trustedRecords.map(\.displayName), ["com.anthropic.claude-code", "Cursor"])
+    }
+
+    func testSignatureRecordFromEarlierBuildShowsSigningIdentifier() throws {
+        // A record that this branch stored before the display name existed, with the reported name.
+        let data = Data(
+            #"{"id":"signature:Q6L2SF6YDW:com.anthropic.claude-code","isTrusted":true,"issuedAt":0,"name":"claude","signature":{"identifier":"com.anthropic.claude-code","publisher":"Anthropic PBC","team":"Q6L2SF6YDW"}}"#
+                .utf8
+        )
+        let record = try JSONDecoder().decode(ClientRecord.self, from: data)
+        XCTAssertEqual(record.name, "claude")
+        XCTAssertEqual(record.displayName, "com.anthropic.claude-code")
+    }
+
+    func testRecordsFromEarlierVersionsDecodeWithoutSignature() throws {
+        let data = Data(#"{"id":"abc","isTrusted":true,"issuedAt":0,"name":"Client"}"#.utf8)
+        let record = try JSONDecoder().decode(ClientRecord.self, from: data)
+        XCTAssertNil(record.signature)
+        XCTAssertEqual(record.name, "Client")
     }
 
     // MARK: - Sessions
@@ -316,7 +641,7 @@ final class ClientCredentialsTests: XCTestCase {
         }
         XCTAssertTrue(request.wasTrustedByName)
 
-        let credential = try XCTUnwrap(try store.alwaysTrust(request))
+        let credential = try XCTUnwrap(try store.alwaysTrust(request).credential)
         XCTAssertEqual(store.legacyTrustedNames, ["Cursor"])
         guard case .approve = store.evaluate(credential: credential, claimedName: "Claude") else {
             return XCTFail("The re-enrolled client's credential must approve")
