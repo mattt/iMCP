@@ -260,9 +260,13 @@ struct ClientsSettingsView: View {
                 Text("Trusted Clients")
             } footer: {
                 VStack(alignment: .trailing) {
-                    Text(
-                        "Trusted clients connect without an approval dialog, and iMCP shows a notification whenever one connects. iMCP trusts a client such as Claude Code or Claude by the code signature of the app that starts imcp-server. Clients that iMCP can't verify present a credential that iMCP created for them, in the \(ClientCredential.environmentVariable) environment variable of their MCP settings. A credential and a signature each let a client connect on their own. Removing one ends the connections that it approved; a client that another record still trusts connects without asking."
-                    )
+                    // Two paragraphs, each its own text, so that VoiceOver reads both.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Trusted clients connect without asking for approval. iMCP notifies you each time.")
+                        Text(
+                            "iMCP trusts an app’s signature or a credential in the client’s MCP settings. Removing an entry ends the connections it approved. A client with another trusted entry can reconnect without asking."
+                        )
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if !trustedClients.isEmpty || !legacyTrustedClientNames.isEmpty {
