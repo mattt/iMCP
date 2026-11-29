@@ -148,14 +148,46 @@ struct ClientAdmission: Equatable, Sendable {
     /// `nil` if a credential or the dialog for an unverified client admitted it.
     var verifiedIdentifier: String?
 
-    /// The name that windows, alerts, and notifications show for the client during a tool call.
+    /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
-    /// For a verified signature, this is the signing identifier,
+    /// For a verified signature, the name is the signing identifier,
     /// which the approval dialog, the "Client Connected" notification, and Settings show.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
-    func clientName(reportedName: String?) -> String? {
-        verifiedIdentifier ?? reportedName
+    func toolCallClient(reportedName: String?) -> ToolCallClient {
+        if let verifiedIdentifier {
+            ToolCallClient(name: verifiedIdentifier, isVerified: true)
+        } else {
+            ToolCallClient(name: reportedName, isVerified: false)
+        }
+    }
+}
+
+/// The client name that a connection's tool calls show, and whether iMCP verified it.
+///
+/// See ``ClientAdmission/toolCallClient(reportedName:)``.
+struct ToolCallClient: Equatable, Sendable {
+    /// The signing identifier of a verified client, or else the name that the client reports.
+    var name: String?
+    /// Whether `name` is the signing identifier of a client
+    /// that a verified code signature admitted.
+    var isVerified: Bool
+}
+
+extension ToolCallContext {
+    /// Runs `operation` as a tool call that `client` made on the connection `connectionID`.
+    static func withCall<T>(
+        connectionID: UUID,
+        client: ToolCallClient,
+        operation: () async throws -> T
+    ) async rethrows -> T {
+        try await $connectionID.withValue(connectionID) {
+            try await $clientName.withValue(client.name) {
+                try await $clientNameIsVerified.withValue(client.isVerified) {
+                    try await operation()
+                }
+            }
+        }
     }
 }
 

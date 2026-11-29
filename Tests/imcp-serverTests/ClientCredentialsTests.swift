@@ -602,7 +602,10 @@ final class ClientCredentialsTests: XCTestCase {
                 claimedName: "Claude"
             )
         else { return XCTFail("An untrusted signature must ask") }
-        XCTAssertEqual(request.admission.clientName(reportedName: "Messages"), "com.anthropic.claude-code")
+        XCTAssertEqual(
+            request.admission.toolCallClient(reportedName: "Messages"),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+        )
 
         _ = try store.alwaysTrust(request)
         guard
@@ -612,8 +615,14 @@ final class ClientCredentialsTests: XCTestCase {
                 claimedName: "Messages"
             )
         else { return XCTFail("A trusted signature must approve") }
-        XCTAssertEqual(record.admission.clientName(reportedName: "Messages"), "com.anthropic.claude-code")
-        XCTAssertEqual(record.admission.clientName(reportedName: nil), "com.anthropic.claude-code")
+        XCTAssertEqual(
+            record.admission.toolCallClient(reportedName: "Messages"),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+        )
+        XCTAssertEqual(
+            record.admission.toolCallClient(reportedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+        )
     }
 
     /// A connection that a credential or the dialog for an unverified client admitted
@@ -628,8 +637,14 @@ final class ClientCredentialsTests: XCTestCase {
                     claimedName: "Claude"
                 )
             else { return XCTFail("An unverified client must ask") }
-            XCTAssertEqual(request.admission.clientName(reportedName: "Claude"), "Claude")
-            XCTAssertNil(request.admission.clientName(reportedName: nil))
+            XCTAssertEqual(
+                request.admission.toolCallClient(reportedName: "Claude"),
+                ToolCallClient(name: "Claude", isVerified: false)
+            )
+            XCTAssertEqual(
+                request.admission.toolCallClient(reportedName: nil),
+                ToolCallClient(name: nil, isVerified: false)
+            )
         }
 
         // A trusted credential decides before a verified signature.
@@ -641,7 +656,10 @@ final class ClientCredentialsTests: XCTestCase {
                 claimedName: "Claude"
             )
         else { return XCTFail("A trusted credential must approve") }
-        XCTAssertEqual(record.admission.clientName(reportedName: "Claude"), "Claude")
+        XCTAssertEqual(
+            record.admission.toolCallClient(reportedName: "Claude"),
+            ToolCallClient(name: "Claude", isVerified: false)
+        )
     }
 
     // MARK: - Sessions

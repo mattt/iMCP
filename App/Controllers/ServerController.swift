@@ -790,9 +790,6 @@ actor MCPConnectionManager {
     private let parentManager: ServerNetworkManager
     private let approvalGate = ConnectionApprovalGate()
     private var isStopping = false
-    /// The client's name to show during its tool calls, set when iMCP approves the connection.
-    /// See ``ClientAdmission/clientName(reportedName:)``.
-    private var clientName: String?
 
     /// Creates a manager for a socket whose client passed the code-signing check.
     /// The manager owns `descriptor` and closes it when it stops.
@@ -826,11 +823,12 @@ actor MCPConnectionManager {
         do {
             log.notice("Starting MCP server for connection: \(self.connectionID)")
             // Register handlers only after the user approves the connection.
+            // The handlers get the client from the approval, not from anything said before it.
             try await server.start(
                 transport: transport,
                 gate: approvalGate,
-                approve: { [weak self] clientInfo in
-                    guard let self = self else { return false }
+                admit: { [weak self] clientInfo -> ToolCallClient? in
+                    guard let self = self else { return nil }
 
                     log.info("Received initialize request from client: \(clientInfo.name)")
 
@@ -842,14 +840,12 @@ actor MCPConnectionManager {
 
                     guard let admission else {
                         await self.parentManager.removeConnection(self.connectionID)
-                        return false
+                        return nil
                     }
-                    // Handlers are registered after this returns, so they get this name.
-                    await self.setClientName(admission.clientName(reportedName: clientInfo.title ?? clientInfo.name))
-                    return true
+                    return admission.toolCallClient(reportedName: clientInfo.reportedName)
                 },
-                registerHandlers: { [weak self] in
-                    await self?.registerHandlers()
+                registerHandlers: { [weak self] client in
+                    await self?.registerHandlers(client: client)
                 }
             )
 
@@ -868,15 +864,11 @@ actor MCPConnectionManager {
         }
     }
 
-    private func setClientName(_ name: String?) {
-        clientName = name
-    }
-
-    private func registerHandlers() async {
+    private func registerHandlers(client: ToolCallClient) async {
         await parentManager.registerHandlers(
             for: server,
             connectionID: connectionID,
-            clientName: clientName,
+            client: client,
             gate: approvalGate
         )
     }
@@ -1352,7 +1344,7 @@ actor ServerNetworkManager {
     func registerHandlers(
         for server: MCP.Server,
         connectionID: UUID,
-        clientName: String?,
+        client: ToolCallClient,
         gate: ConnectionApprovalGate
     ) async {
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
@@ -1451,17 +1443,13 @@ actor ServerNetworkManager {
                 {
                     do {
                         guard
-                            let value = try await ToolCallContext.$connectionID.withValue(
-                                connectionID,
+                            let value = try await ToolCallContext.withCall(
+                                connectionID: connectionID,
+                                client: client,
                                 operation: {
-                                    try await ToolCallContext.$clientName.withValue(
-                                        clientName,
-                                        operation: {
-                                            try await service.call(
-                                                tool: params.name,
-                                                with: params.arguments ?? [:]
-                                            )
-                                        }
+                                    try await service.call(
+                                        tool: params.name,
+                                        with: params.arguments ?? [:]
                                     )
                                 }
                             )
