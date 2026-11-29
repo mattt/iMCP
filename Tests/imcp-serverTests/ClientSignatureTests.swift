@@ -1048,25 +1048,37 @@ final class ClientSignatureTests: XCTestCase {
         sign.waitUntilExit()
         guard sign.terminationStatus == 0 else { throw XCTSkip("codesign couldn't sign the probe app") }
 
-        let child = Process()
-        child.executableURL = contents.appendingPathComponent("MacOS/Probe")
-        try child.run()
-        defer { child.terminate() }
+        // Make the changed copy before either app runs.
+        // Once Gatekeeper has scanned a launched app, App Management protects its bundle,
+        // and a write into it from this process can fail with EPERM.
+        // Whether Gatekeeper scans a launch varies, so a write after the launch failed intermittently.
+        let changed = directory.appendingPathComponent("Changed.app")
+        try FileManager.default.copyItem(at: bundle, to: changed)
+        try Data("changed".utf8).write(to: changed.appendingPathComponent("Contents/Resources/data.txt"))
+
         let inspector = SystemProcessInspector()
-        let token = try XCTUnwrap(inspector.auditToken(of: child.processIdentifier))
+        func report(runningFrom app: URL) throws -> ProcessReport {
+            let child = Process()
+            child.executableURL = app.appendingPathComponent("Contents/MacOS/Probe")
+            try child.run()
+            defer { child.terminate() }
+            let token = try XCTUnwrap(inspector.auditToken(of: child.processIdentifier))
+            return try XCTUnwrap(inspector.report(for: token))
+        }
 
-        let before = try XCTUnwrap(inspector.report(for: token))
-        XCTAssertTrue(before.isSignatureValid)
-        XCTAssertEqual(before.form, .bundle)
-        XCTAssertTrue(before.isApplication)
-        XCTAssertEqual(before.isStaticallyValid, true)
-        XCTAssertNil(before.electron)
+        let original = try report(runningFrom: bundle)
+        XCTAssertTrue(original.isSignatureValid)
+        XCTAssertEqual(original.form, .bundle)
+        XCTAssertTrue(original.isApplication)
+        XCTAssertEqual(original.isStaticallyValid, true)
+        XCTAssertNil(original.electron)
 
-        // A changed resource leaves the code hash the same; only the static validation finds it.
-        try Data("changed".utf8).write(to: resource)
-        let after = try XCTUnwrap(inspector.report(for: token))
-        XCTAssertTrue(after.isSignatureValid)
-        XCTAssertEqual(after.isStaticallyValid, false)
+        // A changed resource leaves the code hash the same, so the app runs and its code is valid;
+        // only the static validation finds the change.
+        let modified = try report(runningFrom: changed)
+        XCTAssertTrue(modified.isSignatureValid)
+        XCTAssertEqual(modified.form, .bundle)
+        XCTAssertEqual(modified.isStaticallyValid, false)
     }
 
     // MARK: - Bundle checks
