@@ -127,6 +127,36 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     static func id(for signature: ClientSignature) -> String {
         "signature:\(signature.team):\(signature.identifier)"
     }
+
+    /// How a connection that this record approves without a dialog was admitted.
+    var admission: ClientAdmission {
+        ClientAdmission(verifiedIdentifier: signature?.identifier)
+    }
+}
+
+/// How iMCP admitted a connection,
+/// which decides the client name that the connection's tool calls show.
+///
+/// iMCP decides this once, when it approves the connection,
+/// and keeps it for the life of the connection.
+/// Removing a trusted record closes the connections that it approved,
+/// so the identity of an open connection doesn't change.
+struct ClientAdmission: Equatable, Sendable {
+    /// The signing identifier of the client,
+    /// if a verified signature admitted the connection:
+    /// a trusted signature, or the dialog for a verified client.
+    /// `nil` if a credential or the dialog for an unverified client admitted it.
+    var verifiedIdentifier: String?
+
+    /// The name that windows, alerts, and notifications show for the client during a tool call.
+    ///
+    /// For a verified signature, this is the signing identifier,
+    /// which the approval dialog, the "Client Connected" notification, and Settings show.
+    /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
+    /// which any process can choose.
+    func clientName(reportedName: String?) -> String? {
+        verifiedIdentifier ?? reportedName
+    }
 }
 
 /// Persistent storage for ``ClientRecord`` values.
@@ -489,6 +519,14 @@ final class ClientCredentialStore {
         /// The client whose signature iMCP verified, if it passes every check.
         var verifiedClient: VerifiedClient? {
             verification.verifiedClient
+        }
+
+        /// How a connection that the person approves in the dialog for this request is admitted.
+        ///
+        /// Connections that share a dialog share its request's key,
+        /// so they have the same verified signature, or none.
+        var admission: ClientAdmission {
+            ClientAdmission(verifiedIdentifier: verifiedClient?.signature.identifier)
         }
 
         /// The key that identifies the client, or `nil` if nothing does.

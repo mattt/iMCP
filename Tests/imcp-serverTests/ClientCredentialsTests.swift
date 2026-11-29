@@ -589,6 +589,61 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(record.name, "Client")
     }
 
+    // MARK: - Name in tool calls
+
+    /// A tool call's confirmation or picker names a verified client by the identifier
+    /// that the approval dialog showed, not by the name that the client reports.
+    func testVerifiedConnectionShowsSigningIdentifierInToolCalls() throws {
+        let store = makeStore()
+        guard
+            case .ask(let request) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Claude"
+            )
+        else { return XCTFail("An untrusted signature must ask") }
+        XCTAssertEqual(request.admission.clientName(reportedName: "Messages"), "com.anthropic.claude-code")
+
+        _ = try store.alwaysTrust(request)
+        guard
+            case .approve(let record) = store.evaluate(
+                credential: nil,
+                verification: Self.verified(),
+                claimedName: "Messages"
+            )
+        else { return XCTFail("A trusted signature must approve") }
+        XCTAssertEqual(record.admission.clientName(reportedName: "Messages"), "com.anthropic.claude-code")
+        XCTAssertEqual(record.admission.clientName(reportedName: nil), "com.anthropic.claude-code")
+    }
+
+    /// A connection that a credential or the dialog for an unverified client admitted
+    /// shows the name that the client reports, as before.
+    func testUnverifiedConnectionShowsReportedNameInToolCalls() throws {
+        let store = makeStore()
+        for verification in [ClientVerification.failed(.notHardened), .unidentified] {
+            guard
+                case .ask(let request) = store.evaluate(
+                    credential: nil,
+                    verification: verification,
+                    claimedName: "Claude"
+                )
+            else { return XCTFail("An unverified client must ask") }
+            XCTAssertEqual(request.admission.clientName(reportedName: "Claude"), "Claude")
+            XCTAssertNil(request.admission.clientName(reportedName: nil))
+        }
+
+        // A trusted credential decides before a verified signature.
+        let credential = try store.issue(name: "Claude Desktop", trusted: true).credential
+        guard
+            case .approve(let record) = store.evaluate(
+                credential: credential,
+                verification: Self.verified(),
+                claimedName: "Claude"
+            )
+        else { return XCTFail("A trusted credential must approve") }
+        XCTAssertEqual(record.admission.clientName(reportedName: "Claude"), "Claude")
+    }
+
     // MARK: - Sessions
 
     func testRevokingCredentialReturnsItsConnections() {
