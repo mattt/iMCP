@@ -127,6 +127,68 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     static func id(for signature: ClientSignature) -> String {
         "signature:\(signature.team):\(signature.identifier)"
     }
+
+    /// How a connection that this record approves without a dialog was admitted.
+    var admission: ClientAdmission {
+        ClientAdmission(verifiedIdentifier: signature?.identifier)
+    }
+}
+
+/// How iMCP admitted a connection,
+/// which decides the client name that the connection's tool calls show.
+///
+/// iMCP decides this once, when it approves the connection,
+/// and keeps it for the life of the connection.
+/// Removing a trusted record closes the connections that it approved,
+/// so the identity of an open connection doesn't change.
+struct ClientAdmission: Equatable, Sendable {
+    /// The signing identifier of the client,
+    /// if a verified signature admitted the connection:
+    /// a trusted signature, or the dialog for a verified client.
+    /// `nil` if a credential or the dialog for an unverified client admitted it.
+    var verifiedIdentifier: String?
+
+    /// The client that windows, alerts, and notifications show during the connection's tool calls.
+    ///
+    /// For a verified signature, the name is the signing identifier,
+    /// which the approval dialog, the "Client Connected" notification, and Settings show.
+    /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
+    /// which any process can choose.
+    func toolCallClient(reportedName: String?) -> ToolCallClient {
+        if let verifiedIdentifier {
+            ToolCallClient(name: verifiedIdentifier, isVerified: true)
+        } else {
+            ToolCallClient(name: reportedName, isVerified: false)
+        }
+    }
+}
+
+/// The client name that a connection's tool calls show, and whether iMCP verified it.
+///
+/// See ``ClientAdmission/toolCallClient(reportedName:)``.
+struct ToolCallClient: Equatable, Sendable {
+    /// The signing identifier of a verified client, or else the name that the client reports.
+    var name: String?
+    /// Whether `name` is the signing identifier of a client
+    /// that a verified code signature admitted.
+    var isVerified: Bool
+}
+
+extension ToolCallContext {
+    /// Runs `operation` as a tool call that `client` made on the connection `connectionID`.
+    static func withCall<T>(
+        connectionID: UUID,
+        client: ToolCallClient,
+        operation: () async throws -> T
+    ) async rethrows -> T {
+        try await $connectionID.withValue(connectionID) {
+            try await $clientName.withValue(client.name) {
+                try await $clientNameIsVerified.withValue(client.isVerified) {
+                    try await operation()
+                }
+            }
+        }
+    }
 }
 
 /// Persistent storage for ``ClientRecord`` values.
@@ -489,6 +551,14 @@ final class ClientCredentialStore {
         /// The client whose signature iMCP verified, if it passes every check.
         var verifiedClient: VerifiedClient? {
             verification.verifiedClient
+        }
+
+        /// How a connection that the person approves in the dialog for this request is admitted.
+        ///
+        /// Connections that share a dialog share its request's key,
+        /// so they have the same verified signature, or none.
+        var admission: ClientAdmission {
+            ClientAdmission(verifiedIdentifier: verifiedClient?.signature.identifier)
         }
 
         /// The key that identifies the client, or `nil` if nothing does.

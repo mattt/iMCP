@@ -244,6 +244,12 @@ a tool that sends a message or an email
 (none does yet; they arrive with their services)
 shows a window with the client's name, the recipient, and the full text,
 and sends only after you click its button.
+When a verified code signature admitted the connection,
+through a trusted signature or the approval dialog for a verified client,
+the window names the signing identifier that the approval dialog showed.
+When a trusted credential admitted it, even for a signed client,
+or when iMCP couldn't verify the client's signature,
+the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",

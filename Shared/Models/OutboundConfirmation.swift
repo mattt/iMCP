@@ -14,7 +14,9 @@ import Foundation
 struct OutboundConfirmationRequest: Equatable, Sendable {
     /// What is about to happen, as the window's title and button: "Send Message".
     let action: String
-    /// The name that the MCP client gave when it connected, if known.
+    /// The client's name, if known, from ``ToolCallContext/clientName``:
+    /// the signing identifier of a client that iMCP verified,
+    /// or else the name that the MCP client gave when it connected.
     let clientName: String?
     /// Labeled lines such as "To" and "Service", in the order shown.
     let details: [Detail]

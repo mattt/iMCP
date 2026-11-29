@@ -510,7 +510,7 @@ final class ServerController: ObservableObject {
             "\(approved ? "Approving" : "Denying") \(entry.waiters.count) connection(s) for client: \(request.displayName)"
         )
         for (_, waiter) in entry.waiters {
-            approved ? waiter.approve() : waiter.deny()
+            approved ? waiter.approve(request.admission) : waiter.deny()
         }
         resolution.promoted.forEach(presentApproval)
 
@@ -579,7 +579,7 @@ final class ServerController: ObservableObject {
             await networkManager.setConnectionApprovalHandler {
                 [weak self] connectionID, clientInfo, credential, verification in
                 guard let self = self else {
-                    return false
+                    return nil
                 }
 
                 log.debug("ServerManager: Approval handler called for client \(clientInfo.name)")
@@ -587,7 +587,7 @@ final class ServerController: ObservableObject {
                 // Bridge approval UI actions back into the async handler.
                 return await withCheckedContinuation { continuation in
                     let resumeGate = ResumeGate()
-                    let resumeOnce: (Bool) async -> Void = { value in
+                    let resumeOnce: (ClientAdmission?) async -> Void = { value in
                         guard await resumeGate.shouldResume() else { return }
                         continuation.resume(returning: value)
                     }
@@ -598,11 +598,11 @@ final class ServerController: ObservableObject {
                             clientName: clientInfo.name,
                             credential: credential,
                             verification: verification,
-                            approve: {
-                                Task { await resumeOnce(true) }
+                            approve: { admission in
+                                Task { await resumeOnce(admission) }
                             },
                             deny: {
-                                Task { await resumeOnce(false) }
+                                Task { await resumeOnce(nil) }
                             }
                         )
                     }
@@ -666,7 +666,7 @@ final class ServerController: ObservableObject {
         clientName: String,
         credential: String?,
         verification: ClientVerification,
-        approve: @escaping () -> Void,
+        approve: @escaping (ClientAdmission) -> Void,
         deny: @escaping () -> Void
     ) {
         log.notice("Connection approval requested for client: \(clientName)")
@@ -679,7 +679,7 @@ final class ServerController: ObservableObject {
                 "Client \(record.displayName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
             )
             credentialSessions.add(connectionID, credentialID: record.id)
-            approve()
+            approve(record.admission)
 
             // Notify the user on auto-approved connections.
             sendClientConnectionNotification(clientName: record.displayName)
@@ -776,7 +776,7 @@ final class ServerController: ObservableObject {
 
 /// The callbacks that resume a connection waiting for approval.
 private struct ApprovalWaiter {
-    let approve: () -> Void
+    let approve: (ClientAdmission) -> Void
     let deny: () -> Void
 }
 
@@ -790,8 +790,6 @@ actor MCPConnectionManager {
     private let parentManager: ServerNetworkManager
     private let approvalGate = ConnectionApprovalGate()
     private var isStopping = false
-    /// The client's name for display, from its initialize request.
-    private var clientName: String?
 
     /// Creates a manager for a socket whose client passed the code-signing check.
     /// The manager owns `descriptor` and closes it when it stops.
@@ -819,32 +817,35 @@ actor MCPConnectionManager {
         )
     }
 
-    func start(approvalHandler: @escaping (MCP.Client.Info) async -> Bool) async throws {
+    /// Starts the server and asks `approvalHandler` to approve the client's `initialize` request.
+    /// The handler returns how iMCP admitted the connection, or `nil` to deny it.
+    func start(approvalHandler: @escaping (MCP.Client.Info) async -> ClientAdmission?) async throws {
         do {
             log.notice("Starting MCP server for connection: \(self.connectionID)")
             // Register handlers only after the user approves the connection.
+            // The handlers get the client from the approval, not from anything said before it.
             try await server.start(
                 transport: transport,
                 gate: approvalGate,
-                approve: { [weak self] clientInfo in
-                    guard let self = self else { return false }
+                admit: { [weak self] clientInfo -> ToolCallClient? in
+                    guard let self = self else { return nil }
 
                     log.info("Received initialize request from client: \(clientInfo.name)")
-                    await self.setClientName(clientInfo.title ?? clientInfo.name)
 
                     // Request user approval for the connection.
-                    let approved = await approvalHandler(clientInfo)
+                    let admission = await approvalHandler(clientInfo)
                     log.info(
-                        "Approval result for connection \(self.connectionID): \(approved ? "Approved" : "Denied")"
+                        "Approval result for connection \(self.connectionID): \(admission != nil ? "Approved" : "Denied")"
                     )
 
-                    if !approved {
+                    guard let admission else {
                         await self.parentManager.removeConnection(self.connectionID)
+                        return nil
                     }
-                    return approved
+                    return admission.toolCallClient(reportedName: clientInfo.reportedName)
                 },
-                registerHandlers: { [weak self] in
-                    await self?.registerHandlers()
+                registerHandlers: { [weak self] client in
+                    await self?.registerHandlers(client: client)
                 }
             )
 
@@ -863,15 +864,11 @@ actor MCPConnectionManager {
         }
     }
 
-    private func setClientName(_ name: String) {
-        clientName = name
-    }
-
-    private func registerHandlers() async {
+    private func registerHandlers(client: ToolCallClient) async {
         await parentManager.registerHandlers(
             for: server,
             connectionID: connectionID,
-            clientName: clientName,
+            client: client,
             gate: approvalGate
         )
     }
@@ -1001,7 +998,9 @@ actor ServerNetworkManager {
     /// Decides whether to approve a connection,
     /// given the client's reported info, the credential it presented, if any,
     /// and what iMCP verified about its code signature.
-    typealias ConnectionApprovalHandler = @Sendable (UUID, MCP.Client.Info, String?, ClientVerification) async -> Bool
+    /// The handler returns how iMCP admitted the connection, or `nil` to deny it.
+    typealias ConnectionApprovalHandler =
+        @Sendable (UUID, MCP.Client.Info, String?, ClientVerification) async -> ClientAdmission?
     private var connectionApprovalHandler: ConnectionApprovalHandler?
 
     /// Called when a connection closes,
@@ -1234,24 +1233,28 @@ actor ServerNetworkManager {
     }
 
     /// Runs the approval handler for a connection under the approval timeout.
-    private func awaitApproval(for connectionID: UUID, _ handler: () async -> Bool) async -> Bool {
-        guard !removedConnections.contains(connectionID) else { return false }
+    /// Returns how iMCP admitted the connection, or `nil` if it's denied.
+    private func awaitApproval(
+        for connectionID: UUID,
+        _ handler: () async -> ClientAdmission?
+    ) async -> ClientAdmission? {
+        guard !removedConnections.contains(connectionID) else { return nil }
         guard isEnabledState else {
             log.notice("Denied connection \(connectionID): iMCP is disabled")
-            return false
+            return nil
         }
 
         // From here the wait is on a person, not the client.
         scheduleSetupTimeout(for: connectionID, after: Self.approvalTimeout)
         awaitingApproval.insert(connectionID)
-        let approved = await handler()
+        let admission = await handler()
         awaitingApproval.remove(connectionID)
 
-        guard approved, !removedConnections.contains(connectionID) else { return false }
+        guard let admission, !removedConnections.contains(connectionID) else { return nil }
         cancelSetupTimeout(for: connectionID)
         unapprovedConnections.remove(connectionID)
         log.notice("Connection \(connectionID) approved")
-        return true
+        return admission
     }
 
     /// Checks that `imcp-server` is on the other end of `descriptor`, reads its hello,
@@ -1341,7 +1344,7 @@ actor ServerNetworkManager {
     func registerHandlers(
         for server: MCP.Server,
         connectionID: UUID,
-        clientName: String?,
+        client: ToolCallClient,
         gate: ConnectionApprovalGate
     ) async {
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
@@ -1440,17 +1443,13 @@ actor ServerNetworkManager {
                 {
                     do {
                         guard
-                            let value = try await ToolCallContext.$connectionID.withValue(
-                                connectionID,
+                            let value = try await ToolCallContext.withCall(
+                                connectionID: connectionID,
+                                client: client,
                                 operation: {
-                                    try await ToolCallContext.$clientName.withValue(
-                                        clientName,
-                                        operation: {
-                                            try await service.call(
-                                                tool: params.name,
-                                                with: params.arguments ?? [:]
-                                            )
-                                        }
+                                    try await service.call(
+                                        tool: params.name,
+                                        with: params.arguments ?? [:]
                                     )
                                 }
                             )

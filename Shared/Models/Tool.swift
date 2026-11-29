@@ -49,8 +49,19 @@ public enum ToolCallContext {
     @TaskLocal public static var connectionID: UUID?
 
     /// The name of the client that made the call, for display to the user, when it is known.
-    /// The client reports this name itself, so do not use it to decide what the call can do.
+    ///
+    /// For a connection that iMCP admitted by a verified code signature,
+    /// this is the signing identifier, such as `com.anthropic.claude-code`,
+    /// which the approval dialog showed.
+    /// Otherwise the client reports this name itself, and any process can send any name.
+    /// Show it, but do not use it to decide what the call can do.
     @TaskLocal public static var clientName: String?
+
+    /// Whether iMCP verified ``clientName``:
+    /// `true` when it's the signing identifier of a client that a verified code signature admitted,
+    /// and `false` when the client reported it, or when there's no name.
+    /// A window that shows the name can say whether the client chose it.
+    @TaskLocal public static var clientNameIsVerified = false
 }
 
 /// A JSON-LD document that lists values in `@graph` under one `@context`.
