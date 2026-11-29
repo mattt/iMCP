@@ -4,7 +4,7 @@ import SwiftUI
 struct ConnectionApprovalView: View {
     let request: ClientCredentialStore.Request
     let enabledServiceNames: [String]
-    let onApprove: (Bool) -> Void  // Bool parameter is for "always trust"
+    let onApprove: (Bool) -> Void  // Bool parameter is for "always allow"
     let onDeny: () -> Void
 
     /// How long "Allow" stays off after the dialog appears.
@@ -13,84 +13,66 @@ struct ConnectionApprovalView: View {
     /// so a click or a key press meant for another window could land on it.
     static let allowDelay: Duration = .seconds(1)
 
-    @State private var alwaysTrust = false
+    @State private var alwaysAllow = false
     @State private var canAllow = false
 
-    private var clientName: String { request.claimedName }
-
-    /// What selecting "Always trust this client" does.
-    private var alwaysTrustNote: String {
-        if request.record != nil {
-            return "This client connects without asking while it keeps its credential."
-        }
-        return "iMCP creates a credential for you to add to the client's MCP settings."
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // Icon
-            Image(.menuIconOn)
-                .resizable()
-                .foregroundColor(.accentColor)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 64, height: 64)
+        VStack(alignment: .leading, spacing: 16) {
+            AppIcon(isUnverified: request.verifiedClient == nil)
 
-            // Title
-            Text("Client Connection Request")
-                .font(.title2)
-                .fontWeight(.semibold)
-
-            // Message
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Allow \"\(clientName)\" to connect to iMCP?")
-
-                Text(request.identityNote)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(request.title)
+                    .font(.title2)
+                    .fontWeight(.semibold)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
 
-                if enabledServiceNames.isEmpty {
-                    Text("No services are currently enabled.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.leading)
-                } else {
-                    Text("This will give the client access to: \(enabledServiceNames.joined(separator: ", ")).")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.leading)
+                if let client = request.verifiedClient, let publisher = request.verifiedPublisher,
+                    let accessibilityLabel = request.verifiedPublisherAccessibilityLabel
+                {
+                    Label {
+                        Text(publisher)
+                    } icon: {
+                        Image(systemName: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                    }
+                    .help("Team \(client.signature.team)")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityLabel)
+                    .accessibilityValue("Team \(client.signature.team)")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(notes, id: \.self) { note in
+                    Text(note)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            // Always trust checkbox
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Toggle("Always trust this client", isOn: $alwaysTrust)
-                        .toggleStyle(CheckboxToggleStyle())
-                    Spacer()
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(request.alwaysAllowLabel, isOn: $alwaysAllow)
+                    .toggleStyle(.checkbox)
+                if let note = request.alwaysAllowNote {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 20)
                 }
-                Text(alwaysTrustNote)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.bottom, 20)
 
-            // Buttons
+            // Neither button is the default, so that Return doesn't answer the dialog.
             HStack(spacing: 12) {
-                Button("Deny") {
+                Spacer()
+                Button("Don’t Allow") {
                     onDeny()
                 }
-                .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
 
-                // "Allow" has no keyboard shortcut, so that Return doesn't approve a connection.
                 Button("Allow") {
-                    onApprove(alwaysTrust)
+                    onApprove(alwaysAllow)
                 }
-                .buttonStyle(.borderedProminent)
                 .disabled(!canAllow)
             }
         }
@@ -98,32 +80,42 @@ struct ConnectionApprovalView: View {
             guard (try? await Task.sleep(for: Self.allowDelay)) != nil else { return }
             canAllow = true
         }
-        .padding(24)
+        .padding(20)
         .frame(width: 400, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(NSColor.windowBackgroundColor))
-        .cornerRadius(12)
-        .shadow(radius: 10)
+    }
+
+    /// The lines between the title and the checkbox.
+    private var notes: [String] {
+        [
+            request.identityNote,
+            ClientCredentialStore.Request.servicesNote(for: enabledServiceNames),
+            request.sharedAccessNote,
+            request.legacyNameNote,
+        ].compactMap { $0 }
     }
 }
 
-struct CheckboxToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
-                .foregroundColor(configuration.isOn ? .accentColor : .secondary)
-                .accessibilityLabel(
-                    configuration.isOn ? "Always trust this client, checked" : "Always trust this client, unchecked"
-                )
-                .onTapGesture {
-                    configuration.isOn.toggle()
-                }
+/// iMCP's icon, with a caution badge for a client that iMCP couldn't verify.
+private struct AppIcon: View {
+    let isUnverified: Bool
 
-            configuration.label
-                .onTapGesture {
-                    configuration.isOn.toggle()
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .frame(width: 64, height: 64)
+            .overlay(alignment: .bottomTrailing) {
+                if isUnverified {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.black, .yellow)
+                        .font(.system(size: 24))
+                        .offset(x: 4, y: 4)
                 }
-        }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isUnverified ? "Caution: unverified app" : "iMCP")
     }
 }
 
@@ -230,21 +222,91 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-#Preview {
+#Preview("Verified tool") {
     ConnectionApprovalView(
         request: .init(
-            claimedName: "Claude Desktop",
+            claimedName: "claude-code",
             record: nil,
             hasUnrecognizedCredential: false,
-            wasTrustedByName: true
+            wasTrustedByName: false,
+            verification: .verified(
+                VerifiedClient(
+                    signature: ClientSignature(
+                        identifier: "com.anthropic.claude-code",
+                        team: "Q6L2SF6YDW",
+                        publisher: "Anthropic PBC"
+                    ),
+                    isApplication: false
+                )
+            )
         ),
-        enabledServiceNames: ["Calendar", "Contacts", "Location"],
-        onApprove: { alwaysTrust in
-            print("Approved with always trust: \(alwaysTrust)")
-        },
-        onDeny: {
-            print("Denied")
-        }
+        enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
+        onApprove: { _ in },
+        onDeny: {}
     )
-    .frame(width: 500, height: 400)
+}
+
+#Preview("Verified app, no organization") {
+    ConnectionApprovalView(
+        request: .init(
+            claimedName: "Claude",
+            record: nil,
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: true,
+            verification: .verified(
+                VerifiedClient(
+                    signature: ClientSignature(identifier: "com.example.app", team: "ABCDE12345"),
+                    isApplication: true
+                )
+            )
+        ),
+        enabledServiceNames: [],
+        onApprove: { _ in },
+        onDeny: {}
+    )
+}
+
+#Preview("Unverified") {
+    ConnectionApprovalView(
+        request: .init(
+            claimedName: "node-test",
+            record: nil,
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: false,
+            verification: .failed(.debuggable)
+        ),
+        enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
+        onApprove: { _ in },
+        onDeny: {}
+    )
+}
+
+#Preview("Known credential") {
+    ConnectionApprovalView(
+        request: .init(
+            claimedName: "Claude",
+            record: ClientRecord(id: "abc", name: "Claude Desktop", issuedAt: .now, isTrusted: false),
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: false,
+            verification: .unidentified
+        ),
+        enabledServiceNames: ["Calendar"],
+        onApprove: { _ in },
+        onDeny: {}
+    )
+}
+
+#Preview("Unknown credential") {
+    ConnectionApprovalView(
+        request: .init(
+            claimedName: "Cursor",
+            record: nil,
+            hasUnrecognizedCredential: true,
+            wasTrustedByName: true,
+            verification: .unidentified
+        ),
+        enabledServiceNames: ["Calendar", "Contacts"],
+        onApprove: { _ in },
+        onDeny: {}
+    )
 }

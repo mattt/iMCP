@@ -204,7 +204,7 @@ struct ClientsSettingsView: View {
             Section("Connect a Client") {
                 LabeledContent {
                     Button("Set Up…") {
-                        ClaudeDesktop.showConfigurationPanel(serverController: serverController)
+                        ClaudeDesktop.showConfigurationPanel()
                     }
                 } label: {
                     Text("Claude Desktop")
@@ -229,7 +229,7 @@ struct ClientsSettingsView: View {
                 if trustedClients.isEmpty {
                     VStack(spacing: 4) {
                         Text("No Trusted Clients")
-                        Text("To trust a client, select \"Always trust this client\" when you approve its connection.")
+                        Text("To trust a client, select “Always allow” when you approve its connection.")
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
@@ -243,8 +243,16 @@ struct ClientsSettingsView: View {
                                 serverController.removeTrustedClient(client)
                             }
                         } label: {
-                            Text(client.name)
-                            Text("Trusted since \(client.issuedAt.formatted(date: .abbreviated, time: .omitted))")
+                            let since = client.issuedAt.formatted(date: .abbreviated, time: .omitted)
+                            Text(client.displayName)
+                            if let signature = client.signature {
+                                // The verified publisher, not the name that the client reported.
+                                Text(signature.publisher ?? "Team \(signature.team)")
+                                    .help("Team \(signature.team)")
+                                Text("Trusted by signature since \(since)")
+                            } else {
+                                Text("Trusted by credential since \(since)")
+                            }
                         }
                     }
                 }
@@ -252,9 +260,13 @@ struct ClientsSettingsView: View {
                 Text("Trusted Clients")
             } footer: {
                 VStack(alignment: .trailing) {
-                    Text(
-                        "Trusted clients connect without an approval dialog, and iMCP shows a notification whenever one connects. Each trusted client presents a credential that iMCP created for it, in the \(ClientCredential.environmentVariable) environment variable of its MCP settings. Removing a client revokes its credential."
-                    )
+                    // Two paragraphs, each its own text, so that VoiceOver reads both.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Trusted clients connect without asking for approval. iMCP notifies you each time.")
+                        Text(
+                            "iMCP trusts an app’s signature or a credential in the client’s MCP settings. Removing an entry ends the connections it approved. A client with another trusted entry can reconnect without asking."
+                        )
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if !trustedClients.isEmpty || !legacyTrustedClientNames.isEmpty {
@@ -278,7 +290,7 @@ struct ClientsSettingsView: View {
                     Text("Approve Again")
                 } footer: {
                     Text(
-                        "Earlier versions of iMCP trusted these clients by the name they reported, which any app can claim. They need your approval the next time they connect. Select \"Always trust this client\" to give one a credential."
+                        "Earlier versions of iMCP trusted these clients by the name they reported, which any app can claim. They need your approval the next time they connect. Select “Always allow” to trust one by its code signature or, if iMCP can’t verify it, by a credential."
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

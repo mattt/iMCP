@@ -89,21 +89,44 @@ enum ClientName {
     }
 }
 
-/// What iMCP stores about a credential that it issued.
+/// What iMCP stores about a client that it trusts:
+/// a credential that it issued, or a code signature.
 struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
-    /// The credential's identifier, from ``ClientCredential/identifier(for:)``.
+    /// For a credential, its identifier, from ``ClientCredential/identifier(for:)``.
+    /// For a signature, ``id(for:)``.
     var id: String
-    /// The client name to show for the credential.
-    /// For a credential issued from the approval dialog,
+    /// The client name to show for the record.
+    /// For a record made from the approval dialog,
     /// this is the name that the client reported when the person approved it.
     var name: String
-    /// When iMCP issued the credential.
+    /// When iMCP issued the credential or trusted the signature.
     var issuedAt: Date
     /// Whether the client connects without an approval dialog.
     ///
     /// iMCP issues an untrusted credential when it writes a client's settings,
     /// so that the first approval can apply to that credential.
     var isTrusted: Bool
+    /// The signing identity that the record trusts, or `nil` for a credential.
+    ///
+    /// The identity has no path or code hash, so it keeps working when the client updates.
+    var signature: ClientSignature?
+
+    /// The name to show for the client: the signing identifier for a signature,
+    /// or the stored name for a credential.
+    ///
+    /// For a signature, ``name`` is the name that the client reported when the person approved it,
+    /// which any process can send, so iMCP doesn't show it.
+    /// The approval dialog showed the signing identifier, and so does everything after it.
+    var displayName: String {
+        signature?.identifier ?? name
+    }
+
+    /// Returns the record identifier for a signing identity.
+    ///
+    /// A credential's identifier is a hexadecimal hash, so the two kinds can't collide.
+    static func id(for signature: ClientSignature) -> String {
+        "signature:\(signature.team):\(signature.identifier)"
+    }
 }
 
 /// Persistent storage for ``ClientRecord`` values.
@@ -224,7 +247,7 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
 
         let attributes: [CFString: Any] = [
             kSecAttrGeneric: data,
-            kSecAttrLabel: "iMCP client: \(record.name)",
+            kSecAttrLabel: "iMCP client: \(record.displayName)",
         ]
         var status = SecItemUpdate(item as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
@@ -250,10 +273,11 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
     }
 }
 
-/// The open connections that each credential let in or was issued to.
+/// The open connections that each client record let in or was issued to.
 ///
-/// Revoking a credential stops it from approving new connections,
+/// Revoking a credential or a trusted signature stops it from approving new connections,
 /// and this record lets iMCP close the connections that it already approved.
+/// The `credentialID` of a signature is its record identifier.
 struct CredentialSessions: Equatable {
     private(set) var connections: [String: Set<UUID>] = [:]
 
@@ -282,7 +306,7 @@ struct CredentialSessions: Equatable {
     }
 }
 
-/// Issues, checks, and revokes client credentials,
+/// Issues, checks, and revokes client credentials, trusts clients by their code signatures,
 /// and tracks clients that were trusted by name before credentials.
 @MainActor
 final class ClientCredentialStore {
@@ -319,13 +343,36 @@ final class ClientCredentialStore {
     var trustedRecords: [ClientRecord] {
         records.values
             .filter(\.isTrusted)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     /// Returns the record for `credential`, if iMCP issued it and hasn't revoked it.
     func record(for credential: String?) -> ClientRecord? {
         guard let credential, let id = ClientCredential.identifier(for: credential) else { return nil }
         return records[id]
+    }
+
+    /// Returns the record that trusts `signature`, if the person trusts the client by its signature.
+    func record(for signature: ClientSignature) -> ClientRecord? {
+        guard let record = records[ClientRecord.id(for: signature)], record.isTrusted,
+            let trusted = record.signature,
+            trusted.identifier == signature.identifier, trusted.team == signature.team
+        else { return nil }
+        return record
+    }
+
+    /// Stores a record that trusts `signature`.
+    func trust(_ signature: ClientSignature, name: String) throws -> ClientRecord {
+        let record = ClientRecord(
+            id: ClientRecord.id(for: signature),
+            name: name,
+            issuedAt: now(),
+            isTrusted: true,
+            signature: signature
+        )
+        try storage.save(record)
+        records[record.id] = record
+        return record
     }
 
     /// Issues a credential and stores its record.
@@ -355,6 +402,40 @@ final class ClientCredentialStore {
     func revoke(id: String) throws {
         try storage.delete(id: id)
         records.removeValue(forKey: id)
+    }
+
+    /// What removing trusted clients did.
+    struct Removal {
+        /// The connections that the removed records approved, which the caller closes.
+        var connections: Set<UUID>
+        /// The error from storage, if a record couldn't be deleted.
+        var error: (any Error)?
+    }
+
+    /// Deletes the record with `id` and returns the connections that it approved.
+    ///
+    /// The connections are returned even if storage fails,
+    /// so that the caller closes them.
+    func remove(id: String, sessions: inout CredentialSessions) -> Removal {
+        let connections = sessions.revoke(credentialID: id)
+        do {
+            try revoke(id: id)
+            return Removal(connections: connections)
+        } catch {
+            return Removal(connections: connections, error: error)
+        }
+    }
+
+    /// Deletes every record and every name from earlier versions,
+    /// and returns every connection that a record approved.
+    func removeAll(sessions: inout CredentialSessions) -> Removal {
+        let connections = sessions.revokeAll()
+        do {
+            try revokeAll()
+            return Removal(connections: connections)
+        } catch {
+            return Removal(connections: connections, error: error)
+        }
     }
 
     /// Deletes every record and every name from earlier versions.
@@ -402,48 +483,138 @@ final class ClientCredentialStore {
         var hasUnrecognizedCredential: Bool
         /// Whether an earlier version trusted a client with the claimed name.
         var wasTrustedByName: Bool
+        /// What iMCP found out about the client's code signature.
+        var verification: ClientVerification = .unidentified
+
+        /// The client whose signature iMCP verified, if it passes every check.
+        var verifiedClient: VerifiedClient? {
+            verification.verifiedClient
+        }
+
+        /// The key that identifies the client, or `nil` if nothing does.
+        ///
+        /// A verified signature identifies the client first, then a recognized credential.
+        private var clientKey: String? {
+            if let verifiedClient { return ClientRecord.id(for: verifiedClient.signature) }
+            if let record { return "credential:\(record.id)" }
+            return nil
+        }
 
         /// The key for coalescing approval dialogs.
         ///
-        /// Connections with the same credential share a dialog.
-        /// Connections without a recognized credential each get their own,
+        /// Connections with the same verified signature, or else the same credential, share a dialog.
+        /// Other connections each get their own,
         /// because nothing shows that they come from the same client.
         func approvalKey(connectionID: UUID) -> String {
-            record.map { "credential:\($0.id)" } ?? "connection:\(connectionID.uuidString)"
+            clientKey ?? "connection:\(connectionID.uuidString)"
         }
 
         /// The key for refusing requests for a while after a denial,
         /// or `nil` if nothing identifies the client.
         ///
-        /// A client without a recognized credential gets no cooldown.
+        /// A client without a recognized credential or a verified signature gets no cooldown.
         /// Its claimed name can't key one:
         /// a client could change its name to evade a cooldown,
         /// or claim another client's name to lock that client out.
         /// The limits on open and waiting requests bound such clients instead.
         var cooldownKey: String? {
-            record.map { "credential:\($0.id)" }
+            clientKey
         }
 
-        /// What iMCP knows about the client beyond the name it reported.
-        var identityNote: String {
+        // MARK: Dialog text
+        //
+        // The dialog follows the Human Interface Guidelines for alerts:
+        // the title is the question, and each other line adds something the person needs.
+        // Why a client failed the signature check goes to the log, not the dialog.
+
+        /// The name for the log and for alerts after the dialog:
+        /// the signing identifier of a verified client, or the name that the client reported.
+        var displayName: String {
+            verifiedClient?.signature.identifier ?? claimedName
+        }
+
+        /// The dialog's title.
+        ///
+        /// For a client that iMCP couldn't verify, the title leaves out the name that it reports,
+        /// because any process can send any name.
+        var title: String {
+            if let verifiedClient {
+                return "Allow “\(verifiedClient.signature.identifier)” to connect to iMCP?"
+            }
+            return "Allow an unverified app to connect to iMCP?"
+        }
+
+        /// The line under the seal for a verified client:
+        /// the publisher, or the team when the certificate names no organization.
+        var verifiedPublisher: String? {
+            guard let signature = verifiedClient?.signature else { return nil }
+            return signature.publisher ?? "Team \(signature.team)"
+        }
+
+        /// What VoiceOver reads for the line under the seal, which names a team
+        /// when the certificate names no organization.
+        var verifiedPublisherAccessibilityLabel: String? {
+            guard let signature = verifiedClient?.signature else { return nil }
+            if let publisher = signature.publisher {
+                return "Verified publisher: \(publisher)"
+            }
+            return "Verified team: \(signature.team)"
+        }
+
+        /// What iMCP knows about a client that it couldn't verify, in one sentence,
+        /// or `nil` for a verified client.
+        var identityNote: String? {
+            guard verifiedClient == nil else { return nil }
             if let record {
-                let date = record.issuedAt.formatted(date: .abbreviated, time: .omitted)
-                return "This client uses the credential that iMCP created for \"\(record.name)\" on \(date)."
+                return "It has the credential that iMCP created for “\(record.name)”."
             }
             if hasUnrecognizedCredential {
-                return "This client presented a credential that iMCP didn't create or has removed."
+                return "It has a credential that iMCP didn’t create or has removed."
             }
-            let note = "This client presented no credential, so any app could have sent this name."
-            if wasTrustedByName {
-                return note
-                    + " You trusted a client with this name before. iMCP now trusts clients by credential instead of by name."
+            return "iMCP can’t verify the app that calls itself “\(claimedName)”."
+        }
+
+        /// Who else gets the access that the person gives a verified client, or `nil`.
+        ///
+        /// A command-line tool, such as Claude Code, runs the MCP servers that it's told to run,
+        /// so trusting its signature trusts every app that can start it.
+        /// An unsandboxed process can also hand an app's connection to another process,
+        /// so trusting an app's signature trusts such processes too.
+        var sharedAccessNote: String? {
+            guard let verifiedClient else { return nil }
+            guard verifiedClient.isApplication else {
+                return "Other apps that run it get the same access."
             }
-            return note
+            return "Software that runs as you outside App Sandbox can use its connection."
+        }
+
+        /// A sentence for a client with a name that an earlier version trusted, or `nil`.
+        var legacyNameNote: String? {
+            wasTrustedByName ? "iMCP no longer trusts clients by name." : nil
+        }
+
+        /// The label of the checkbox that trusts the client.
+        var alwaysAllowLabel: String {
+            verifiedClient != nil ? "Always allow this app" : "Always allow this client"
+        }
+
+        /// What the person must do after choosing the checkbox, or `nil` if nothing.
+        ///
+        /// iMCP issues a credential only for an unverified client without one that iMCP knows.
+        var alwaysAllowNote: String? {
+            guard verifiedClient == nil, record == nil else { return nil }
+            return "iMCP gives you a credential to add to the client’s settings."
+        }
+
+        /// The sentence that names the services that the client can use.
+        static func servicesNote(for serviceNames: [String]) -> String {
+            guard !serviceNames.isEmpty else { return "No services are turned on." }
+            return "It can use \(ListFormatter.localizedString(byJoining: serviceNames))."
         }
     }
 
     enum Decision: Equatable {
-        /// The credential is trusted, so the connection is approved without a dialog.
+        /// The credential or the signature is trusted, so the connection is approved without a dialog.
         case approve(ClientRecord)
         /// The person decides.
         case ask(Request)
@@ -451,50 +622,58 @@ final class ClientCredentialStore {
 
     /// Decides whether a connection needs approval.
     ///
-    /// Only a trusted credential approves a connection.
+    /// A trusted credential approves a connection first,
+    /// then a verified signature that the person trusts.
     /// The claimed name never does, even if an earlier version trusted it.
-    func evaluate(credential: String?, claimedName reportedName: String) -> Decision {
+    func evaluate(
+        credential: String?,
+        verification: ClientVerification = .unidentified,
+        claimedName reportedName: String
+    ) -> Decision {
         let claimedName = ClientName.sanitized(reportedName)
         let record = record(for: credential)
         if let record, record.isTrusted {
             return .approve(record)
+        }
+        if let client = verification.verifiedClient, let trusted = self.record(for: client.signature) {
+            return .approve(trusted)
         }
         return .ask(
             Request(
                 claimedName: claimedName,
                 record: record,
                 hasUnrecognizedCredential: credential != nil && record == nil,
-                wasTrustedByName: legacyTrustedNames.contains(claimedName)
+                wasTrustedByName: legacyTrustedNames.contains(claimedName),
+                verification: verification
             )
         )
     }
 
+    /// The result of ``alwaysTrust(_:)``.
+    struct Trust: Equatable {
+        /// The record that now approves the client.
+        var record: ClientRecord
+        /// A new credential for the person to add to the client's settings, if iMCP issued one.
+        var credential: String?
+    }
+
     /// Records that the person approved `request` and chose to always trust the client.
     ///
-    /// If the connection presented a credential that iMCP issued,
+    /// If the client passes the signature checks, iMCP trusts its signature.
+    /// Otherwise, if the connection presented a credential that iMCP issued,
     /// that credential becomes trusted.
     /// Otherwise iMCP issues a trusted credential
     /// for the person to add to the client's settings.
-    ///
-    /// - Returns: A new credential, or `nil` if the connection's credential became trusted.
-    func alwaysTrust(_ request: Request) throws -> String? {
+    func alwaysTrust(_ request: Request) throws -> Trust {
         removeLegacyTrustedName(request.claimedName)
+        if let client = request.verifiedClient {
+            return Trust(record: try trust(client.signature, name: request.claimedName))
+        }
         if let record = request.record {
             try trust(id: record.id)
-            return nil
+            return Trust(record: records[record.id] ?? record)
         }
-        return try issue(name: request.claimedName, trusted: true).credential
-    }
-
-    /// Returns a credential to write into a client's settings.
-    ///
-    /// If `existing` is a credential that iMCP issued, it's returned unchanged,
-    /// so that writing the settings again keeps the client's trust.
-    /// Otherwise iMCP issues an untrusted credential named `name`.
-    func credentialForSettings(name: String, existing: String?) throws -> String {
-        if let existing, record(for: existing) != nil {
-            return existing
-        }
-        return try issue(name: name, trusted: false).credential
+        let (credential, record) = try issue(name: request.claimedName, trusted: true)
+        return Trust(record: record, credential: credential)
     }
 }

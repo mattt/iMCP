@@ -1,3 +1,5 @@
+import Darwin
+
 /// Errors thrown by ``StdioProxy`` I/O handlers.
 enum StdioProxyError: Swift.Error {
     case connectionClosed
@@ -44,5 +46,66 @@ enum MCPServiceLoop {
         }
 
         return .reconnect(seconds: 5)
+    }
+}
+
+/// The retry loop of `imcp-server`, with its system calls passed in, so that tests can drive it.
+///
+/// Each attempt gathers a new hello, with fresh evidence about the client,
+/// before it opens the connection,
+/// so that the collection doesn't count against the app's deadline for the hello.
+struct MCPConnectionLoop<Hello, Connection> {
+    /// What the loop reports, for the log.
+    enum Event {
+        /// No socket to connect to, or the connection failed. Reported once until a connection opens.
+        case unavailable(LocalSocket.Error)
+        /// The process that listens at the socket isn't a signed copy of iMCP.
+        case untrusted(CodeRequirement.UntrustedPeer)
+        /// Another error ended the attempt.
+        case failed(any Error)
+    }
+
+    var isShuttingDown: () -> Bool
+    /// Whether a socket exists at a path where the app listens.
+    var socketExists: () -> Bool
+    var makeHello: () async -> Hello
+    var connect: () throws -> Connection
+    /// Runs a session on a connection, and returns what to do when it ends.
+    var session: (Connection, Hello) async throws -> MCPServiceLoop.Decision
+    var report: (Event) async -> Void
+    var sleep: (Double) async throws -> Void
+
+    func run() async throws {
+        var hasReportedUnavailable = false
+        while !isShuttingDown() {
+            do {
+                // While no socket exists, the connection can't succeed, so skip the collection.
+                guard socketExists() else {
+                    throw LocalSocket.Error.posix(call: "connect", code: ENOENT)
+                }
+                let hello = await makeHello()
+                let connection = try connect()
+                hasReportedUnavailable = false
+                switch try await session(connection, hello) {
+                case .terminate:
+                    return
+                case .reconnect(let seconds):
+                    try await sleep(seconds)
+                }
+            } catch let error as CodeRequirement.UntrustedPeer {
+                await report(.untrusted(error))
+                try await sleep(5)
+            } catch let error as LocalSocket.Error {
+                // Report once while the app isn't running, then keep trying quietly.
+                if !hasReportedUnavailable {
+                    hasReportedUnavailable = true
+                    await report(.unavailable(error))
+                }
+                try await sleep(2)
+            } catch {
+                await report(.failed(error))
+                try await sleep(5)
+            }
+        }
     }
 }
