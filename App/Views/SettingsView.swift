@@ -266,7 +266,7 @@ struct ClientsSettingsView: View {
                 VStack(alignment: .trailing) {
                     // Two paragraphs, each its own text, so that VoiceOver reads both.
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Trusted clients connect without asking for approval. iMCP notifies you each time.")
+                        Text("Trusted clients connect without asking for approval.")
                         Text(
                             "iMCP trusts an app’s signature or a credential in the client’s MCP settings. Removing an entry ends the connections it approved. A client with another trusted entry can reconnect without asking."
                         )
