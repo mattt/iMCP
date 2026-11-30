@@ -228,7 +228,8 @@ and a call to one is refused, so nothing changes.
 Tools that only read are never affected.
 Deleting counts as a write,
 so the same switch covers it.
-The write tools are listed under the switch.
+The write tools are listed under the switch,
+after the section of tools that only read.
 While **Allow writes** is off, their rows are dimmed and show no switch.
 While it is on, a tool's own switch still turns that one tool off.
 
@@ -406,7 +407,8 @@ each account says how many of its calendars are on.
 Clients can't list, search, or create events in a calendar that you turn off,
 and they can't change or delete its events.
 A request that names such a calendar returns an error that says so.
-"Show new calendars automatically" controls what happens to calendars you add later:
+"Show new calendars automatically", below the list of calendars,
+controls what happens to calendars you add later:
 when it's off, iMCP keeps new calendars private until you turn them on.
 
 ### Mail access and search
