@@ -26,6 +26,7 @@ SERVICES = (
     ("messages", "#28d74b"),
     ("phone", "#28d74b"),
     ("voicemail", "#28d74b"),
+    ("files", "#40c8e0"),
     ("weather", "#5ac8f5"),
     ("location", "#0a84ff"),
     ("mail", "#0a84ff"),
