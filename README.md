@@ -661,10 +661,9 @@ If you already [added iMCP in ChatGPT](#connect-to-the-chatgpt-desktop-app),
 Codex has it too.
 
 The first time Codex starts iMCP,
-iMCP asks you to [approve the connection](#approve-connections)
-and names the signing identifier `codex`
-and the publisher OpenAI OpCo, LLC.
-Select "Always allow this app"
+iMCP asks you to [approve the connection](#approve-connections).
+When the dialog shows a verified publisher,
+select "Always allow this app"
 so that Codex can connect without the dialog from then on.
 You don't need to add a credential to Codex's settings.
 
