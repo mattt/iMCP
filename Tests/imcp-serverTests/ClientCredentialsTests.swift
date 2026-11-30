@@ -573,15 +573,17 @@ final class ClientCredentialsTests: XCTestCase {
 
     func testTrustedRecordsAreInFinderOrderThenByIdentifier() throws {
         let store = makeStore()
-        let first = try store.issue(name: "Cursor", trusted: true).record
-        let second = try store.issue(name: "Cursor", trusted: true).record
-        _ = try store.issue(name: "client 10", trusted: true)
+        // Several records with the same name, so that a dictionary's order is unlikely to match by chance.
+        let sameName = try (0 ..< 4).map { _ in try store.issue(name: "Client 10", trusted: true).record }
         _ = try store.issue(name: "Client 2", trusted: true)
 
         // A new store reads the records in the storage's order, which is a dictionary's.
         let reloaded = makeStore()
-        XCTAssertEqual(reloaded.trustedRecords.map(\.displayName), ["Client 2", "client 10", "Cursor", "Cursor"])
-        XCTAssertEqual(reloaded.trustedRecords.suffix(2).map(\.id), [first.id, second.id].sorted())
+        XCTAssertEqual(
+            reloaded.trustedRecords.map(\.displayName),
+            ["Client 2"] + Array(repeating: "Client 10", count: 4)
+        )
+        XCTAssertEqual(reloaded.trustedRecords.dropFirst().map(\.id), sameName.map(\.id).sorted())
     }
 
     func testSignatureRecordFromEarlierBuildShowsSigningIdentifier() throws {

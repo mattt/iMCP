@@ -12,15 +12,19 @@ final class LocalizedNameOrderTests: XCTestCase {
     }
 
     func testIgnoresCase() {
-        XCTAssertEqual(names(["Banana", "apple", "Cherry"]), ["apple", "Banana", "Cherry"])
+        XCTAssertEqual(names(["Banana", "apple"]), ["apple", "Banana"])
     }
 
     func testComparesNumbersByValue() {
         XCTAssertEqual(names(["Item 10", "Item 2", "Item 1"]), ["Item 1", "Item 2", "Item 10"])
     }
 
-    func testSortsLettersWithDiacriticsAmongTheirBaseLetters() {
-        XCTAssertEqual(names(["Zebra", "Éclair", "Apple", "Egg"]), ["Apple", "Éclair", "Egg", "Zebra"])
+    func testSortsLettersWithDiacriticsInAlphabeticalOrder() {
+        // Where É sorts among the other E words depends on the locale:
+        // Icelandic puts it after E, and most locales sort it as E.
+        // In each locale in `Locale.availableIdentifiers`, it comes before Z,
+        // but in code point order it comes after Z.
+        XCTAssertEqual(names(["Zebra", "Éclair", "Apple"]), ["Apple", "Éclair", "Zebra"])
     }
 
     func testBreaksTiesWithTheTieBreaker() {

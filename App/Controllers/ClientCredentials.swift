@@ -518,7 +518,8 @@ final class ClientCredentialStore {
         guard let data = defaults.data(forKey: Self.legacyTrustedClientsKey),
             let names = try? JSONDecoder().decode(Set<String>.self, from: data)
         else { return [] }
-        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        // The names are unique, so a name is its own tie-breaker.
+        return names.sorted(byLocalizedName: { $0 }, tieBreaker: { $0 })
     }
 
     /// Forgets that an earlier version trusted `name`.
