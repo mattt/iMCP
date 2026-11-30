@@ -94,6 +94,11 @@ struct CalendarSelection: Codable, Equatable {
         calendars.filter { isSelected($0.selectionIdentifier) }
     }
 
+    /// How many of the calendars are selected, which Settings shows beside an account's name.
+    func selectedCount<Calendar: CalendarSelectable>(of calendars: [Calendar]) -> Int {
+        filter(calendars).count
+    }
+
     /// The calendars named in a request, matched case-insensitively.
     ///
     /// A name that matches a selected calendar resolves to it.

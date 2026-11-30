@@ -400,7 +400,8 @@ To share only some,
 click <img style="display: inline" width="20" height="16" src="/Assets/icon.svg" />
 \> "Settings", click Calendar in the sidebar,
 and then turn off the calendars to keep private.
-Calendars are grouped by account.
+Click an account to show its calendars;
+each account says how many of its calendars are on.
 
 Clients can't list, search, or create events in a calendar that you turn off,
 and they can't change or delete its events.

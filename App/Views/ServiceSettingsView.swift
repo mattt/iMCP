@@ -409,6 +409,9 @@ private struct FilesFoldersSection: View {
 }
 
 /// Which calendars clients can see, grouped by account.
+///
+/// Each account is a row that discloses its calendars, as in "Files & Folders" in System Settings.
+/// The accounts start collapsed, and each says how many of its calendars are on.
 private struct CalendarSelectionSection: View {
     var isCalendarOn: Bool
 
@@ -416,22 +419,40 @@ private struct CalendarSelectionSection: View {
 
     @State private var selection = CalendarSelection()
     @State private var accounts: [(source: String, calendars: [EKCalendar])] = []
+    @State private var expandedAccounts: Set<String> = []
 
     var body: some View {
-        Group {
-            Section {
-                Toggle("Show new calendars automatically", isOn: showsNewCalendars)
-            } footer: {
-                Text("Clients can only see and change events in the calendars that you choose.")
-            }
+        Section {
+            Toggle("Show new calendars automatically", isOn: showsNewCalendars)
 
             ForEach(accounts, id: \.source) { account in
-                Section(account.source) {
+                DisclosureGroup(isExpanded: isExpanded(account.source)) {
                     ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
-                        Toggle(calendar.title, isOn: binding(for: calendar))
+                        Toggle(isOn: binding(for: calendar)) {
+                            HStack(spacing: 6) {
+                                // A new calendar can have no color, so `cgColor` can be nil.
+                                // The dot's space stays, so that every title lines up.
+                                let color: CGColor? = calendar.cgColor
+                                Circle()
+                                    .fill(color.map { Color(cgColor: $0) } ?? .clear)
+                                    .frame(width: 8, height: 8)
+                                    .accessibilityHidden(true)
+                                Text(calendar.title)
+                            }
+                        }
+                    }
+                } label: {
+                    LabeledContent(account.source) {
+                        let count = selection.selectedCount(of: account.calendars)
+                        Text("\(count) of \(account.calendars.count)")
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+        } header: {
+            Text("Calendars")
+        } footer: {
+            Text("Clients can only see and change events in the calendars that you choose.")
         }
         .disabled(!isCalendarOn)
         .opacity(isCalendarOn ? 1 : 0.5)
@@ -439,6 +460,19 @@ private struct CalendarSelectionSection: View {
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
             reload()
         }
+    }
+
+    private func isExpanded(_ source: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedAccounts.contains(source) },
+            set: { isExpanded in
+                if isExpanded {
+                    expandedAccounts.insert(source)
+                } else {
+                    expandedAccounts.remove(source)
+                }
+            }
+        )
     }
 
     private var showsNewCalendars: Binding<Bool> {
