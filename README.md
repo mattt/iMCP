@@ -647,6 +647,39 @@ claude mcp add-from-claude-desktop
 
 </details>
 
+#### [Codex][codex]
+
+To add iMCP for all of your projects, run this command:
+
+```console
+codex mcp add iMCP -- /Applications/iMCP.app/Contents/MacOS/imcp-server
+```
+
+Codex saves the server in `~/.codex/config.toml`,
+which the ChatGPT desktop app also uses.
+If you already [added iMCP in ChatGPT](#connect-to-the-chatgpt-desktop-app),
+Codex has it too.
+
+The first time Codex starts iMCP,
+iMCP asks you to [approve the connection](#approve-connections)
+and names the signing identifier `codex`
+and the publisher OpenAI OpCo, LLC.
+Select "Always allow this app"
+so that Codex can connect without the dialog from then on.
+You don't need to add a credential to Codex's settings.
+
+<details>
+<summary>Or edit the configuration file</summary>
+
+Add this table to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.iMCP]
+command = "/Applications/iMCP.app/Contents/MacOS/imcp-server"
+```
+
+</details>
+
 #### [llama.cpp][llama-cpp]
 
 You can use iMCP with an open model that runs on your Mac
@@ -1309,6 +1342,7 @@ This project is not affiliated with, endorsed, or sponsored by Apple Inc.
 [chatgpt-app]: https://chatgpt.com/download
 [claude-app]: https://claude.ai/download
 [claude-code]: https://claude.com/product/claude-code
+[codex]: https://github.com/openai/codex
 [companion]: https://github.com/mattt/Companion
 [companion-download]: https://github.com/mattt/Companion/releases/latest/download/Companion.zip
 [contacts-framework]: https://developer.apple.com/documentation/contacts
