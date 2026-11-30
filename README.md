@@ -82,7 +82,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/notes.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Notes</strong></td>
-    <td>Search notes by text, tag, folder, date, pinned state, or what they contain (checklists, tables, links, attachments), and read them as Markdown. List accounts, folders, attachments, and counts. With Allow writes on, create notes and folders.</td>
+    <td>Search notes by text, tag, folder, date, pinned state, or what they contain (checklists, tables, links, attachments), and read them as Markdown. List accounts, folders, attachments, and counts. With "Allow tools that make changes" on, create notes and folders.</td>
   </tr>
   <tr>
     <th width="48">
@@ -219,29 +219,29 @@ click <img style="display: inline" width="20" height="16" src="/Assets/icon.svg"
 
 <br clear="all">
 
-### Allow writes
+### Allow tools that make changes
 
-Each service that has tools that change things
-has an **Allow writes** switch on its Settings page.
-While it is off, clients don't see that service's write tools
+Each service that has tools that make changes
+has an **Allow tools that make changes** switch on its Settings page.
+While it is off, clients don't see that service's tools that make changes
 and a call to one is refused, so nothing changes.
 Tools that only read are never affected.
-Deleting counts as a write,
+Deleting counts as a change,
 so the same switch covers it.
-The write tools are listed under the switch,
+The tools that make changes are listed under the switch,
 after the section of tools that only read.
-While **Allow writes** is off, their rows are dimmed and show no switch.
+While the switch is off, their rows are dimmed and show no switch.
 While it is on, a tool's own switch still turns that one tool off.
 
-Services that already had write tools
+Services that already had tools that make changes
 (Calendar, Contacts, Home, Mail, Music, Phone, Reminders and Shortcuts)
-start with **Allow writes** on,
+start with **Allow tools that make changes** on,
 so an update changes nothing for them.
-A service whose write tools are new
-can start with it off until you turn it on.
+A service that gets such tools later
+can start with the switch off until you turn it on.
 
 Sending something to another person needs one more step.
-Even with **Allow writes** on,
+Even with **Allow tools that make changes** on,
 a tool that sends a message or an email
 (none does yet; they arrive with their services)
 shows a window with the client's name, the recipient, and the full text,
@@ -928,7 +928,7 @@ Reading, listing, and searching are always allowed:
   and says when it did.
   It reads only text files up to 2 MB, and never follows a link out of a folder.
 
-Changing files needs the service's **Allow writes** setting
+Changing files needs the service's **Allow tools that make changes** setting
 in the Files settings, where it is off by default.
 While it is off, clients aren't offered these tools,
 and one that calls them anyway is refused.
@@ -985,7 +985,7 @@ Every `notes_fetch` call, whatever its filters, examines at most 2,000 notes,
 and returns a `nextCursor` to continue when it stops before filling the page.
 
 The Notes service can also create notes and folders,
-but only while **Allow writes** is on in iMCP's Notes settings, where it is off by default.
+but only while **Allow tools that make changes** is on in iMCP's Notes settings, where it is off by default.
 These tools (`notes_create` and `notes_create_folder`)
 ask the Notes app to make the note or folder with its own scripting interface,
 so Notes stores it as it stores anything else that it makes.

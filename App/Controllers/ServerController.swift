@@ -414,7 +414,7 @@ final class ServerController: ObservableObject {
         disabledTools = tools
     }
 
-    /// Tells clients to list the tools again after a service's "Allow writes" setting
+    /// Tells clients to list the tools again after a service's "Allow tools that make changes" setting
     /// changed which of its tools it offers.
     func toolListChanged() {
         Task { await networkManager.updateServiceBindings(self.currentServiceBindings) }

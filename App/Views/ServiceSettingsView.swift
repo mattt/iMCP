@@ -91,7 +91,7 @@ struct ServiceSettingsView: View {
 
 /// A tool's switch, with its title and what it does.
 ///
-/// While "Allow writes" is off, a write tool's row is dimmed and shows no switch,
+/// While "Allow tools that make changes" is off, a write tool's row is dimmed and shows no switch,
 /// whether the service is on or off.
 /// Otherwise, while the service is off, the row is dimmed and keeps its switch.
 /// The tool keeps its own setting in all cases.
@@ -105,7 +105,7 @@ private struct ToolRow: View {
             Toggle(title, isOn: binding)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                // A hidden switch keeps its place, so the row doesn't move when "Allow writes" changes.
+                // A hidden switch keeps its place, so the row doesn't move when "Allow tools that make changes" changes.
                 .opacity(state.showsSwitch ? 1 : 0)
                 .accessibilityHidden(!state.showsSwitch)
         } label: {
@@ -125,7 +125,7 @@ private struct ToolRow: View {
         .opacity(state.isEnabled ? 1 : 0.5)
         // Without its switch, the row tells VoiceOver why the tool is off.
         .accessibilityElement(children: state.showsSwitch ? .contain : .combine)
-        .accessibilityValue(state.showsSwitch ? "" : "Off because “Allow writes” is off")
+        .accessibilityValue(state.showsSwitch ? "" : "Off because “Allow tools that make changes” is off")
         // After `disabled(_:)`, so that a dimmed row's definition can still be copied.
         .contextMenu {
             Button("Copy Tool Definition", action: copyDefinition)
@@ -190,7 +190,7 @@ struct ServiceIcon: View {
     }
 }
 
-/// The "Allow writes" switch of a service that has tools that change things,
+/// The "Allow tools that make changes" switch of a service that has tools that make changes,
 /// with those tools under it.
 ///
 /// Services that had write tools before this setting existed start on, so an update changes nothing for them.
@@ -225,7 +225,7 @@ private struct WritesSection: View {
         )
 
         Section {
-            Toggle("Allow writes", isOn: allowWritesBinding(showing: allowWrites))
+            Toggle("Allow tools that make changes", isOn: allowWritesBinding(showing: allowWrites))
                 .disabled(!allowWrites.isEnabled)
                 .opacity(allowWrites.isEnabled ? 1 : 0.5)
                 .onChange(of: isWriteEnabled) {

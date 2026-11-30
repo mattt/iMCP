@@ -121,7 +121,7 @@ final class ServiceWritesTests: XCTestCase {
                 XCTFail("\(name) ran while writes were off")
             } catch {
                 XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: name))
-                XCTAssertTrue("\(error)".contains("Allow writes"))
+                XCTAssertTrue("\(error)".contains("Allow tools that make changes"))
             }
         }
         XCTAssertEqual(service.ran.value, 0)

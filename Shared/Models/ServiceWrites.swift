@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A tool changes things unless it says that it only reads (`readOnlyHint` is `true`),
 /// which is how MCP reads an annotation that is missing.
-/// Each service that has such tools gets one "Allow writes" setting in iMCP's Settings.
+/// Each service that has such tools gets one "Allow tools that make changes" setting in iMCP's Settings.
 /// Deleting is a write, so the same setting covers it.
 /// While the setting is off, the service's write tools aren't listed to clients and calls to them are refused.
 /// The per-tool switches in Settings apply on top of it.
@@ -46,7 +46,7 @@ extension Service {
         Set(tools.filter(\.isWrite).map(\.name))
     }
 
-    /// Whether the service has a write tool, and so has an "Allow writes" setting.
+    /// Whether the service has a write tool, and so has an "Allow tools that make changes" setting.
     var hasWriteTools: Bool {
         tools.contains(where: \.isWrite)
     }
@@ -59,7 +59,8 @@ extension Service {
         )
     }
 
-    /// The tools that clients are offered: all of them, or only those that read while writes are off.
+    /// The tools that clients are offered: all of them,
+    /// or only those that read while "Allow tools that make changes" is off.
     func listedTools(defaults: UserDefaults = .standard) -> [Tool] {
         let all = tools
         if areWritesEnabled(defaults: defaults) { return all }
@@ -74,7 +75,7 @@ extension Service {
 /// How a service's Settings pane arranges its tools.
 ///
 /// The tools that only read are in a section of their own.
-/// The write tools are in a section after it, under the service's "Allow writes" switch,
+/// The write tools are in a section after it, under the service's "Allow tools that make changes" switch,
 /// because they depend on that switch.
 /// A pane shows a section only when it has tools.
 struct ServiceToolSections {
@@ -96,7 +97,7 @@ struct ServiceToolSections {
 /// What a switch in a service's Settings pane shows.
 ///
 /// While a switch that it depends on is off, the row is dimmed and can't be changed.
-/// While "Allow writes" is off, a write tool's row shows no switch, whether the service is on or off,
+/// While "Allow tools that make changes" is off, a write tool's row shows no switch, whether the service is on or off,
 /// because the dimmed row alone says that the tool is off.
 /// Every other row shows its switch in its stored state, also while the service is off.
 /// The stored setting never changes with the switches that it depends on.
@@ -112,13 +113,13 @@ struct ToolSwitchState: Equatable {
     /// Whether clients can use what the switch controls.
     var isAvailable: Bool { isEnabled && isOn }
 
-    /// The state of a service's "Allow writes" switch, which depends on the service's switch.
+    /// The state of a service's "Allow tools that make changes" switch, which depends on the service's switch.
     static func allowWrites(isServiceOn: Bool, areWritesEnabled: Bool) -> Self {
         Self(isOn: areWritesEnabled, isEnabled: isServiceOn)
     }
 
     /// The state of a tool's switch, which depends on the service's switch
-    /// and, for a write tool, on the "Allow writes" switch.
+    /// and, for a write tool, on the "Allow tools that make changes" switch.
     static func tool(
         isWrite: Bool,
         isToolEnabled: Bool,
@@ -134,12 +135,12 @@ struct ToolSwitchState: Equatable {
     }
 }
 
-/// A write tool was called while its service's "Allow writes" setting is off.
+/// A write tool was called while its service's "Allow tools that make changes" setting is off.
 struct WritesDisabledError: LocalizedError, CustomStringConvertible, Equatable {
     let tool: String
 
     var description: String {
-        "\(tool) changes things, and \"Allow writes\" is off for its service in iMCP's settings. Nothing was changed. Ask the person to turn it on in the service's settings if they want this."
+        "\(tool) changes things, and \"Allow tools that make changes\" is off for its service in iMCP's settings. Nothing was changed. Ask the person to turn it on in the service's settings if they want this."
     }
 
     var errorDescription: String? { description }

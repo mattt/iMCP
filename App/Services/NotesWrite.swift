@@ -10,7 +10,7 @@ import Foundation
 /// Editing an existing note through scripting is known to drop attachments, checklists, links, and tags
 /// without an error, so iMCP doesn't offer it.
 ///
-/// The tools change things, so they are offered only while "Allow writes" is on for Notes
+/// The tools change things, so they are offered only while "Allow tools that make changes" is on for Notes
 /// (see `ServiceWrites`), which starts off.
 extension NotesService {
     var tools: [Tool] {
