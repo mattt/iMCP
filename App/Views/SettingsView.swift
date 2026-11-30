@@ -2,15 +2,95 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-struct SettingsView: View {
-    @ObservedObject var serverController: ServerController
+/// What the Settings window shows and changes.
+///
+/// `ServerController` provides the person's settings.
+/// In Debug builds, ``ScreenshotMode`` provides invented ones.
+@MainActor
+protocol SettingsModel: ObservableObject {
+    var computedServiceConfigs: [ServiceConfig] { get }
+    func setService(_ config: ServiceConfig, enabled: Bool)
+
+    func isToolEnabled(_ name: String) -> Bool
+    func setTool(_ name: String, enabled: Bool)
+    /// Tells clients to list the tools again after a service's "Allow tools that make changes" setting changed.
+    func toolListChanged()
+
+    var trustedClients: [ClientRecord] { get }
+    var legacyTrustedClientNames: [String] { get }
+    func removeTrustedClient(_ record: ClientRecord)
+    func removeLegacyTrustedClient(_ name: String)
+    func resetTrustedClients()
+
+    /// The path of the command that clients run to connect to iMCP.
+    var serverCommand: String { get }
+
+    var launchesAtLogin: Bool { get }
+    func setLaunchesAtLogin(_ enabled: Bool) throws
+
+    /// The folders that the Files service shares.
+    func sharedFolders() -> [(id: UUID, status: FilesRootStatus)]
+    func shareFolder(_ url: URL) throws
+    func stopSharingFolder(_ id: UUID)
+
+    /// The accounts that have event calendars, with their calendars.
+    func calendarAccounts() -> [CalendarAccount]
+    /// Where the Calendar pane keeps which calendars clients can see.
+    var calendarSelectionStore: CalendarSelectionStore { get }
+    /// The accounts that the Calendar pane shows expanded when it opens.
+    var initiallyExpandedCalendarAccounts: Set<String> { get }
+}
+
+extension ServerController: SettingsModel {
+    var serverCommand: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/imcp-server").path
+    }
+
+    var launchesAtLogin: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchesAtLogin(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
+        }
+    }
+
+    func sharedFolders() -> [(id: UUID, status: FilesRootStatus)] {
+        FilesRootStore.shared.summaries()
+    }
+
+    func shareFolder(_ url: URL) throws {
+        try FilesRootStore.shared.add(url)
+    }
+
+    func stopSharingFolder(_ id: UUID) {
+        FilesRootStore.shared.remove(id)
+    }
+
+    func calendarAccounts() -> [CalendarAccount] {
+        CalendarService.shared.calendarsBySource()
+    }
+
+    var calendarSelectionStore: CalendarSelectionStore {
+        CalendarService.shared.calendarSelectionStore
+    }
+
+    // Each account starts collapsed.
+    var initiallyExpandedCalendarAccounts: Set<String> { [] }
+}
+
+struct SettingsView<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     var isMenuBarExtraInserted: Bool
 
     // Settings reopens to the pane that was open last.
     @AppStorage("settingsPane") private var pane = SettingsPane.general
 
     var body: some View {
-        let configs = serverController.computedServiceConfigs
+        let configs = model.computedServiceConfigs
         let selection = selection(in: configs)
 
         // Settings has no sidebar button, so the sidebar always shows.
@@ -46,12 +126,12 @@ struct SettingsView: View {
             Group {
                 switch selection {
                 case .general:
-                    GeneralSettingsView(isMenuBarExtraInserted: isMenuBarExtraInserted)
+                    GeneralSettingsView(model: model, isMenuBarExtraInserted: isMenuBarExtraInserted)
                 case .clients:
-                    ClientsSettingsView(serverController: serverController)
+                    ClientsSettingsView(model: model)
                 case .service(let id):
                     if let config = configs.first(where: { $0.id == id }) {
-                        ServiceSettingsView(serverController: serverController, config: config)
+                        ServiceSettingsView(model: model, config: config)
                             // Each service starts at the top, with its own state.
                             .id(id)
                     }
@@ -147,10 +227,17 @@ enum SettingsPane: Hashable, RawRepresentable {
     }
 }
 
-struct GeneralSettingsView: View {
+struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+    let model: Model
     var isMenuBarExtraInserted: Bool
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var launchAtLogin: Bool
+
+    init(model: Model, isMenuBarExtraInserted: Bool) {
+        self.model = model
+        self.isMenuBarExtraInserted = isMenuBarExtraInserted
+        _launchAtLogin = State(initialValue: model.launchesAtLogin)
+    }
 
     var body: some View {
         Form {
@@ -173,13 +260,9 @@ struct GeneralSettingsView: View {
                 }
                 .onChange(of: launchAtLogin) { _, enabled in
                     do {
-                        if enabled {
-                            try SMAppService.mainApp.register()
-                        } else {
-                            try SMAppService.mainApp.unregister()
-                        }
+                        try model.setLaunchesAtLogin(enabled)
                     } catch {
-                        launchAtLogin = SMAppService.mainApp.status == .enabled
+                        launchAtLogin = model.launchesAtLogin
                     }
                 }
             }
@@ -187,22 +270,19 @@ struct GeneralSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("General")
         .onAppear {
-            launchAtLogin = SMAppService.mainApp.status == .enabled
+            launchAtLogin = model.launchesAtLogin
         }
     }
 }
 
-struct ClientsSettingsView: View {
-    @ObservedObject var serverController: ServerController
+struct ClientsSettingsView<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     @State private var isConfirmingRemoveAll = false
 
-    private let serverCommand = Bundle.main.bundleURL
-        .appendingPathComponent("Contents/MacOS/imcp-server")
-        .path
-
     var body: some View {
-        let trustedClients = serverController.trustedClients
-        let legacyTrustedClientNames = serverController.legacyTrustedClientNames
+        let serverCommand = model.serverCommand
+        let trustedClients = model.trustedClients
+        let legacyTrustedClientNames = model.legacyTrustedClientNames
 
         Form {
             Section("Connect a Client") {
@@ -244,7 +324,7 @@ struct ClientsSettingsView: View {
                     ForEach(trustedClients) { client in
                         LabeledContent {
                             Button("Remove") {
-                                serverController.removeTrustedClient(client)
+                                model.removeTrustedClient(client)
                             }
                         } label: {
                             let since = client.issuedAt.formatted(date: .abbreviated, time: .omitted)
@@ -286,7 +366,7 @@ struct ClientsSettingsView: View {
                     ForEach(legacyTrustedClientNames, id: \.self) { name in
                         LabeledContent(name) {
                             Button("Remove") {
-                                serverController.removeLegacyTrustedClient(name)
+                                model.removeLegacyTrustedClient(name)
                             }
                         }
                     }
@@ -304,7 +384,7 @@ struct ClientsSettingsView: View {
         .navigationTitle("Clients")
         .alert("Remove All Trusted Clients?", isPresented: $isConfirmingRemoveAll) {
             Button("Remove All", role: .destructive) {
-                serverController.resetTrustedClients()
+                model.resetTrustedClients()
             }
             Button("Cancel", role: .cancel) {}
         } message: {

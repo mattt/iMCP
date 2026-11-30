@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The Settings pane for one service:
 /// whether the service is on, and which of its tools clients can use.
-struct ServiceSettingsView: View {
-    @ObservedObject var serverController: ServerController
+struct ServiceSettingsView<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     let config: ServiceConfig
 
     var body: some View {
@@ -36,12 +36,12 @@ struct ServiceSettingsView: View {
             }
 
             if config.service is FilesService {
-                FilesFoldersSection()
+                FilesFoldersSection(model: model)
                     .disabled(!isOn)
             }
 
             if config.service is CalendarService {
-                CalendarSelectionSection(isCalendarOn: isOn)
+                CalendarSelectionSection(model: model, isCalendarOn: isOn)
             }
 
             let sections = ServiceToolSections(tools: config.service.tools)
@@ -53,11 +53,12 @@ struct ServiceSettingsView: View {
                             tool: tool,
                             state: .tool(
                                 isWrite: false,
-                                isToolEnabled: serverController.isToolEnabled(tool.name),
+                                isToolEnabled: model.isToolEnabled(tool.name),
                                 isServiceOn: isOn,
-                                areWritesEnabled: config.service.areWritesEnabled()
+                                // A tool that only reads doesn't depend on "Allow tools that make changes".
+                                areWritesEnabled: false
                             ),
-                            serverController: serverController
+                            model: model
                         )
                     }
                 } header: {
@@ -68,7 +69,7 @@ struct ServiceSettingsView: View {
 
             if !sections.writeTools.isEmpty {
                 WritesSection(
-                    serverController: serverController,
+                    model: model,
                     service: config.service,
                     writeTools: sections.writeTools,
                     isServiceOn: isOn
@@ -84,7 +85,7 @@ struct ServiceSettingsView: View {
     private var serviceBinding: Binding<Bool> {
         Binding(
             get: { config.binding.wrappedValue },
-            set: { serverController.setService(config, enabled: $0) }
+            set: { model.setService(config, enabled: $0) }
         )
     }
 }
@@ -95,10 +96,10 @@ struct ServiceSettingsView: View {
 /// whether the service is on or off.
 /// Otherwise, while the service is off, the row is dimmed and keeps its switch.
 /// The tool keeps its own setting in all cases.
-private struct ToolRow: View {
+private struct ToolRow<Model: SettingsModel>: View {
     let tool: Tool
     let state: ToolSwitchState
-    @ObservedObject var serverController: ServerController
+    @ObservedObject var model: Model
 
     var body: some View {
         LabeledContent {
@@ -150,7 +151,7 @@ private struct ToolRow: View {
     private var binding: Binding<Bool> {
         Binding(
             get: { state.isOn },
-            set: { serverController.setTool(tool.name, enabled: $0) }
+            set: { model.setTool(tool.name, enabled: $0) }
         )
     }
 
@@ -195,20 +196,20 @@ struct ServiceIcon: View {
 ///
 /// Services that had write tools before this setting existed start on, so an update changes nothing for them.
 /// The others start off, until the person turns the switch on.
-private struct WritesSection: View {
-    @ObservedObject var serverController: ServerController
+private struct WritesSection<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     let service: any Service
     let writeTools: [Tool]
     let isServiceOn: Bool
     @AppStorage private var isWriteEnabled: Bool
 
     init(
-        serverController: ServerController,
+        model: Model,
         service: any Service,
         writeTools: [Tool],
         isServiceOn: Bool
     ) {
-        self.serverController = serverController
+        self.model = model
         self.service = service
         self.writeTools = writeTools
         self.isServiceOn = isServiceOn
@@ -230,11 +231,11 @@ private struct WritesSection: View {
                     tool: tool,
                     state: .tool(
                         isWrite: true,
-                        isToolEnabled: serverController.isToolEnabled(tool.name),
+                        isToolEnabled: model.isToolEnabled(tool.name),
                         isServiceOn: isServiceOn,
                         areWritesEnabled: isWriteEnabled
                     ),
-                    serverController: serverController
+                    model: model
                 )
             }
         } header: {
@@ -255,14 +256,14 @@ private struct WritesSection: View {
         }
         .onChange(of: isWriteEnabled) {
             // Tell clients to list the tools again.
-            serverController.toolListChanged()
+            model.toolListChanged()
         }
         .animation(.default, value: isServiceOn)
         .animation(.default, value: isWriteEnabled)
     }
 
     /// The setting's name, which the refusal message, the tool descriptions, and the README quote.
-    private static let title = "Allow tools that make changes"
+    private static var title: String { "Allow tools that make changes" }
 
     /// Shows the switch's state, and changes the stored setting.
     private func allowWritesBinding(showing state: ToolSwitchState) -> Binding<Bool> {
@@ -346,7 +347,8 @@ private struct HomeHelperSection: View {
 }
 
 /// The folders that the Files service shares.
-private struct FilesFoldersSection: View {
+private struct FilesFoldersSection<Model: SettingsModel>: View {
+    let model: Model
     @State private var folders: [(id: UUID, status: FilesRootStatus)] = []
     @State private var errorMessage: String?
 
@@ -373,7 +375,7 @@ private struct FilesFoldersSection: View {
                     }
                     Spacer()
                     Button("Remove", role: .destructive) {
-                        FilesRootStore.shared.remove(folder.id)
+                        model.stopSharingFolder(folder.id)
                         reload()
                     }
                 }
@@ -395,7 +397,7 @@ private struct FilesFoldersSection: View {
     }
 
     private func reload() {
-        folders = FilesRootStore.shared.summaries()
+        folders = model.sharedFolders()
     }
 
     private func addFolder() {
@@ -408,7 +410,7 @@ private struct FilesFoldersSection: View {
         panel.message = "Choose a folder to share with the apps that use iMCP."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try FilesRootStore.shared.add(url)
+            try model.shareFolder(url)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -422,18 +424,26 @@ private struct FilesFoldersSection: View {
 ///
 /// Each account is a row that discloses its calendars, as in "Files & Folders" in System Settings.
 /// The accounts start collapsed, and each says how many of its calendars are on.
-private struct CalendarSelectionSection: View {
+private struct CalendarSelectionSection<Model: SettingsModel>: View {
+    let model: Model
     var isCalendarOn: Bool
 
-    private let store = CalendarService.shared.calendarSelectionStore
+    private let store: CalendarSelectionStore
 
     @State private var selection = CalendarSelection()
-    @State private var accounts: [(source: String, calendars: [EKCalendar])] = []
-    @State private var expandedAccounts: Set<String> = []
+    @State private var accounts: [CalendarAccount] = []
+    @State private var expandedAccounts: Set<String>
+
+    init(model: Model, isCalendarOn: Bool) {
+        self.model = model
+        self.isCalendarOn = isCalendarOn
+        store = model.calendarSelectionStore
+        _expandedAccounts = State(initialValue: model.initiallyExpandedCalendarAccounts)
+    }
 
     /// How far a calendar's row is indented,
     /// so that its color dot lines up with its account's name after the chevron.
-    private static let calendarIndent: CGFloat = 18
+    private static var calendarIndent: CGFloat { 18 }
 
     var body: some View {
         Group {
@@ -445,19 +455,19 @@ private struct CalendarSelectionSection: View {
                         .foregroundStyle(.secondary)
                 }
 
-                ForEach(accounts, id: \.source) { account in
-                    let isExpanded = expandedAccounts.contains(account.source)
+                ForEach(accounts, id: \.name) { account in
+                    let isExpanded = expandedAccounts.contains(account.name)
                     AccountRow(
-                        name: account.source,
+                        name: account.name,
                         selectedCount: selection.selectedCount(of: account.calendars),
                         totalCount: account.calendars.count,
                         isExpanded: isExpanded
                     ) {
-                        withAnimation { toggleExpanded(account.source) }
+                        withAnimation { toggleExpanded(account.name) }
                     }
 
                     if isExpanded {
-                        ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
+                        ForEach(account.calendars, id: \.id) { calendar in
                             calendarRow(calendar)
                         }
                     }
@@ -480,14 +490,13 @@ private struct CalendarSelectionSection: View {
         }
     }
 
-    private func calendarRow(_ calendar: EKCalendar) -> some View {
+    private func calendarRow(_ calendar: CalendarAccount.Calendar) -> some View {
         Toggle(isOn: binding(for: calendar)) {
             HStack(spacing: 6) {
-                // A new calendar can have no color, so `cgColor` can be nil.
+                // A new calendar can have no color.
                 // The dot's space stays, so that every title lines up.
-                let color: CGColor? = calendar.cgColor
                 Circle()
-                    .fill(color.map { Color(cgColor: $0) } ?? .clear)
+                    .fill(calendar.color.map { Color(cgColor: $0) } ?? .clear)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(calendar.title)
@@ -510,18 +519,18 @@ private struct CalendarSelectionSection: View {
             set: { newValue in
                 selection.setShowsNewCalendars(
                     newValue,
-                    existing: accounts.flatMap(\.calendars).map(\.calendarIdentifier)
+                    existing: accounts.flatMap(\.calendars).map(\.id)
                 )
                 store.selection = selection
             }
         )
     }
 
-    private func binding(for calendar: EKCalendar) -> Binding<Bool> {
+    private func binding(for calendar: CalendarAccount.Calendar) -> Binding<Bool> {
         Binding(
-            get: { selection.isSelected(calendar.calendarIdentifier) },
+            get: { selection.isSelected(calendar.id) },
             set: { newValue in
-                selection.setSelected(newValue, for: calendar.calendarIdentifier)
+                selection.setSelected(newValue, for: calendar.id)
                 store.selection = selection
             }
         )
@@ -529,7 +538,7 @@ private struct CalendarSelectionSection: View {
 
     private func reload() {
         selection = store.selection
-        accounts = CalendarService.shared.calendarsBySource()
+        accounts = model.calendarAccounts()
     }
 }
 

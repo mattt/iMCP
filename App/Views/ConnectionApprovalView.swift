@@ -155,23 +155,7 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
             }
         )
 
-        // Create the hosting controller
-        let hostingController = NSHostingController(rootView: approvalView)
-
-        // Size the window to fit the view, which grows with its notes.
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: hostingController.view.fittingSize),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-
-        window.title = "Connection Request"
-        window.contentViewController = hostingController
-        window.isReleasedWhenClosed = false
-        window.level = .floating
-        window.isMovableByWindowBackground = false
-        window.titlebarAppearsTransparent = false
+        let window = Self.makeWindow(for: approvalView)
         window.delegate = self
 
         // Initial centering
@@ -201,6 +185,27 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
                 window.setFrameOrigin(NSPoint(x: x, y: y))
             }
         }
+    }
+
+    /// Makes the window for an approval dialog, which ``ScreenshotMode`` also captures.
+    static func makeWindow(for approvalView: ConnectionApprovalView) -> NSWindow {
+        let hostingController = NSHostingController(rootView: approvalView)
+
+        // Size the window to fit the view, which grows with its notes.
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: hostingController.view.fittingSize),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+
+        window.title = "Connection Request"
+        window.contentViewController = hostingController
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.isMovableByWindowBackground = false
+        window.titlebarAppearsTransparent = false
+        return window
     }
 
     func closeWindow(for id: String) {

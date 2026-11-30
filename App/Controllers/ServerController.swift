@@ -20,8 +20,14 @@ struct ServiceConfig: Identifiable {
     let summary: String
     let iconName: String
     let color: Color
-    let service: any Service
     let binding: Binding<Bool>
+
+    /// The service, created the first time that something uses it.
+    ///
+    /// Creating a service can start it, as `LocationService` does when it has access,
+    /// so a list of services, such as the Settings sidebar, doesn't create them.
+    var service: any Service { makeService() }
+    private let makeService: () -> any Service
 
     var isActivated: Bool {
         get async {
@@ -29,20 +35,20 @@ struct ServiceConfig: Identifiable {
         }
     }
 
-    init(
+    init<S: Service>(
         name: String,
         summary: String,
         iconName: String,
         color: Color,
-        service: any Service,
+        service: @autoclosure @escaping () -> S,
         binding: Binding<Bool>
     ) {
-        self.id = String(describing: type(of: service))
+        self.id = String(describing: S.self)
         self.name = name
         self.summary = summary
         self.iconName = iconName
         self.color = color
-        self.service = service
+        self.makeService = service
         self.binding = binding
     }
 }

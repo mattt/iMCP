@@ -120,12 +120,7 @@ final class OutboundConfirmationWindowController: NSObject, NSWindowDelegate {
             onDecline: { [weak self] in self?.answer(id, false) }
         )
 
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.styleMask = [.titled, .closable]
-        window.title = request.action
-        window.isReleasedWhenClosed = false
-        window.level = .floating
-        window.isMovableByWindowBackground = false
+        let window = Self.makeWindow(for: view)
         window.delegate = self
 
         windows[id] = window
@@ -136,6 +131,17 @@ final class OutboundConfirmationWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
 
         return { [weak self] in self?.close(id) }
+    }
+
+    /// Makes the window for a confirmation, which ``ScreenshotMode`` also captures.
+    static func makeWindow(for view: OutboundConfirmationView) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.styleMask = [.titled, .closable]
+        window.title = view.request.action
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.isMovableByWindowBackground = false
+        return window
     }
 
     private func answer(_ id: UUID, _ approved: Bool) {

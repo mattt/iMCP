@@ -8,7 +8,10 @@ import Ontology
 private let log = Logger.service("calendar")
 
 final class CalendarService: Service {
-    private let eventStore = EKEventStore()
+    /// The event store, created the first time that a tool or Settings uses it,
+    /// so that creating the service to list its tools doesn't call EventKit.
+    private var eventStore: EKEventStore { Self.eventStore }
+    private static let eventStore = EKEventStore()
 
     /// The calendars the person using iMCP has chosen to share.
     /// Every tool gets its calendars from here
@@ -1562,16 +1565,18 @@ final class CalendarService: Service {
     /// The accounts are in Finder order of name,
     /// and the calendars in each account are in Finder order of title,
     /// then in order of identifier.
-    func calendarsBySource() -> [(source: String, calendars: [EKCalendar])] {
+    func calendarsBySource() -> [CalendarAccount] {
         Dictionary(grouping: eventStore.calendars(for: .event), by: { $0.source.title })
             .map { source, calendars in
-                (
-                    source: source,
-                    calendars: calendars.sorted(byLocalizedName: \.title, tieBreaker: \.calendarIdentifier)
+                CalendarAccount(
+                    name: source,
+                    calendars: calendars.sorted(byLocalizedName: \.title, tieBreaker: \.calendarIdentifier).map {
+                        CalendarAccount.Calendar(id: $0.calendarIdentifier, title: $0.title, color: $0.cgColor)
+                    }
                 )
             }
             // The accounts are grouped by name, so no two have the same name.
-            .sorted(byLocalizedName: { $0.source }, tieBreaker: { $0.source })
+            .sorted(byLocalizedName: \.name, tieBreaker: \.name)
     }
 
     /// Resolves the exact occurrence of a recurring event at a start date. Detached
@@ -1608,4 +1613,22 @@ final class CalendarService: Service {
 extension EKCalendar: CalendarSelectable {
     var selectionIdentifier: String { calendarIdentifier }
     var selectionTitle: String { title }
+}
+
+/// An account and its event calendars, as the Calendar pane in Settings lists them.
+struct CalendarAccount {
+    struct Calendar: CalendarSelectable {
+        /// The calendar's identifier, which ``CalendarSelection`` keeps.
+        let id: String
+        let title: String
+        /// The calendar's color; a new calendar can have none.
+        let color: CGColor?
+
+        var selectionIdentifier: String { id }
+        var selectionTitle: String { title }
+    }
+
+    /// The account's name, such as "iCloud".
+    let name: String
+    let calendars: [Calendar]
 }

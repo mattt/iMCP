@@ -1,7 +1,14 @@
 import Sparkle
 import SwiftUI
 
+/// Starts iMCP.
 @main
+enum Main {
+    @MainActor static func main() {
+        App.main()
+    }
+}
+
 struct App: SwiftUI.App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openSettings) private var openSettings
@@ -49,7 +56,7 @@ struct App: SwiftUI.App {
 
         Settings {
             SettingsView(
-                serverController: serverController,
+                model: serverController,
                 isMenuBarExtraInserted: appDelegate.isMenuBarExtraInserted
             )
         }
