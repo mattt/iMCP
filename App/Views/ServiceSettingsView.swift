@@ -137,10 +137,25 @@ private struct ToolRow: View {
         // Without its switch, the row tells VoiceOver why the tool is off.
         .accessibilityElement(children: state.showsSwitch ? .contain : .combine)
         .accessibilityValue(state.showsSwitch ? "" : "Off because “Allow writes” is off")
+        // After `disabled(_:)`, so that a dimmed row's definition can still be copied.
+        .contextMenu {
+            Button("Copy Tool Definition", action: copyDefinition)
+        }
     }
 
     private var title: String {
         tool.annotations.title ?? tool.name
+    }
+
+    /// Puts the tool's `tools/list` entry on the pasteboard as JSON.
+    private func copyDefinition() {
+        guard let json = try? tool.definitionJSON() else {
+            NSSound.beep()
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(json, forType: .string)
     }
 
     private var binding: Binding<Bool> {

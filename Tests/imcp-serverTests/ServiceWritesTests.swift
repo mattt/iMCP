@@ -277,3 +277,35 @@ final class OSAllocatedCounter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
 }
+
+/// These tests encode a fake tool; they change no real data.
+final class ToolDefinitionTests: XCTestCase {
+    private let tool = Tool(
+        name: "fake_write",
+        description: "Writes a thing.",
+        inputSchema: .object(
+            properties: ["path": .string(description: "A/B path")],
+            required: ["path"],
+            additionalProperties: false
+        ),
+        annotations: .init(title: "Write a Thing", readOnlyHint: false, destructiveHint: true)
+    ) { _ in "wrote" }
+
+    func testTheDefinitionIsTheListedToolAsPrettyJSONWithSortedKeys() throws {
+        let json = try tool.definitionJSON()
+
+        // The same value that the server lists.
+        let listed = try JSONEncoder().encode(try tool.listing())
+        XCTAssertEqual(
+            try JSONDecoder().decode(Value.self, from: Data(json.utf8)),
+            try JSONDecoder().decode(Value.self, from: listed)
+        )
+
+        XCTAssertTrue(json.contains("\n"))
+        XCTAssertTrue(json.contains("A/B path"), "slashes aren't escaped")
+        let keys = ["annotations", "description", "inputSchema", "name"]
+        let positions = keys.map { json.range(of: "\"\($0)\"")!.lowerBound }
+        XCTAssertEqual(positions, positions.sorted())
+        XCTAssertTrue(json.contains("\"title\" : \"Write a Thing\""))
+    }
+}

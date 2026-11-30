@@ -1379,14 +1379,7 @@ actor ServerNetworkManager {
                                 continue
                             }
                             log.debug("Adding tool: \(tool.name)")
-                            tools.append(
-                                .init(
-                                    name: tool.name,
-                                    description: tool.description,
-                                    inputSchema: try Value(tool.inputSchema),
-                                    annotations: tool.annotations
-                                )
-                            )
+                            tools.append(try tool.listing())
                         }
                     }
                 }
