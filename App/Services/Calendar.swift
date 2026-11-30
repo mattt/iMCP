@@ -1558,10 +1558,20 @@ final class CalendarService: Service {
     }
 
     /// Every calendar on this Mac, grouped by account, for choosing which to share.
+    ///
+    /// The accounts are in Finder order of name,
+    /// and the calendars in each account are in Finder order of title,
+    /// then in order of identifier.
     func calendarsBySource() -> [(source: String, calendars: [EKCalendar])] {
         Dictionary(grouping: eventStore.calendars(for: .event), by: { $0.source.title })
-            .map { (source: $0.key, calendars: $0.value.sorted { $0.title < $1.title }) }
-            .sorted { $0.source < $1.source }
+            .map { source, calendars in
+                (
+                    source: source,
+                    calendars: calendars.sorted(byLocalizedName: \.title, tieBreaker: \.calendarIdentifier)
+                )
+            }
+            // The accounts are grouped by name, so no two have the same name.
+            .sorted(byLocalizedName: { $0.source }, tieBreaker: { $0.source })
     }
 
     /// Resolves the exact occurrence of a recurring event at a start date. Detached

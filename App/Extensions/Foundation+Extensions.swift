@@ -14,6 +14,43 @@ extension FileManager {
     )
 }
 
+extension String {
+    /// Whether a name comes before another in the order that Finder uses,
+    /// which is the order of `localizedStandardCompare(_:)`.
+    ///
+    /// When the names compare as equal,
+    /// the tie-breakers decide the order with `<`,
+    /// so give each item a tie-breaker that doesn't change between launches,
+    /// such as its identifier.
+    static func localizedStandardPrecedes(
+        _ lhs: (name: String, tieBreaker: String),
+        _ rhs: (name: String, tieBreaker: String)
+    ) -> Bool {
+        switch lhs.name.localizedStandardCompare(rhs.name) {
+        case .orderedAscending: true
+        case .orderedDescending: false
+        case .orderedSame: lhs.tieBreaker < rhs.tieBreaker
+        }
+    }
+}
+
+extension Sequence {
+    /// Returns the elements in the order that Finder uses for their names.
+    ///
+    /// See ``Swift/String/localizedStandardPrecedes(_:_:)``.
+    func sorted(
+        byLocalizedName name: (Element) -> String,
+        tieBreaker: (Element) -> String
+    ) -> [Element] {
+        sorted {
+            String.localizedStandardPrecedes(
+                (name: name($0), tieBreaker: tieBreaker($0)),
+                (name: name($1), tieBreaker: tieBreaker($1))
+            )
+        }
+    }
+}
+
 extension ISO8601DateFormatter {
     /// Attempts to parse a date string using common ISO 8601 variants,
     /// falling back to local-time parsing when no timezone is present.
