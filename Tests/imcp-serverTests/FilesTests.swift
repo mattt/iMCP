@@ -265,6 +265,19 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(names(hidden), [".hidden.md", "a.md", "b.md", "d.md"])
     }
 
+    func testListingSortsNamesInFinderOrder() throws {
+        // Where É sorts among E names depends on the locale,
+        // but in each locale in `Locale.availableIdentifiers`, it comes before I and Z.
+        for name in ["Zebra.md", "item 10.md", "Éclair.md", "Item 2.md"] { _ = try write("x", to: name) }
+        let directory = try access.resolve("Shared")
+
+        let listing = try FilesOperations.list(directory, glob: nil, includeHidden: false, offset: 0, limit: 10)
+        XCTAssertEqual(
+            listing.objectValue?["entries"]?.arrayValue?.compactMap { $0.objectValue?["name"]?.stringValue },
+            ["Éclair.md", "Item 2.md", "item 10.md", "Zebra.md"]
+        )
+    }
+
     func testListingAFileIsAnError() throws {
         _ = try write("x", to: "a.txt")
         XCTAssertThrowsError(

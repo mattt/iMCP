@@ -401,11 +401,11 @@ final class ClientCredentialStore {
         }
     }
 
-    /// The trusted clients, sorted by name.
+    /// The trusted clients, in Finder order of name, then in order of identifier.
     var trustedRecords: [ClientRecord] {
         records.values
             .filter(\.isTrusted)
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sorted(byLocalizedName: \.displayName, tieBreaker: \.id)
     }
 
     /// Returns the record for `credential`, if iMCP issued it and hasn't revoked it.
@@ -518,7 +518,8 @@ final class ClientCredentialStore {
         guard let data = defaults.data(forKey: Self.legacyTrustedClientsKey),
             let names = try? JSONDecoder().decode(Set<String>.self, from: data)
         else { return [] }
-        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        // The names are unique, so a name is its own tie-breaker.
+        return names.sorted(byLocalizedName: { $0 }, tieBreaker: { $0 })
     }
 
     /// Forgets that an earlier version trusted `name`.
