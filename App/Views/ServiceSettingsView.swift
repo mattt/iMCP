@@ -425,8 +425,9 @@ private struct CalendarSelectionSection: View {
         Group {
             Section {
                 if accounts.isEmpty {
-                    // Before Calendar has access, there are no accounts to show.
-                    Text("Calendars appear here when Calendar is on and iMCP has access to them.")
+                    // There are no accounts to show before iMCP has access to Calendar,
+                    // or when the Mac has no event calendars.
+                    Text("No calendars")
                         .foregroundStyle(.secondary)
                 }
 
@@ -552,7 +553,7 @@ private struct AccountRow: View {
         // The label replaces the button's combined text, so VoiceOver reads the count once.
         .accessibilityLabel(name)
         .accessibilityValue(
-            "\(selectedCount) of \(totalCount) calendars on, \(isExpanded ? "expanded" : "collapsed")"
+            "\(selectedCount) of \(totalCount) selected, \(isExpanded ? "expanded" : "collapsed")"
         )
     }
 }
