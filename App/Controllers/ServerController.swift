@@ -643,7 +643,7 @@ final class ServerController: ObservableObject {
     private func sendClientConnectionNotification(clientName: String) {
         let content = UNMutableNotificationContent()
         content.title = "Client Connected"
-        content.body = "Client '\(clientName)' has connected to iMCP"
+        content.body = "“\(clientName)” connected to iMCP."
         content.threadIdentifier = "client-connection-\(clientName)"
 
         let request = UNNotificationRequest(
