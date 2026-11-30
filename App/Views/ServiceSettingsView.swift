@@ -403,7 +403,8 @@ private struct FilesFoldersSection: View {
     }
 }
 
-/// Which calendars clients can see, grouped by account.
+/// Which calendars clients can see, grouped by account,
+/// and whether calendars added later are shown.
 ///
 /// Each account is a row that discloses its calendars, as in "Files & Folders" in System Settings.
 /// The accounts start collapsed, and each says how many of its calendars are on.
@@ -416,38 +417,45 @@ private struct CalendarSelectionSection: View {
     @State private var accounts: [(source: String, calendars: [EKCalendar])] = []
     @State private var expandedAccounts: Set<String> = []
 
-    var body: some View {
-        Section {
-            Toggle("Show new calendars automatically", isOn: showsNewCalendars)
+    /// How far a calendar's row is indented,
+    /// so that its color dot lines up with its account's name after the chevron.
+    private static let calendarIndent: CGFloat = 18
 
-            ForEach(accounts, id: \.source) { account in
-                DisclosureGroup(isExpanded: isExpanded(account.source)) {
-                    ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
-                        Toggle(isOn: binding(for: calendar)) {
-                            HStack(spacing: 6) {
-                                // A new calendar can have no color, so `cgColor` can be nil.
-                                // The dot's space stays, so that every title lines up.
-                                let color: CGColor? = calendar.cgColor
-                                Circle()
-                                    .fill(color.map { Color(cgColor: $0) } ?? .clear)
-                                    .frame(width: 8, height: 8)
-                                    .accessibilityHidden(true)
-                                Text(calendar.title)
-                            }
+    var body: some View {
+        Group {
+            Section {
+                if accounts.isEmpty {
+                    // Before Calendar has access, there are no accounts to show.
+                    Text("Calendars appear here when Calendar is on and iMCP has access to them.")
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(accounts, id: \.source) { account in
+                    let isExpanded = expandedAccounts.contains(account.source)
+                    AccountRow(
+                        name: account.source,
+                        selectedCount: selection.selectedCount(of: account.calendars),
+                        totalCount: account.calendars.count,
+                        isExpanded: isExpanded
+                    ) {
+                        withAnimation { toggleExpanded(account.source) }
+                    }
+
+                    if isExpanded {
+                        ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
+                            calendarRow(calendar)
                         }
                     }
-                } label: {
-                    LabeledContent(account.source) {
-                        let count = selection.selectedCount(of: account.calendars)
-                        Text("\(count) of \(account.calendars.count)")
-                            .foregroundStyle(.secondary)
-                    }
                 }
+            } header: {
+                Text("Calendars")
+            } footer: {
+                Text("Clients can only see and change events in the calendars that you choose.")
             }
-        } header: {
-            Text("Calendars")
-        } footer: {
-            Text("Clients can only see and change events in the calendars that you choose.")
+
+            Section {
+                Toggle("Show new calendars automatically", isOn: showsNewCalendars)
+            }
         }
         .disabled(!isCalendarOn)
         .opacity(isCalendarOn ? 1 : 0.5)
@@ -457,17 +465,28 @@ private struct CalendarSelectionSection: View {
         }
     }
 
-    private func isExpanded(_ source: String) -> Binding<Bool> {
-        Binding(
-            get: { expandedAccounts.contains(source) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedAccounts.insert(source)
-                } else {
-                    expandedAccounts.remove(source)
-                }
+    private func calendarRow(_ calendar: EKCalendar) -> some View {
+        Toggle(isOn: binding(for: calendar)) {
+            HStack(spacing: 6) {
+                // A new calendar can have no color, so `cgColor` can be nil.
+                // The dot's space stays, so that every title lines up.
+                let color: CGColor? = calendar.cgColor
+                Circle()
+                    .fill(color.map { Color(cgColor: $0) } ?? .clear)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(calendar.title)
             }
-        )
+        }
+        .padding(.leading, Self.calendarIndent)
+    }
+
+    private func toggleExpanded(_ source: String) {
+        if expandedAccounts.contains(source) {
+            expandedAccounts.remove(source)
+        } else {
+            expandedAccounts.insert(source)
+        }
     }
 
     private var showsNewCalendars: Binding<Bool> {
@@ -496,5 +515,44 @@ private struct CalendarSelectionSection: View {
     private func reload() {
         selection = store.selection
         accounts = CalendarService.shared.calendarsBySource()
+    }
+}
+
+/// An account in the Calendar pane: a chevron, the account's name, and how many of its calendars are on.
+///
+/// The whole row is one button, so a click anywhere on it expands or collapses the account,
+/// and with keyboard navigation on, Tab reaches it and Space presses it.
+/// VoiceOver reads it as one button with the account's name,
+/// the count, and whether it is expanded.
+private struct AccountRow: View {
+    let name: String
+    let selectedCount: Int
+    let totalCount: Int
+    let isExpanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                Text(name)
+                Spacer()
+                Text("\(selectedCount) of \(totalCount)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            // Without a shape, the space between the name and the count doesn't take clicks.
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The label replaces the button's combined text, so VoiceOver reads the count once.
+        .accessibilityLabel(name)
+        .accessibilityValue(
+            "\(selectedCount) of \(totalCount) calendars on, \(isExpanded ? "expanded" : "collapsed")"
+        )
     }
 }
