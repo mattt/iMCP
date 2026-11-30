@@ -190,8 +190,8 @@ struct ServiceIcon: View {
     }
 }
 
-/// The "Allow tools that make changes" switch of a service that has tools that make changes,
-/// with those tools under it.
+/// The tools of a service that make changes, in a section whose header holds
+/// the service's "Allow tools that make changes" switch.
 ///
 /// Services that had write tools before this setting existed start on, so an update changes nothing for them.
 /// The others start off, until the person turns the switch on.
@@ -225,14 +225,6 @@ private struct WritesSection: View {
         )
 
         Section {
-            Toggle("Allow tools that make changes", isOn: allowWritesBinding(showing: allowWrites))
-                .disabled(!allowWrites.isEnabled)
-                .opacity(allowWrites.isEnabled ? 1 : 0.5)
-                .onChange(of: isWriteEnabled) {
-                    // Tell clients to list the tools again.
-                    serverController.toolListChanged()
-                }
-
             ForEach(writeTools, id: \.name) { tool in
                 ToolRow(
                     tool: tool,
@@ -245,10 +237,32 @@ private struct WritesSection: View {
                     serverController: serverController
                 )
             }
+        } header: {
+            // The switch is in the header, across from the name,
+            // so that this header pairs with the "Read-Only Tools" header above it.
+            HStack {
+                // The switch has the same name, so VoiceOver reads the name once, with the switch.
+                Text(Self.title)
+                    .accessibilityHidden(true)
+                Spacer()
+                Toggle(Self.title, isOn: allowWritesBinding(showing: allowWrites))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+            }
+            .disabled(!allowWrites.isEnabled)
+            .opacity(allowWrites.isEnabled ? 1 : 0.5)
+        }
+        .onChange(of: isWriteEnabled) {
+            // Tell clients to list the tools again.
+            serverController.toolListChanged()
         }
         .animation(.default, value: isServiceOn)
         .animation(.default, value: isWriteEnabled)
     }
+
+    /// The setting's name, which the refusal message, the tool descriptions, and the README quote.
+    private static let title = "Allow tools that make changes"
 
     /// Shows the switch's state, and changes the stored setting.
     private func allowWritesBinding(showing state: ToolSwitchState) -> Binding<Bool> {

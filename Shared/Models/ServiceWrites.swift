@@ -75,8 +75,8 @@ extension Service {
 /// How a service's Settings pane arranges its tools.
 ///
 /// The tools that only read are in a section of their own.
-/// The write tools are in a section after it, under the service's "Allow tools that make changes" switch,
-/// because they depend on that switch.
+/// The write tools are in a section after it, whose header holds the service's
+/// "Allow tools that make changes" switch, because they depend on that switch.
 /// A pane shows a section only when it has tools.
 struct ServiceToolSections {
     let readTools: [Tool]

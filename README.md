@@ -228,7 +228,7 @@ and a call to one is refused, so nothing changes.
 Tools that only read are never affected.
 Deleting counts as a change,
 so the same switch covers it.
-The tools that make changes are listed under the switch,
+The switch is in the header of the section that lists these tools,
 after the section of tools that only read.
 While the switch is off, their rows are dimmed and show no switch.
 While it is on, a tool's own switch still turns that one tool off.
