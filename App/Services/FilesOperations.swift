@@ -53,10 +53,8 @@ enum FilesOperations {
             .filter { includeHidden || !$0.hasPrefix(".") }
             .filter { !FilesAccess.isPhotosLibraryName($0) }
             .filter { name in glob.map { FilesGlob.matches($0, name: name) } ?? true }
-            .sorted { lhs, rhs in
-                let order = lhs.caseInsensitiveCompare(rhs)
-                return order == .orderedSame ? lhs < rhs : order == .orderedAscending
-            }
+            // Names in a folder are unique, so a name is its own tie-breaker.
+            .sorted(byLocalizedName: { $0 }, tieBreaker: { $0 })
         let page = FilesPaging.page(of: names, offset: offset, limit: limit)
         let entries = page.items.map { name in
             entry(

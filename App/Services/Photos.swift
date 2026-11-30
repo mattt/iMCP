@@ -566,11 +566,7 @@ final class PhotosService: Service {
         }
 
         static func < (lhs: AlbumCursor, rhs: AlbumCursor) -> Bool {
-            switch lhs.name.localizedStandardCompare(rhs.name) {
-            case .orderedAscending: true
-            case .orderedDescending: false
-            case .orderedSame: lhs.id < rhs.id
-            }
+            String.localizedStandardPrecedes((lhs.name, lhs.id), (rhs.name, rhs.id))
         }
     }
 

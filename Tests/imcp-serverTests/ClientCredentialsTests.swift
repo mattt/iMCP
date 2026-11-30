@@ -571,6 +571,19 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(store.trustedRecords.map(\.displayName), ["com.anthropic.claude-code", "Cursor"])
     }
 
+    func testTrustedRecordsAreInFinderOrderThenByIdentifier() throws {
+        let store = makeStore()
+        let first = try store.issue(name: "Cursor", trusted: true).record
+        let second = try store.issue(name: "Cursor", trusted: true).record
+        _ = try store.issue(name: "client 10", trusted: true)
+        _ = try store.issue(name: "Client 2", trusted: true)
+
+        // A new store reads the records in the storage's order, which is a dictionary's.
+        let reloaded = makeStore()
+        XCTAssertEqual(reloaded.trustedRecords.map(\.displayName), ["Client 2", "client 10", "Cursor", "Cursor"])
+        XCTAssertEqual(reloaded.trustedRecords.suffix(2).map(\.id), [first.id, second.id].sorted())
+    }
+
     func testSignatureRecordFromEarlierBuildShowsSigningIdentifier() throws {
         // A record that this branch stored before the display name existed, with the reported name.
         let data = Data(
