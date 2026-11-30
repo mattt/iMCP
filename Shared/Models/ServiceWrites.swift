@@ -71,6 +71,63 @@ extension Service {
     }
 }
 
+/// How a service's Settings pane arranges its tools.
+///
+/// The tools that only read are in a "Tools" section.
+/// The write tools are in a section after it, under the service's "Allow writes" switch,
+/// because they depend on that switch.
+/// A pane shows a section only when it has tools.
+struct ServiceToolSections {
+    let readTools: [Tool]
+    let writeTools: [Tool]
+
+    init(tools: [Tool]) {
+        readTools = tools.filter { !$0.isWrite }
+        writeTools = tools.filter(\.isWrite)
+    }
+}
+
+/// What a switch in a service's Settings pane shows.
+///
+/// While a switch that it depends on is off, the row is dimmed and can't be changed.
+/// While "Allow writes" is off, a write tool's row shows no switch, whether the service is on or off,
+/// because the dimmed row alone says that the tool is off.
+/// Every other row shows its switch in its stored state, also while the service is off.
+/// The stored setting never changes with the switches that it depends on.
+/// Clients are offered a tool exactly when its row is enabled and its switch is on.
+struct ToolSwitchState: Equatable {
+    /// Whether the switch is on: the stored setting.
+    var isOn: Bool
+    /// Whether the person can change the switch; a row that can't be changed is dimmed.
+    var isEnabled: Bool
+    /// Whether the row shows its switch.
+    var showsSwitch = true
+
+    /// Whether clients can use what the switch controls.
+    var isAvailable: Bool { isEnabled && isOn }
+
+    /// The state of a service's "Allow writes" switch, which depends on the service's switch.
+    static func allowWrites(isServiceOn: Bool, areWritesEnabled: Bool) -> Self {
+        Self(isOn: areWritesEnabled, isEnabled: isServiceOn)
+    }
+
+    /// The state of a tool's switch, which depends on the service's switch
+    /// and, for a write tool, on the "Allow writes" switch.
+    static func tool(
+        isWrite: Bool,
+        isToolEnabled: Bool,
+        isServiceOn: Bool,
+        areWritesEnabled: Bool
+    ) -> Self {
+        let areWritesAllowed = !isWrite || areWritesEnabled
+        return Self(
+            isOn: isToolEnabled,
+            isEnabled: isServiceOn && areWritesAllowed,
+            showsSwitch: areWritesAllowed
+        )
+    }
+}
+
 /// A write tool was called while its service's "Allow writes" setting is off.
 struct WritesDisabledError: LocalizedError, CustomStringConvertible, Equatable {
     let tool: String

@@ -40,63 +40,51 @@ struct ServiceSettingsView: View {
                     .disabled(!isOn)
             }
 
-            if config.service.hasWriteTools {
-                WritesSection(serverController: serverController, service: config.service, name: config.name)
-                    .disabled(!isOn)
-            }
-
             if config.service is CalendarService {
                 CalendarSelectionSection(isCalendarOn: isOn)
             }
 
-            Section {
-                ForEach(config.service.tools, id: \.name) { tool in
-                    Toggle(isOn: toolBinding(tool.name)) {
-                        HStack(spacing: 6) {
-                            if let title = tool.annotations.title {
-                                Text(title)
-                            } else {
-                                // Without a title, show the name that clients call the tool by.
-                                Text(tool.name)
-                                    .monospaced()
-                            }
-                            if tool.isWrite, !config.service.areWritesEnabled() {
-                                Text("Writes off")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if tool.annotations.readOnlyHint == true {
-                                Text("Read-only")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                                    .foregroundStyle(.secondary)
-                            }
+            let sections = ServiceToolSections(tools: config.service.tools)
+
+            if !sections.readTools.isEmpty {
+                Section {
+                    ForEach(sections.readTools, id: \.name) { tool in
+                        ToolRow(
+                            tool: tool,
+                            state: .tool(
+                                isWrite: false,
+                                isToolEnabled: serverController.isToolEnabled(tool.name),
+                                isServiceOn: isOn,
+                                areWritesEnabled: config.service.areWritesEnabled()
+                            ),
+                            serverController: serverController
+                        )
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tools")
+                        if !isOn {
+                            Text("Clients can't use these tools while \(config.name) is off.")
+                                .font(.subheadline)
+                                .fontWeight(.regular)
+                                .foregroundStyle(.secondary)
                         }
-                        Text(firstSentence(of: tool.description))
                     }
-                    .controlSize(.mini)
-                    .help(tool.description)
-                    // While the service is off, its tools keep their own settings,
-                    // but a disabled switch alone still looks on, so dim the whole row.
-                    .disabled(!isOn)
-                    .opacity(isOn ? 1 : 0.5)
+                } footer: {
+                    Text("Clients can't see or call the tools that you turn off.")
                 }
-            } header: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tools")
-                    if !isOn {
-                        Text("Clients can't use these tools while \(config.name) is off.")
-                            .font(.subheadline)
-                            .fontWeight(.regular)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } footer: {
-                Text("Clients can't see or call the tools that you turn off.")
+                .animation(.default, value: isOn)
             }
-            .animation(.default, value: isOn)
+
+            if !sections.writeTools.isEmpty {
+                WritesSection(
+                    serverController: serverController,
+                    service: config.service,
+                    name: config.name,
+                    writeTools: sections.writeTools,
+                    isServiceOn: isOn
+                )
+            }
         }
         .formStyle(.grouped)
         .navigationTitle(config.name)
@@ -110,11 +98,55 @@ struct ServiceSettingsView: View {
             set: { serverController.setService(config, enabled: $0) }
         )
     }
+}
 
-    private func toolBinding(_ name: String) -> Binding<Bool> {
+/// A tool's switch, with its title and what it does.
+///
+/// While "Allow writes" is off, a write tool's row is dimmed and shows no switch,
+/// whether the service is on or off.
+/// Otherwise, while the service is off, the row is dimmed and keeps its switch.
+/// The tool keeps its own setting in all cases.
+private struct ToolRow: View {
+    let tool: Tool
+    let state: ToolSwitchState
+    @ObservedObject var serverController: ServerController
+
+    var body: some View {
+        LabeledContent {
+            Toggle(title, isOn: binding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                // A hidden switch keeps its place, so the row doesn't move when "Allow writes" changes.
+                .opacity(state.showsSwitch ? 1 : 0)
+                .accessibilityHidden(!state.showsSwitch)
+        } label: {
+            if tool.annotations.title != nil {
+                Text(title)
+            } else {
+                // Without a title, show the name that clients call the tool by.
+                Text(title)
+                    .monospaced()
+            }
+            Text(firstSentence(of: tool.description))
+        }
+        .controlSize(.mini)
+        .help(tool.description)
+        // A disabled switch alone looks almost the same, so dim the whole row.
+        .disabled(!state.isEnabled)
+        .opacity(state.isEnabled ? 1 : 0.5)
+        // Without its switch, the row tells VoiceOver why the tool is off.
+        .accessibilityElement(children: state.showsSwitch ? .contain : .combine)
+        .accessibilityValue(state.showsSwitch ? "" : "Off because “Allow writes” is off")
+    }
+
+    private var title: String {
+        tool.annotations.title ?? tool.name
+    }
+
+    private var binding: Binding<Bool> {
         Binding(
-            get: { serverController.isToolEnabled(name) },
-            set: { serverController.setTool(name, enabled: $0) }
+            get: { state.isOn },
+            set: { serverController.setTool(tool.name, enabled: $0) }
         )
     }
 
@@ -154,7 +186,8 @@ struct ServiceIcon: View {
     }
 }
 
-/// The "Allow writes" switch of a service that has tools that change things.
+/// The "Allow writes" switch of a service that has tools that change things,
+/// with those tools under it.
 ///
 /// Services that had write tools before this setting existed start on, so an update changes nothing for them.
 /// The others start off, until the person turns the switch on.
@@ -162,12 +195,22 @@ private struct WritesSection: View {
     @ObservedObject var serverController: ServerController
     let service: any Service
     let name: String
+    let writeTools: [Tool]
+    let isServiceOn: Bool
     @AppStorage private var isWriteEnabled: Bool
 
-    init(serverController: ServerController, service: any Service, name: String) {
+    init(
+        serverController: ServerController,
+        service: any Service,
+        name: String,
+        writeTools: [Tool],
+        isServiceOn: Bool
+    ) {
         self.serverController = serverController
         self.service = service
         self.name = name
+        self.writeTools = writeTools
+        self.isServiceOn = isServiceOn
         _isWriteEnabled = AppStorage(
             wrappedValue: service.writesEnabledByDefault,
             ServiceWrites.settingKey(forService: service.serviceID)
@@ -175,16 +218,45 @@ private struct WritesSection: View {
     }
 
     var body: some View {
+        let allowWrites = ToolSwitchState.allowWrites(
+            isServiceOn: isServiceOn,
+            areWritesEnabled: isWriteEnabled
+        )
+
         Section {
-            Toggle("Allow writes", isOn: $isWriteEnabled)
+            Toggle("Allow writes", isOn: allowWritesBinding(showing: allowWrites))
+                .disabled(!allowWrites.isEnabled)
+                .opacity(allowWrites.isEnabled ? 1 : 0.5)
                 .onChange(of: isWriteEnabled) {
-                    // Redraw the tool list's "Writes off" labels, and tell clients to list the tools again.
-                    serverController.objectWillChange.send()
+                    // Tell clients to list the tools again.
                     serverController.toolListChanged()
                 }
+
+            ForEach(writeTools, id: \.name) { tool in
+                ToolRow(
+                    tool: tool,
+                    state: .tool(
+                        isWrite: true,
+                        isToolEnabled: serverController.isToolEnabled(tool.name),
+                        isServiceOn: isServiceOn,
+                        areWritesEnabled: isWriteEnabled
+                    ),
+                    serverController: serverController
+                )
+            }
         } footer: {
             Text(footer)
         }
+        .animation(.default, value: isServiceOn)
+        .animation(.default, value: isWriteEnabled)
+    }
+
+    /// Shows the switch's state, and changes the stored setting.
+    private func allowWritesBinding(showing state: ToolSwitchState) -> Binding<Bool> {
+        Binding(
+            get: { state.isOn },
+            set: { isWriteEnabled = $0 }
+        )
     }
 
     private var footer: String {

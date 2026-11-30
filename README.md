@@ -228,8 +228,9 @@ and a call to one is refused, so nothing changes.
 Tools that only read are never affected.
 Deleting counts as a write,
 so the same switch covers it.
-A tool's own switch in the same list still turns that one tool off
-when **Allow writes** is on.
+The write tools are listed under the switch.
+While **Allow writes** is off, their rows are dimmed and show no switch.
+While it is on, a tool's own switch still turns that one tool off.
 
 Services that already had write tools
 (Calendar, Contacts, Home, Mail, Music, Phone, Reminders and Shortcuts)
