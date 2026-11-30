@@ -227,91 +227,58 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-#Preview("Verified tool") {
-    ConnectionApprovalView(
-        request: .init(
-            claimedName: "claude-code",
-            record: nil,
-            hasUnrecognizedCredential: false,
-            wasTrustedByName: false,
-            verification: .verified(
-                VerifiedClient(
-                    signature: ClientSignature(
-                        identifier: "com.anthropic.claude-code",
-                        team: "Q6L2SF6YDW",
-                        publisher: "Anthropic PBC"
-                    ),
-                    isApplication: false
-                )
-            )
-        ),
-        enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
-        onApprove: { _ in },
-        onDeny: {}
-    )
-}
+#if DEBUG
+    #Preview("Verified tool") {
+        ConnectionApprovalView(
+            request: Fixtures.verifiedToolRequest,
+            enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
 
-#Preview("Verified app, no organization") {
-    ConnectionApprovalView(
-        request: .init(
-            claimedName: "Claude",
-            record: nil,
-            hasUnrecognizedCredential: false,
-            wasTrustedByName: true,
-            verification: .verified(
-                VerifiedClient(
-                    signature: ClientSignature(identifier: "com.example.app", team: "ABCDE12345"),
-                    isApplication: true
-                )
-            )
-        ),
-        enabledServiceNames: [],
-        onApprove: { _ in },
-        onDeny: {}
-    )
-}
+    #Preview("Verified app") {
+        ConnectionApprovalView(
+            request: Fixtures.verifiedAppRequest,
+            enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
 
-#Preview("Unverified") {
-    ConnectionApprovalView(
-        request: .init(
-            claimedName: "node-test",
-            record: nil,
-            hasUnrecognizedCredential: false,
-            wasTrustedByName: false,
-            verification: .failed(.debuggable)
-        ),
-        enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
-        onApprove: { _ in },
-        onDeny: {}
-    )
-}
+    #Preview("Verified app, no organization") {
+        ConnectionApprovalView(
+            request: Fixtures.verifiedAppWithoutOrganizationRequest,
+            enabledServiceNames: [],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
 
-#Preview("Known credential") {
-    ConnectionApprovalView(
-        request: .init(
-            claimedName: "Claude",
-            record: ClientRecord(id: "abc", name: "Claude Desktop", issuedAt: .now, isTrusted: false),
-            hasUnrecognizedCredential: false,
-            wasTrustedByName: false,
-            verification: .unidentified
-        ),
-        enabledServiceNames: ["Calendar"],
-        onApprove: { _ in },
-        onDeny: {}
-    )
-}
+    #Preview("Unverified") {
+        ConnectionApprovalView(
+            request: Fixtures.unverifiedRequest,
+            enabledServiceNames: ["Calendar", "Contacts", "Reminders"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
 
-#Preview("Unknown credential") {
-    ConnectionApprovalView(
-        request: .init(
-            claimedName: "Cursor",
-            record: nil,
-            hasUnrecognizedCredential: true,
-            wasTrustedByName: true,
-            verification: .unidentified
-        ),
-        enabledServiceNames: ["Calendar", "Contacts"],
-        onApprove: { _ in },
-        onDeny: {}
-    )
-}
+    #Preview("Known credential") {
+        ConnectionApprovalView(
+            request: Fixtures.knownCredentialRequest,
+            enabledServiceNames: ["Calendar"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
+
+    #Preview("Unknown credential") {
+        ConnectionApprovalView(
+            request: Fixtures.unknownCredentialRequest,
+            enabledServiceNames: ["Calendar", "Contacts"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
+#endif

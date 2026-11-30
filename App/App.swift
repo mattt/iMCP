@@ -2,9 +2,18 @@ import Sparkle
 import SwiftUI
 
 /// Starts iMCP.
+///
+/// In Debug builds, `--screenshots <directory>` runs ``ScreenshotMode`` instead.
+/// The argument is checked here, before ``App`` exists,
+/// because creating `App` creates the server controller, which starts the server, and the updater.
 @main
 enum Main {
     @MainActor static func main() {
+        #if DEBUG
+            if let options = ScreenshotMode.Options(arguments: CommandLine.arguments) {
+                ScreenshotMode.run(options)
+            }
+        #endif
         App.main()
     }
 }

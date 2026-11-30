@@ -178,18 +178,12 @@ struct MacOutboundConfirmer: OutboundConfirming {
     }
 }
 
-#Preview {
-    OutboundConfirmationView(
-        request: OutboundConfirmationRequest(
-            action: "Send Message",
-            clientName: "Claude Desktop",
-            details: [
-                .init(label: "To", value: "+15551234567"),
-                .init(label: "Service", value: "iMessage"),
-            ],
-            body: "Running ten minutes late. Save me a seat?"
-        ),
-        onApprove: { print("Approve") },
-        onDecline: { print("Decline") }
-    )
-}
+#if DEBUG
+    #Preview {
+        OutboundConfirmationView(
+            request: Fixtures.sendMessageRequest,
+            onApprove: { print("Approve") },
+            onDecline: { print("Decline") }
+        )
+    }
+#endif
