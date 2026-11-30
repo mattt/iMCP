@@ -407,7 +407,7 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
             To read your phone call history, iMCP needs access to your CallHistoryDB folder: \
             the database and the log new calls are written to first.
 
-            Next, select the `CallHistoryDB` folder and click "Grant Access".
+            Next, select the "CallHistoryDB" folder and click "Grant Access".
             """
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Continue")
