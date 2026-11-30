@@ -61,17 +61,7 @@ struct ServiceSettingsView: View {
                         )
                     }
                 } header: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Tools")
-                        if !isOn {
-                            Text("Clients can't use these tools while \(config.name) is off.")
-                                .font(.subheadline)
-                                .fontWeight(.regular)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } footer: {
-                    Text("Clients can't see or call the tools that you turn off.")
+                    Text(sections.readToolsHeader)
                 }
                 .animation(.default, value: isOn)
             }
@@ -80,7 +70,6 @@ struct ServiceSettingsView: View {
                 WritesSection(
                     serverController: serverController,
                     service: config.service,
-                    name: config.name,
                     writeTools: sections.writeTools,
                     isServiceOn: isOn
                 )
@@ -209,7 +198,6 @@ struct ServiceIcon: View {
 private struct WritesSection: View {
     @ObservedObject var serverController: ServerController
     let service: any Service
-    let name: String
     let writeTools: [Tool]
     let isServiceOn: Bool
     @AppStorage private var isWriteEnabled: Bool
@@ -217,13 +205,11 @@ private struct WritesSection: View {
     init(
         serverController: ServerController,
         service: any Service,
-        name: String,
         writeTools: [Tool],
         isServiceOn: Bool
     ) {
         self.serverController = serverController
         self.service = service
-        self.name = name
         self.writeTools = writeTools
         self.isServiceOn = isServiceOn
         _isWriteEnabled = AppStorage(
@@ -259,8 +245,6 @@ private struct WritesSection: View {
                     serverController: serverController
                 )
             }
-        } footer: {
-            Text(footer)
         }
         .animation(.default, value: isServiceOn)
         .animation(.default, value: isWriteEnabled)
@@ -272,10 +256,6 @@ private struct WritesSection: View {
             get: { state.isOn },
             set: { isWriteEnabled = $0 }
         )
-    }
-
-    private var footer: String {
-        "Lets clients create, change, and delete things in \(name). Tools that only read are always available."
     }
 }
 

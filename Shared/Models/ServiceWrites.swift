@@ -73,7 +73,7 @@ extension Service {
 
 /// How a service's Settings pane arranges its tools.
 ///
-/// The tools that only read are in a "Tools" section.
+/// The tools that only read are in a section of their own.
 /// The write tools are in a section after it, under the service's "Allow writes" switch,
 /// because they depend on that switch.
 /// A pane shows a section only when it has tools.
@@ -84,6 +84,12 @@ struct ServiceToolSections {
     init(tools: [Tool]) {
         readTools = tools.filter { !$0.isWrite }
         writeTools = tools.filter(\.isWrite)
+    }
+
+    /// The header of the read tools' section:
+    /// "Read-Only Tools" beside a section of write tools, and "Tools" when they are all the tools.
+    var readToolsHeader: String {
+        writeTools.isEmpty ? "Tools" : "Read-Only Tools"
     }
 }
 

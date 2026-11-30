@@ -165,12 +165,15 @@ final class ServiceWritesTests: XCTestCase {
         let sections = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools)
         XCTAssertEqual(sections.readTools.map(\.name), ["fake_read"])
         XCTAssertEqual(sections.writeTools.map(\.name), ["fake_write", "fake_unmarked"])
+        XCTAssertEqual(sections.readToolsHeader, "Read-Only Tools")
     }
 
     func testAServiceWithOnlyOneKindOfToolHasOneSection() {
         let reads = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools.filter { !$0.isWrite })
         XCTAssertEqual(reads.readTools.map(\.name), ["fake_read"])
         XCTAssertTrue(reads.writeTools.isEmpty)
+        // Without write tools, "Read-Only" says nothing, so the section is just "Tools".
+        XCTAssertEqual(reads.readToolsHeader, "Tools")
 
         let writes = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools.filter(\.isWrite))
         XCTAssertTrue(writes.readTools.isEmpty)
