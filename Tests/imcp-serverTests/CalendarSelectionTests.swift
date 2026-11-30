@@ -23,6 +23,19 @@ final class CalendarSelectionTests: XCTestCase {
         XCTAssertEqual(selection.filter(all), [work, birthdays])
     }
 
+    func testSelectedCountSaysHowManyOfAnAccountsCalendarsAreOn() {
+        var selection = CalendarSelection()
+        XCTAssertEqual(selection.selectedCount(of: all), 3)
+
+        selection.setSelected(false, for: home.selectionIdentifier)
+        XCTAssertEqual(selection.selectedCount(of: all), 2)
+        XCTAssertEqual(selection.selectedCount(of: [home]), 0)
+
+        // A calendar that iMCP hasn't seen counts only while new calendars are shown.
+        selection.setShowsNewCalendars(false, existing: [work.selectionIdentifier])
+        XCTAssertEqual(selection.selectedCount(of: all), 1)
+    }
+
     func testNewCalendarsFollowTheAutomaticSetting() {
         var selection = CalendarSelection()
         selection.setSelected(false, for: home.selectionIdentifier)

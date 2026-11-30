@@ -414,7 +414,7 @@ final class ServerController: ObservableObject {
         disabledTools = tools
     }
 
-    /// Tells clients to list the tools again after a service's "Allow writes" setting
+    /// Tells clients to list the tools again after a service's "Allow tools that make changes" setting
     /// changed which of its tools it offers.
     func toolListChanged() {
         Task { await networkManager.updateServiceBindings(self.currentServiceBindings) }
@@ -643,7 +643,7 @@ final class ServerController: ObservableObject {
     private func sendClientConnectionNotification(clientName: String) {
         let content = UNMutableNotificationContent()
         content.title = "Client Connected"
-        content.body = "Client '\(clientName)' has connected to iMCP"
+        content.body = "“\(clientName)” connected to iMCP."
         content.threadIdentifier = "client-connection-\(clientName)"
 
         let request = UNNotificationRequest(
@@ -1379,14 +1379,7 @@ actor ServerNetworkManager {
                                 continue
                             }
                             log.debug("Adding tool: \(tool.name)")
-                            tools.append(
-                                .init(
-                                    name: tool.name,
-                                    description: tool.description,
-                                    inputSchema: try Value(tool.inputSchema),
-                                    annotations: tool.annotations
-                                )
-                            )
+                            tools.append(try tool.listing())
                         }
                     }
                 }

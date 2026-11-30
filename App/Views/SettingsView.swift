@@ -60,7 +60,11 @@ struct SettingsView: View {
             // The detail column is always loaded, unlike a sidebar that the window restores collapsed.
             .background(NonCollapsibleSidebar())
         }
-        .frame(width: 715, height: 560)
+        // A Settings window takes its size limits from its content,
+        // so this fixes the width and lets people make the window taller, as in System Settings.
+        // Each pane's form scrolls.
+        .frame(width: 715)
+        .frame(minHeight: 560, idealHeight: 560, maxHeight: .infinity)
     }
 
     /// The stored pane, or General if the stored pane is for a service that this build doesn't include.
@@ -262,7 +266,7 @@ struct ClientsSettingsView: View {
                 VStack(alignment: .trailing) {
                     // Two paragraphs, each its own text, so that VoiceOver reads both.
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Trusted clients connect without asking for approval. iMCP notifies you each time.")
+                        Text("Trusted clients connect without asking for approval.")
                         Text(
                             "iMCP trusts an app’s signature or a credential in the client’s MCP settings. Removing an entry ends the connections it approved. A client with another trusted entry can reconnect without asking."
                         )

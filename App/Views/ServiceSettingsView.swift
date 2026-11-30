@@ -40,63 +40,40 @@ struct ServiceSettingsView: View {
                     .disabled(!isOn)
             }
 
-            if config.service.hasWriteTools {
-                WritesSection(serverController: serverController, service: config.service, name: config.name)
-                    .disabled(!isOn)
-            }
-
             if config.service is CalendarService {
                 CalendarSelectionSection(isCalendarOn: isOn)
             }
 
-            Section {
-                ForEach(config.service.tools, id: \.name) { tool in
-                    Toggle(isOn: toolBinding(tool.name)) {
-                        HStack(spacing: 6) {
-                            if let title = tool.annotations.title {
-                                Text(title)
-                            } else {
-                                // Without a title, show the name that clients call the tool by.
-                                Text(tool.name)
-                                    .monospaced()
-                            }
-                            if tool.isWrite, !config.service.areWritesEnabled() {
-                                Text("Writes off")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if tool.annotations.readOnlyHint == true {
-                                Text("Read-only")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(firstSentence(of: tool.description))
+            let sections = ServiceToolSections(tools: config.service.tools)
+
+            if !sections.readTools.isEmpty {
+                Section {
+                    ForEach(sections.readTools, id: \.name) { tool in
+                        ToolRow(
+                            tool: tool,
+                            state: .tool(
+                                isWrite: false,
+                                isToolEnabled: serverController.isToolEnabled(tool.name),
+                                isServiceOn: isOn,
+                                areWritesEnabled: config.service.areWritesEnabled()
+                            ),
+                            serverController: serverController
+                        )
                     }
-                    .controlSize(.mini)
-                    .help(tool.description)
-                    // While the service is off, its tools keep their own settings,
-                    // but a disabled switch alone still looks on, so dim the whole row.
-                    .disabled(!isOn)
-                    .opacity(isOn ? 1 : 0.5)
+                } header: {
+                    Text(sections.readToolsHeader)
                 }
-            } header: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tools")
-                    if !isOn {
-                        Text("Clients can't use these tools while \(config.name) is off.")
-                            .font(.subheadline)
-                            .fontWeight(.regular)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } footer: {
-                Text("Clients can't see or call the tools that you turn off.")
+                .animation(.default, value: isOn)
             }
-            .animation(.default, value: isOn)
+
+            if !sections.writeTools.isEmpty {
+                WritesSection(
+                    serverController: serverController,
+                    service: config.service,
+                    writeTools: sections.writeTools,
+                    isServiceOn: isOn
+                )
+            }
         }
         .formStyle(.grouped)
         .navigationTitle(config.name)
@@ -110,11 +87,70 @@ struct ServiceSettingsView: View {
             set: { serverController.setService(config, enabled: $0) }
         )
     }
+}
 
-    private func toolBinding(_ name: String) -> Binding<Bool> {
+/// A tool's switch, with its title and what it does.
+///
+/// While "Allow tools that make changes" is off, a write tool's row is dimmed and shows no switch,
+/// whether the service is on or off.
+/// Otherwise, while the service is off, the row is dimmed and keeps its switch.
+/// The tool keeps its own setting in all cases.
+private struct ToolRow: View {
+    let tool: Tool
+    let state: ToolSwitchState
+    @ObservedObject var serverController: ServerController
+
+    var body: some View {
+        LabeledContent {
+            Toggle(title, isOn: binding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                // A hidden switch keeps its place, so the row doesn't move when "Allow tools that make changes" changes.
+                .opacity(state.showsSwitch ? 1 : 0)
+                .accessibilityHidden(!state.showsSwitch)
+        } label: {
+            if tool.annotations.title != nil {
+                Text(title)
+            } else {
+                // Without a title, show the name that clients call the tool by.
+                Text(title)
+                    .monospaced()
+            }
+            Text(firstSentence(of: tool.description))
+        }
+        .controlSize(.mini)
+        .help(tool.description)
+        // A disabled switch alone looks almost the same, so dim the whole row.
+        .disabled(!state.isEnabled)
+        .opacity(state.isEnabled ? 1 : 0.5)
+        // Without its switch, the row tells VoiceOver why the tool is off.
+        .accessibilityElement(children: state.showsSwitch ? .contain : .combine)
+        .accessibilityValue(state.showsSwitch ? "" : "Off because “Allow tools that make changes” is off")
+        // After `disabled(_:)`, so that a dimmed row's definition can still be copied.
+        .contextMenu {
+            Button("Copy Tool Definition", action: copyDefinition)
+        }
+    }
+
+    private var title: String {
+        tool.annotations.title ?? tool.name
+    }
+
+    /// Puts the tool's `tools/list` entry on the pasteboard as JSON.
+    private func copyDefinition() {
+        guard let json = try? tool.definitionJSON() else {
+            NSSound.beep()
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(json, forType: .string)
+    }
+
+    private var binding: Binding<Bool> {
         Binding(
-            get: { serverController.isToolEnabled(name) },
-            set: { serverController.setTool(name, enabled: $0) }
+            get: { state.isOn },
+            set: { serverController.setTool(tool.name, enabled: $0) }
         )
     }
 
@@ -154,20 +190,28 @@ struct ServiceIcon: View {
     }
 }
 
-/// The "Allow writes" switch of a service that has tools that change things.
+/// The tools of a service that make changes, in a section whose header holds
+/// the service's "Allow tools that make changes" switch.
 ///
 /// Services that had write tools before this setting existed start on, so an update changes nothing for them.
 /// The others start off, until the person turns the switch on.
 private struct WritesSection: View {
     @ObservedObject var serverController: ServerController
     let service: any Service
-    let name: String
+    let writeTools: [Tool]
+    let isServiceOn: Bool
     @AppStorage private var isWriteEnabled: Bool
 
-    init(serverController: ServerController, service: any Service, name: String) {
+    init(
+        serverController: ServerController,
+        service: any Service,
+        writeTools: [Tool],
+        isServiceOn: Bool
+    ) {
         self.serverController = serverController
         self.service = service
-        self.name = name
+        self.writeTools = writeTools
+        self.isServiceOn = isServiceOn
         _isWriteEnabled = AppStorage(
             wrappedValue: service.writesEnabledByDefault,
             ServiceWrites.settingKey(forService: service.serviceID)
@@ -175,20 +219,57 @@ private struct WritesSection: View {
     }
 
     var body: some View {
+        let allowWrites = ToolSwitchState.allowWrites(
+            isServiceOn: isServiceOn,
+            areWritesEnabled: isWriteEnabled
+        )
+
         Section {
-            Toggle("Allow writes", isOn: $isWriteEnabled)
-                .onChange(of: isWriteEnabled) {
-                    // Redraw the tool list's "Writes off" labels, and tell clients to list the tools again.
-                    serverController.objectWillChange.send()
-                    serverController.toolListChanged()
-                }
-        } footer: {
-            Text(footer)
+            ForEach(writeTools, id: \.name) { tool in
+                ToolRow(
+                    tool: tool,
+                    state: .tool(
+                        isWrite: true,
+                        isToolEnabled: serverController.isToolEnabled(tool.name),
+                        isServiceOn: isServiceOn,
+                        areWritesEnabled: isWriteEnabled
+                    ),
+                    serverController: serverController
+                )
+            }
+        } header: {
+            // The switch is in the header, across from the name,
+            // so that this header pairs with the "Read-Only Tools" header above it.
+            HStack {
+                // The switch has the same name, so VoiceOver reads the name once, with the switch.
+                Text(Self.title)
+                    .accessibilityHidden(true)
+                Spacer()
+                Toggle(Self.title, isOn: allowWritesBinding(showing: allowWrites))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+            }
+            .disabled(!allowWrites.isEnabled)
+            .opacity(allowWrites.isEnabled ? 1 : 0.5)
         }
+        .onChange(of: isWriteEnabled) {
+            // Tell clients to list the tools again.
+            serverController.toolListChanged()
+        }
+        .animation(.default, value: isServiceOn)
+        .animation(.default, value: isWriteEnabled)
     }
 
-    private var footer: String {
-        "Lets clients create, change, and delete things in \(name). Tools that only read are always available."
+    /// The setting's name, which the refusal message, the tool descriptions, and the README quote.
+    private static let title = "Allow tools that make changes"
+
+    /// Shows the switch's state, and changes the stored setting.
+    private func allowWritesBinding(showing state: ToolSwitchState) -> Binding<Bool> {
+        Binding(
+            get: { state.isOn },
+            set: { isWriteEnabled = $0 }
+        )
     }
 }
 
@@ -336,7 +417,11 @@ private struct FilesFoldersSection: View {
     }
 }
 
-/// Which calendars clients can see, grouped by account.
+/// Which calendars clients can see, grouped by account,
+/// and whether calendars added later are shown.
+///
+/// Each account is a row that discloses its calendars, as in "Files & Folders" in System Settings.
+/// The accounts start collapsed, and each says how many of its calendars are on.
 private struct CalendarSelectionSection: View {
     var isCalendarOn: Bool
 
@@ -344,21 +429,47 @@ private struct CalendarSelectionSection: View {
 
     @State private var selection = CalendarSelection()
     @State private var accounts: [(source: String, calendars: [EKCalendar])] = []
+    @State private var expandedAccounts: Set<String> = []
+
+    /// How far a calendar's row is indented,
+    /// so that its color dot lines up with its account's name after the chevron.
+    private static let calendarIndent: CGFloat = 18
 
     var body: some View {
         Group {
             Section {
-                Toggle("Show new calendars automatically", isOn: showsNewCalendars)
+                if accounts.isEmpty {
+                    // There are no accounts to show before iMCP has access to Calendar,
+                    // or when the Mac has no event calendars.
+                    Text("No calendars")
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(accounts, id: \.source) { account in
+                    let isExpanded = expandedAccounts.contains(account.source)
+                    AccountRow(
+                        name: account.source,
+                        selectedCount: selection.selectedCount(of: account.calendars),
+                        totalCount: account.calendars.count,
+                        isExpanded: isExpanded
+                    ) {
+                        withAnimation { toggleExpanded(account.source) }
+                    }
+
+                    if isExpanded {
+                        ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
+                            calendarRow(calendar)
+                        }
+                    }
+                }
+            } header: {
+                Text("Calendars")
             } footer: {
                 Text("Clients can only see and change events in the calendars that you choose.")
             }
 
-            ForEach(accounts, id: \.source) { account in
-                Section(account.source) {
-                    ForEach(account.calendars, id: \.calendarIdentifier) { calendar in
-                        Toggle(calendar.title, isOn: binding(for: calendar))
-                    }
-                }
+            Section {
+                Toggle("Show new calendars automatically", isOn: showsNewCalendars)
             }
         }
         .disabled(!isCalendarOn)
@@ -366,6 +477,30 @@ private struct CalendarSelectionSection: View {
         .task(id: isCalendarOn) { reload() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
             reload()
+        }
+    }
+
+    private func calendarRow(_ calendar: EKCalendar) -> some View {
+        Toggle(isOn: binding(for: calendar)) {
+            HStack(spacing: 6) {
+                // A new calendar can have no color, so `cgColor` can be nil.
+                // The dot's space stays, so that every title lines up.
+                let color: CGColor? = calendar.cgColor
+                Circle()
+                    .fill(color.map { Color(cgColor: $0) } ?? .clear)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(calendar.title)
+            }
+        }
+        .padding(.leading, Self.calendarIndent)
+    }
+
+    private func toggleExpanded(_ source: String) {
+        if expandedAccounts.contains(source) {
+            expandedAccounts.remove(source)
+        } else {
+            expandedAccounts.insert(source)
         }
     }
 
@@ -395,5 +530,44 @@ private struct CalendarSelectionSection: View {
     private func reload() {
         selection = store.selection
         accounts = CalendarService.shared.calendarsBySource()
+    }
+}
+
+/// An account in the Calendar pane: a chevron, the account's name, and how many of its calendars are on.
+///
+/// The whole row is one button, so a click anywhere on it expands or collapses the account,
+/// and with keyboard navigation on, Tab reaches it and Space presses it.
+/// VoiceOver reads it as one button with the account's name,
+/// the count, and whether it is expanded.
+private struct AccountRow: View {
+    let name: String
+    let selectedCount: Int
+    let totalCount: Int
+    let isExpanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                Text(name)
+                Spacer()
+                Text("\(selectedCount) of \(totalCount)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            // Without a shape, the space between the name and the count doesn't take clicks.
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The label replaces the button's combined text, so VoiceOver reads the count once.
+        .accessibilityLabel(name)
+        .accessibilityValue(
+            "\(selectedCount) of \(totalCount) selected, \(isExpanded ? "expanded" : "collapsed")"
+        )
     }
 }

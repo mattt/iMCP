@@ -27,14 +27,14 @@ protocol FilesRootProviding: Sendable {
 /// The tools that read, search, and change the folders that the person shared.
 ///
 /// The tools that change files are the service's write tools:
-/// `ServiceWrites` lists them only while \"Allow writes\" is on, and each checks the setting again when it runs.
+/// `ServiceWrites` lists them only while "Allow tools that make changes" is on, and each checks the setting again when it runs.
 enum FilesTools {
     static let readToolNames: Set<String> = ["files_roots", "files_list", "files_stat", "files_read", "files_search"]
     static let writeToolNames: Set<String> = [
         "files_write", "files_append", "files_mkdir", "files_move", "files_trash",
     ]
 
-    /// Throws unless `isEnabled`, so that a tool changes nothing while "Allow writes" is off.
+    /// Throws unless `isEnabled`, so that a tool changes nothing while "Allow tools that make changes" is off.
     /// `ServiceWrites` refuses the call first; this keeps the tools safe where they are called directly.
     static func requireEnabled(_ isEnabled: Bool, tool: String) throws {
         guard isEnabled else { throw WritesDisabledError(tool: tool) }
@@ -123,7 +123,7 @@ enum FilesTools {
             Tool(
                 name: "files_roots",
                 description:
-                    "List the folders that the person shared with iMCP, and whether each can be used. Every other Files tool takes a path that starts with one of these names. Also says whether changing files is allowed (\"Allow writes\" in Files settings).",
+                    "List the folders that the person shared with iMCP, and whether each can be used. Every other Files tool takes a path that starts with one of these names. Also says whether changing files is allowed (\"Allow tools that make changes\" in Files settings).",
                 inputSchema: .object(properties: [:], additionalProperties: false),
                 annotations: .init(title: "List Shared Folders", readOnlyHint: true, openWorldHint: false)
             ) { _ in
@@ -336,7 +336,7 @@ enum FilesTools {
         ]
     }
 
-    private static let settingName = "\"Allow writes\" in iMCP's Files settings"
+    private static let settingName = "\"Allow tools that make changes\" in iMCP's Files settings"
 
     static func writeTools(
         provider: any FilesRootProviding,

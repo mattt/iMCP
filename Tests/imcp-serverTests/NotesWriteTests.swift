@@ -326,7 +326,7 @@ final class NotesWriteTests: XCTestCase {
         }
     }
 
-    /// A service with the Notes write tools and the Notes default for "Allow writes".
+    /// A service with the Notes write tools and the Notes default for "Allow tools that make changes".
     private struct WritesOffService: Service {
         var tools: [Tool] { return NotesWriteTools.tools(runner: FakeRunner()) }
         var writesEnabledByDefault: Bool { false }

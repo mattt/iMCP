@@ -121,7 +121,7 @@ final class ServiceWritesTests: XCTestCase {
                 XCTFail("\(name) ran while writes were off")
             } catch {
                 XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: name))
-                XCTAssertTrue("\(error)".contains("Allow writes"))
+                XCTAssertTrue("\(error)".contains("Allow tools that make changes"))
             }
         }
         XCTAssertEqual(service.ran.value, 0)
@@ -158,6 +158,118 @@ final class ServiceWritesTests: XCTestCase {
         XCTAssertFalse(a.areWritesEnabled(defaults: defaults))
         XCTAssertEqual(ServiceWrites.settingKey(forService: "NotesService"), "writesEnabled.NotesService")
     }
+
+    // MARK: - Settings pane
+
+    func testSettingsPutsReadToolsAndWriteToolsInTheirOwnSections() {
+        let sections = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools)
+        XCTAssertEqual(sections.readTools.map(\.name), ["fake_read"])
+        XCTAssertEqual(sections.writeTools.map(\.name), ["fake_write", "fake_unmarked"])
+        XCTAssertEqual(sections.readToolsHeader, "Read-Only Tools")
+    }
+
+    func testAServiceWithOnlyOneKindOfToolHasOneSection() {
+        let reads = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools.filter { !$0.isWrite })
+        XCTAssertEqual(reads.readTools.map(\.name), ["fake_read"])
+        XCTAssertTrue(reads.writeTools.isEmpty)
+        // Without write tools, "Read-Only" says nothing, so the section is just "Tools".
+        XCTAssertEqual(reads.readToolsHeader, "Tools")
+
+        let writes = ServiceToolSections(tools: FakeService(writesEnabledByDefault: true).tools.filter(\.isWrite))
+        XCTAssertTrue(writes.readTools.isEmpty)
+        XCTAssertEqual(writes.writeTools.map(\.name), ["fake_write", "fake_unmarked"])
+    }
+
+    func testAllowWritesIsDimmedWithItsStoredStateWhileTheServiceIsOff() {
+        XCTAssertEqual(
+            ToolSwitchState.allowWrites(isServiceOn: false, areWritesEnabled: true),
+            ToolSwitchState(isOn: true, isEnabled: false)
+        )
+        XCTAssertEqual(
+            ToolSwitchState.allowWrites(isServiceOn: false, areWritesEnabled: false),
+            ToolSwitchState(isOn: false, isEnabled: false)
+        )
+        XCTAssertEqual(
+            ToolSwitchState.allowWrites(isServiceOn: true, areWritesEnabled: true),
+            ToolSwitchState(isOn: true, isEnabled: true)
+        )
+        XCTAssertEqual(
+            ToolSwitchState.allowWrites(isServiceOn: true, areWritesEnabled: false),
+            ToolSwitchState(isOn: false, isEnabled: true)
+        )
+    }
+
+    func testAWriteToolShowsNoSwitchWhileWritesAreOff() {
+        for isServiceOn in [false, true] {
+            for isToolEnabled in [false, true] {
+                XCTAssertEqual(
+                    ToolSwitchState.tool(
+                        isWrite: true,
+                        isToolEnabled: isToolEnabled,
+                        isServiceOn: isServiceOn,
+                        areWritesEnabled: false
+                    ),
+                    // The stored setting is kept for when writes come back on.
+                    ToolSwitchState(isOn: isToolEnabled, isEnabled: false, showsSwitch: false)
+                )
+            }
+        }
+    }
+
+    func testAWriteToolShowsItsOwnSwitchWhileWritesAreOn() {
+        XCTAssertEqual(
+            ToolSwitchState.tool(isWrite: true, isToolEnabled: true, isServiceOn: true, areWritesEnabled: true),
+            ToolSwitchState(isOn: true, isEnabled: true)
+        )
+        XCTAssertEqual(
+            ToolSwitchState.tool(isWrite: true, isToolEnabled: false, isServiceOn: true, areWritesEnabled: true),
+            ToolSwitchState(isOn: false, isEnabled: true)
+        )
+        // While the service is off, the row is dimmed but keeps its switch.
+        XCTAssertEqual(
+            ToolSwitchState.tool(isWrite: true, isToolEnabled: true, isServiceOn: false, areWritesEnabled: true),
+            ToolSwitchState(isOn: true, isEnabled: false)
+        )
+    }
+
+    func testAReadToolDoesNotDependOnWrites() {
+        XCTAssertEqual(
+            ToolSwitchState.tool(isWrite: false, isToolEnabled: true, isServiceOn: true, areWritesEnabled: false),
+            ToolSwitchState(isOn: true, isEnabled: true)
+        )
+        XCTAssertEqual(
+            ToolSwitchState.tool(isWrite: false, isToolEnabled: true, isServiceOn: false, areWritesEnabled: false),
+            ToolSwitchState(isOn: true, isEnabled: false)
+        )
+    }
+
+    /// The server lists a tool when its service is on, `listedTools` includes it, and it isn't turned off.
+    /// For every combination of the three switches, a tool's row in Settings is enabled with its switch on exactly then.
+    func testEachToolSwitchShowsWhatClientsAreOffered() {
+        let service = FakeService(writesEnabledByDefault: false)
+        for isServiceOn in [false, true] {
+            for areWritesEnabled in [false, true] {
+                ServiceWrites.setEnabled(areWritesEnabled, serviceID: service.serviceID, defaults: defaults)
+                for tool in service.tools {
+                    for isToolEnabled in [false, true] {
+                        let state = ToolSwitchState.tool(
+                            isWrite: tool.isWrite,
+                            isToolEnabled: isToolEnabled,
+                            isServiceOn: isServiceOn,
+                            areWritesEnabled: service.areWritesEnabled(defaults: defaults)
+                        )
+                        let isOffered =
+                            isServiceOn && isToolEnabled && service.isToolListed(tool.name, defaults: defaults)
+                        XCTAssertEqual(
+                            state.isAvailable,
+                            isOffered,
+                            "\(tool.name), service \(isServiceOn), writes \(areWritesEnabled), tool \(isToolEnabled)"
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A counter that a `Sendable` tool closure can bump.
@@ -167,4 +279,36 @@ final class OSAllocatedCounter: @unchecked Sendable {
 
     var value: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
+}
+
+/// These tests encode a fake tool; they change no real data.
+final class ToolDefinitionTests: XCTestCase {
+    private let tool = Tool(
+        name: "fake_write",
+        description: "Writes a thing.",
+        inputSchema: .object(
+            properties: ["path": .string(description: "A/B path")],
+            required: ["path"],
+            additionalProperties: false
+        ),
+        annotations: .init(title: "Write a Thing", readOnlyHint: false, destructiveHint: true)
+    ) { _ in "wrote" }
+
+    func testTheDefinitionIsTheListedToolAsPrettyJSONWithSortedKeys() throws {
+        let json = try tool.definitionJSON()
+
+        // The same value that the server lists.
+        let listed = try JSONEncoder().encode(try tool.listing())
+        XCTAssertEqual(
+            try JSONDecoder().decode(Value.self, from: Data(json.utf8)),
+            try JSONDecoder().decode(Value.self, from: listed)
+        )
+
+        XCTAssertTrue(json.contains("\n"))
+        XCTAssertTrue(json.contains("A/B path"), "slashes aren't escaped")
+        let keys = ["annotations", "description", "inputSchema", "name"]
+        let positions = keys.map { json.range(of: "\"\($0)\"")!.lowerBound }
+        XCTAssertEqual(positions, positions.sorted())
+        XCTAssertTrue(json.contains("\"title\" : \"Write a Thing\""))
+    }
 }

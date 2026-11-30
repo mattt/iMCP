@@ -56,11 +56,11 @@ struct NoIdentifierResolver: NotesIdentifierResolving {
 /// The tools that create notes and folders.
 ///
 /// They only add to the Notes app: nothing they do changes or removes what is already there.
-/// The Notes service's "Allow writes" setting decides whether clients are offered them (see `NotesService.writesEnabledByDefault`).
+/// The Notes service's "Allow tools that make changes" setting decides whether clients are offered them (see `NotesService.writesEnabledByDefault`).
 enum NotesWriteTools {
     static let toolNames: Set<String> = ["notes_create", "notes_create_folder"]
 
-    /// The tools. They run only while the service's "Allow writes" setting is on, which `Service.call` checks.
+    /// The tools. They run only while the service's "Allow tools that make changes" setting is on, which `Service.call` checks.
     static func tools(
         runner: any NotesScriptRunning,
         resolver: any NotesIdentifierResolving = NoIdentifierResolver()
@@ -69,7 +69,7 @@ enum NotesWriteTools {
             Tool(
                 name: "notes_create",
                 description:
-                    "Create a note in the Notes app. The title becomes the note's first line, and the body follows it. The note goes in the account's default folder unless a folder is given. Creating a note never changes existing notes. The result's identifier, when present, is the note's id for the read tools; scriptIdentifier is the Notes scripting id and can't be passed to them. Notes keeps less than Markdown can say: a link becomes its text followed by its address, a checklist becomes bullets that start with ☐ or ☑, and a numbered list becomes lines that start with their numbers. Available only while \"Allow writes\" is on for Notes in iMCP's settings.",
+                    "Create a note in the Notes app. The title becomes the note's first line, and the body follows it. The note goes in the account's default folder unless a folder is given. Creating a note never changes existing notes. The result's identifier, when present, is the note's id for the read tools; scriptIdentifier is the Notes scripting id and can't be passed to them. Notes keeps less than Markdown can say: a link becomes its text followed by its address, a checklist becomes bullets that start with ☐ or ☑, and a numbered list becomes lines that start with their numbers. Available only while \"Allow tools that make changes\" is on for Notes in iMCP's settings.",
                 inputSchema: .object(
                     properties: [
                         "title": .string(
@@ -149,7 +149,7 @@ enum NotesWriteTools {
             Tool(
                 name: "notes_create_folder",
                 description:
-                    "Create a folder in the Notes app, at the top level of an account or inside a folder that exists. It is an error if the parent already has a folder with that name. The result's identifier, when present, is the folder's id for the read tools; scriptIdentifier is the Notes scripting id and can't be passed to them. Available only while \"Allow writes\" is on for Notes in iMCP's settings.",
+                    "Create a folder in the Notes app, at the top level of an account or inside a folder that exists. It is an error if the parent already has a folder with that name. The result's identifier, when present, is the folder's id for the read tools; scriptIdentifier is the Notes scripting id and can't be passed to them. Available only while \"Allow tools that make changes\" is on for Notes in iMCP's settings.",
                 inputSchema: .object(
                     properties: [
                         "name": .string(

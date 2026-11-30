@@ -952,7 +952,7 @@ final class NotesService: NSObject, Service, NSOpenSavePanelDelegate {
             To read your notes, iMCP needs access to the folder where the Notes app keeps them: \
             the database and the log that recent edits are written to first.
 
-            Next, select the `group.com.apple.notes` folder and click "Grant Access".
+            Next, select the "group.com.apple.notes" folder and click "Grant Access".
             """
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Continue")

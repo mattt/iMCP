@@ -471,7 +471,7 @@ final class VoicemailService: NSObject, Service, NSOpenSavePanelDelegate {
             To read your voicemails, iMCP needs access to their Data Store folder: \
             the database, its write-ahead log, and the audio files next to it.
 
-            Next, select the `Data Store` folder and click "Grant Access".
+            Next, select the "Data Store" folder and click "Grant Access".
             """
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Continue")

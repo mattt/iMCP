@@ -3,7 +3,7 @@ import Foundation
 /// What a person is asked to approve before iMCP does something that reaches another person,
 /// such as sending a message or an email, or placing a call.
 ///
-/// The "Allow writes" setting lets a client use a service's write tools at all.
+/// The "Allow tools that make changes" setting lets a client use a service's write tools at all.
 /// An outbound action needs this approval as well, every time:
 /// there is no "always allow", so one approval never covers a second send.
 ///

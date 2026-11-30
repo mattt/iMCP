@@ -9,7 +9,7 @@ protocol Service {
 
     /// Whether the service's write tools are on until the person chooses in Settings.
     ///
-    /// Services that had write tools before the "Allow writes" setting existed keep them on,
+    /// Services that had write tools before the "Allow tools that make changes" setting existed keep them on,
     /// so an update changes nothing for the people using them.
     /// A service whose write tools are new turns this off.
     /// See `ServiceWrites`.

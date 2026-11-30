@@ -3,7 +3,7 @@ import Foundation
 /// Reads, searches, and (when the person allows it) changes the folders that the person shared.
 ///
 /// The folders, the limits, and the rules for paths are in `FilesAccess`, `FilesRootStore`, and `FilesTools`.
-/// Its tools that change files follow the service's "Allow writes" setting, which starts off.
+/// Its tools that change files follow the service's "Allow tools that make changes" setting, which starts off.
 final class FilesService: Service {
     static let shared = FilesService()
 

@@ -606,7 +606,7 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(Set(tools.filter { !$0.isWrite }.map(\.name)), FilesTools.readToolNames)
         XCTAssertEqual(tools.first { $0.name == "files_trash" }?.annotations.destructiveHint, true)
 
-        // The service starts with writes off, so its write tools aren't listed until the person allows them.
+        // The service starts with its write tools off, so they aren't listed until the person allows them.
         let suite = "imcp-files-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

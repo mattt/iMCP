@@ -42,6 +42,28 @@ public struct Tool: Sendable {
     }
 }
 
+extension Tool {
+    /// The tool as `tools/list` returns it to clients.
+    func listing() throws -> MCP.Tool {
+        MCP.Tool(
+            name: name,
+            description: description,
+            inputSchema: try Value(inputSchema),
+            annotations: annotations
+        )
+    }
+
+    /// The tool's `tools/list` entry as pretty-printed JSON with sorted keys,
+    /// which Settings copies with "Copy Tool Definition".
+    ///
+    /// This encodes the same value as the server, with the server's options and line breaks added.
+    func definitionJSON() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(listing()), as: UTF8.self)
+    }
+}
+
 /// Information about the tool call in progress.
 public enum ToolCallContext {
     /// The client connection that made the call,
