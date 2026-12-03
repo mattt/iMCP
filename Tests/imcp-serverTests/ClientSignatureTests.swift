@@ -731,6 +731,79 @@ final class ClientSignatureTests: XCTestCase {
         let decoded = try LocalSocketHello.decode(try hello.encodedWithinLimit().dropLast())
         XCTAssertEqual(decoded.credential, "imcp_abc")
         XCTAssertNil(decoded.evidence)
+        XCTAssertEqual(decoded.unidentifiedReason, LocalSocketHello.evidenceTooLongReason)
+    }
+
+    func testHelloNamesWhyItHasNoEvidence() throws {
+        var inspector = FakeInspector()
+        inspector.holders[STDIN_FILENO] = [100, 150]
+        let (hello, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        XCTAssertNil(hello.evidence)
+        XCTAssertEqual(
+            hello.unidentifiedReason,
+            "2 process(es) hold the other end of stdin and 1 hold the other end of stdout"
+        )
+
+        let decoded = try LocalSocketHello.decode(try hello.encodedWithinLimit().dropLast())
+        XCTAssertEqual(decoded, hello)
+
+        let (identified, _) = LocalSocketHello.forConnection(environment: [:], inspector: FakeInspector())
+        XCTAssertNotNil(identified.evidence)
+        XCTAssertNil(identified.unidentifiedReason)
+    }
+
+    // MARK: - Log
+
+    func testLogNamesFailedCheckAndComparedIdentity() {
+        let (evidence, base) = directEvidence(identifier: "codex")
+        var verifier = base
+        verifier.unexaminable = [evidence.client.token]
+        let verification = ClientVerification.verify(evidence, serverProcessID: 300, using: verifier)
+
+        XCTAssertEqual(
+            verification.logDescription(evidence: evidence, unidentifiedReason: nil),
+            "is from codex (team \(Self.team), publisher Anthropic PBC), which fails the signature check: "
+                + "invalidSignature: iMCP couldn't examine the running code (OSStatus 100001)"
+        )
+    }
+
+    func testLogNamesLauncherAndVerifiedClient() {
+        let (evidence, verifier) = launcherEvidence()
+        let verification = ClientVerification.verify(evidence, serverProcessID: 300, using: verifier)
+
+        XCTAssertEqual(
+            verification.logDescription(evidence: evidence, unidentifiedReason: nil),
+            "is from \(Self.claudeApp) (team \(Self.team), publisher Anthropic PBC) "
+                + "through disclaimer (team \(Self.team), publisher Anthropic PBC), verified"
+        )
+    }
+
+    func testLogNamesWhyTheClientIsUnidentified() {
+        let verification = ClientVerification.unidentified
+        XCTAssertEqual(
+            verification.logDescription(evidence: nil, unidentifiedReason: "stdin is a terminal"),
+            "didn't identify its client: stdin is a terminal"
+        )
+        XCTAssertEqual(
+            verification.logDescription(evidence: nil, unidentifiedReason: nil),
+            "didn't identify its client: imcp-server gave no reason"
+        )
+        XCTAssertEqual(
+            verification.logDescription(evidence: nil, unidentifiedReason: "line\nbreak"),
+            "didn't identify its client: (unprintable)"
+        )
+    }
+
+    func testLogReplacesUnprintableIdentity() {
+        let (evidence, _) = directEvidence { report in
+            report.identifier = "evil\u{202E}name"
+            report.team = nil
+            report.publisher = nil
+        }
+        XCTAssertEqual(
+            ClientVerification.failed(.debuggable).logDescription(evidence: evidence, unidentifiedReason: nil),
+            "is from (unprintable) (team none), which fails the signature check: debuggable"
+        )
     }
 
     func testAuditTokenCodesAsBase64() throws {

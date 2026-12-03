@@ -579,14 +579,27 @@ struct LocalSocketHello: Codable, Equatable {
     /// ``decode(_:)`` refuses an unknown version, and the decoder ignores unknown fields.
     var evidence: ClientEvidence?
 
-    init(version: Int = currentVersion, credential: String? = nil, evidence: ClientEvidence? = nil) {
+    /// Why `imcp-server` sends no ``evidence``, for the app's log.
+    ///
+    /// The reason names a check, such as how many processes hold the other end of stdin,
+    /// and never a path, an argument, or the environment.
+    /// This field is optional in version 1, like ``evidence``.
+    var unidentifiedReason: String?
+
+    init(
+        version: Int = currentVersion,
+        credential: String? = nil,
+        evidence: ClientEvidence? = nil,
+        unidentifiedReason: String? = nil
+    ) {
         self.version = version
         self.credential = credential
         self.evidence = evidence
+        self.unidentifiedReason = unidentifiedReason
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, credential, evidence
+        case version, credential, evidence, unidentifiedReason
     }
 
     init(from decoder: any Decoder) throws {
@@ -596,14 +609,26 @@ struct LocalSocketHello: Codable, Equatable {
         // A later `imcp-server` could send evidence in a form that this build doesn't know.
         // That connection then gets the credential flow instead of a refusal.
         evidence = try? container.decodeIfPresent(ClientEvidence.self, forKey: .evidence)
+        unidentifiedReason = try? container.decodeIfPresent(String.self, forKey: .unidentifiedReason)
     }
 
     /// Returns a hello with the credential from `environment`.
-    static func fromEnvironment(_ environment: [String: String], evidence: ClientEvidence? = nil) -> Self {
+    static func fromEnvironment(
+        _ environment: [String: String],
+        evidence: ClientEvidence? = nil,
+        unidentifiedReason: String? = nil
+    ) -> Self {
         let credential = environment[credentialEnvironmentVariable]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self(credential: credential?.isEmpty == false ? credential : nil, evidence: evidence)
+        return Self(
+            credential: credential?.isEmpty == false ? credential : nil,
+            evidence: evidence,
+            unidentifiedReason: evidence == nil ? unidentifiedReason : nil
+        )
     }
+
+    /// The reason that ``encodedWithinLimit()`` gives when it removes the evidence.
+    static let evidenceTooLongReason = "the evidence doesn't fit in the hello"
 
     /// Returns the hello as a line of JSON,
     /// without the evidence if the line would be longer than ``maximumLength``.
@@ -612,6 +637,7 @@ struct LocalSocketHello: Codable, Equatable {
         guard data.count - 1 > Self.maximumLength, evidence != nil else { return data }
         var hello = self
         hello.evidence = nil
+        hello.unidentifiedReason = Self.evidenceTooLongReason
         return try hello.encoded()
     }
 

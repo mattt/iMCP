@@ -606,6 +606,53 @@ enum ClientVerification: Hashable, Sendable {
     }
 }
 
+// MARK: - Log
+
+extension ClientVerification {
+    /// Describes the result of the checks for the app's log.
+    ///
+    /// The description names the check that failed,
+    /// or why `imcp-server` didn't identify the client,
+    /// and the identity fields that the checks compared:
+    /// the signing identifier, the team, and the publisher.
+    /// It never includes a path, an argument, the environment, or a credential.
+    ///
+    /// - Parameters:
+    ///   - evidence: The evidence from the hello.
+    ///   - unidentifiedReason: The reason in the hello that `imcp-server` sent no evidence.
+    func logDescription(evidence: ClientEvidence?, unidentifiedReason: String?) -> String {
+        let client =
+            evidence.map { report in
+                let launcher = report.launcher.map { " through \(Self.identity(of: $0))" } ?? ""
+                return "\(Self.identity(of: report.client))\(launcher)"
+            } ?? "an unknown client"
+        switch self {
+        case .verified:
+            return "is from \(client), verified"
+        case .failed(let failure):
+            return "is from \(client), which fails the signature check: \(failure.logDescription)"
+        case .unidentified:
+            let reason = unidentifiedReason.map(Self.field) ?? "imcp-server gave no reason"
+            return "didn't identify its client: \(reason)"
+        }
+    }
+
+    /// The identity fields of a process report, such as
+    /// `codex (team 2DC432GLL2, publisher OpenAI OpCo, LLC)`.
+    private static func identity(of report: ProcessReport) -> String {
+        var fields = ["team \(report.team.map(field) ?? "none")"]
+        if let publisher = report.publisher {
+            fields.append("publisher \(field(publisher))")
+        }
+        return "\(report.identifier.map(field) ?? "unsigned") (\(fields.joined(separator: ", ")))"
+    }
+
+    /// Returns `value`, or a placeholder if it can't be logged as it is.
+    private static func field(_ value: String) -> String {
+        ClientSignaturePolicy.isSafeField(value) ? value : "(unprintable)"
+    }
+}
+
 // MARK: - Collection
 
 /// The parts of a process's standard input or output that identify its other end.
@@ -738,14 +785,22 @@ enum ClientEvidenceCollector {
 
 extension LocalSocketHello {
     /// Returns the hello for one connection attempt,
-    /// with the credential from `environment` and evidence that `inspector` gathers now,
+    /// with the credential from `environment`
+    /// and evidence that `inspector` gathers now, or the reason that it found none,
     /// and the result of gathering it.
     static func forConnection(
         environment: [String: String],
         inspector: some ProcessInspecting
     ) -> (hello: Self, evidence: Result<ClientEvidence, ClientEvidenceCollector.Unavailable>) {
         let result = ClientEvidenceCollector.collect(using: inspector)
-        return (fromEnvironment(environment, evidence: try? result.get()), result)
+        let hello: Self
+        switch result {
+        case .success(let evidence):
+            hello = fromEnvironment(environment, evidence: evidence)
+        case .failure(let reason):
+            hello = fromEnvironment(environment, unidentifiedReason: reason.description)
+        }
+        return (hello, result)
     }
 }
 
