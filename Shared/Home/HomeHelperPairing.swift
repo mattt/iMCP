@@ -253,7 +253,12 @@ enum HomeHelperPairing {
         }
 
         /// Opens a key that iMCP sealed with the same `info`.
-        func open(_ sealed: SealedKey, info: Data) throws -> Data { try openKey(sealed, info) }
+        func open(_ sealed: SealedKey, info: Data) throws -> Data {
+            guard sealed.ciphertext.count == sealedKeyLength else {
+                throw HomeError("The sealed pairing key has the wrong length.")
+            }
+            return try openKey(sealed, info)
+        }
     }
 
     /// Seals a pairing key to the helper's one-time public key with HPKE in base mode.
@@ -270,6 +275,8 @@ enum HomeHelperPairing {
         return SealedKey(encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
     }
 
+    /// The length of a sealed pairing key: the 32-byte key and the 16-byte AES-GCM tag.
+    static let sealedKeyLength = 48
     private static let sealingLabel = Data("iMCP Helper pairing key v2".utf8)
     /// RFC 5705 reserves labels that begin with "EXPERIMENTAL" for private use.
     private static let exporterLabel = "EXPERIMENTAL iMCP Helper pairing"
