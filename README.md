@@ -1210,8 +1210,10 @@ that advertises itself as the helper while you pair.
 On macOS 26 and later, iMCP also seals the key that it sends when it pairs
 to a one-time public key from the helper, with X-Wing HPKE,
 so someone who records the pairing must break both X25519 and ML-KEM-768 to read the key.
-On those versions of macOS, iMCP and a helper pair only if both seal the key;
-if one of them is older, rebuild the helper with `Scripts/install-helper.sh`, then pair again.
+On those versions of macOS, iMCP and a helper pair only if both seal the key.
+If the helper is older, rebuild it with `Scripts/install-helper.sh` from the source of your version of iMCP.
+If iMCP is older, update iMCP; the script builds only the helper.
+Then pair again.
 If you built the helper with an earlier version of iMCP,
 quit it and rebuild it with `Scripts/install-helper.sh`;
 iMCP refuses a helper that doesn't declare the current protocol version.
