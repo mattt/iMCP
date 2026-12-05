@@ -59,7 +59,7 @@ actor HomeService: Service, HomeBackend {
         "iMCP Helper doesn't match this version of iMCP. Quit iMCP Helper, then rebuild it with Scripts/install-helper.sh."
 
     private static let outdatedPairingMessage =
-        "iMCP Helper uses an older version of pairing. Quit iMCP Helper, rebuild it with Scripts/install-helper.sh, then pair again."
+        "iMCP Helper uses an older version of pairing. Quit iMCP Helper, rebuild it with Scripts/install-helper.sh from the source of this version of iMCP, then pair again."
 
     private let log = Logger.service("home")
     private let helperURL: URL?

@@ -202,6 +202,15 @@ final class HomeHelperPairingTests: XCTestCase {
         XCTAssertThrowsError(
             try oneTimeKey.open(.init(encapsulatedKey: sealed.encapsulatedKey, ciphertext: ciphertext), info: info)
         )
+        // A ciphertext of another length fails before HPKE opens it.
+        for length in [0, 47, 49] {
+            let wrong = HomeHelperPairing.SealedKey(
+                encapsulatedKey: sealed.encapsulatedKey,
+                ciphertext: Data(count: length)
+            )
+            XCTAssertThrowsError(try oneTimeKey.open(wrong, info: info)) { XCTAssertTrue($0 is HomeError, "\($0)") }
+        }
+        XCTAssertEqual(HomeHelperPairing.sealedKeyLength, 48)
         var encapsulatedKey = sealed.encapsulatedKey
         encapsulatedKey[encapsulatedKey.startIndex] ^= 1
         XCTAssertThrowsError(
@@ -308,7 +317,7 @@ final class HomeHelperPairingTests: XCTestCase {
         let store = MemoryKeyStore()
         let pending = MemoryKeyStore()
         do {
-            try await HomeService(keyStore: store, pendingKeyStore: pending, exchange: .sealed).connect(
+            try await HomeService(keyStore: store, pendingKeyStore: pending).connect(
                 to: .hostPort(host: .ipv4(.loopback), port: port),
                 parameters: HomeHelperPairing.pairingParameters(code: code),
                 deadline: .now + .seconds(10),
@@ -334,7 +343,6 @@ final class HomeHelperPairingTests: XCTestCase {
         let server = HelperServer(
             backend: StaticHomeBackend(),
             credential: .code(code),
-            exchange: .sealed,
             storeKey: { key, _ in try helperStore.save(key) },
             onEvent: { await events.record($0) }
         )
@@ -351,29 +359,52 @@ final class HomeHelperPairingTests: XCTestCase {
             )
             XCTFail("The helper must refuse a key that wasn't sealed.")
         } catch let error as HomeError {
-            XCTAssertTrue(error.localizedDescription.contains("different versions of pairing"), "\(error)")
-            XCTAssertTrue(error.localizedDescription.contains("pair again"), "\(error)")
+            XCTAssertTrue(error.localizedDescription.contains(HelperServer.olderAppMessage), "\(error)")
+            XCTAssertTrue(error.localizedDescription.contains("Update iMCP, then pair again."), "\(error)")
         }
         XCTAssertNil(try store.read())
         XCTAssertNil(try pending.read())
         XCTAssertNil(try helperStore.read())
 
-        // The helper also refuses another version of the sealed exchange, and a request with both forms of the key.
-        let client = try await connectClient(port: port, parameters: HomeHelperPairing.pairingParameters(code: code))
+        // The helper refuses other versions of the exchange, and says which app to update.
+        let parameters = try HomeHelperPairing.pairingParameters(code: code)
+        let (client, connection) = try await connectClientAndConnection(port: port, parameters: parameters)
+        do {
+            _ = try await client.send(HomeHelperPairing.Begin.request(.init(version: 1))).value
+            XCTFail("The helper must refuse an older version.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
+            XCTAssertTrue(message.hasSuffix(HelperServer.olderAppMessage), message)
+        }
         do {
             _ = try await client.send(HomeHelperPairing.Begin.request(.init(version: 3))).value
-            XCTFail("The helper must refuse a version that it doesn't use.")
+            XCTFail("The helper must refuse a newer version.")
         } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
-            XCTAssertTrue(message.contains("different versions of pairing"), message)
+            XCTAssertTrue(message.contains("rebuild it with Scripts/install-helper.sh"), message)
         }
-        let both = HomeHelperPairing.Pair.Parameters(
-            key: Data(count: 32),
-            sealedKey: .init(encapsulatedKey: Data(count: 1120), ciphertext: Data(count: 48))
+
+        // A key that the helper could open doesn't count if the request also carries it as plain JSON.
+        let begin = HomeHelperPairing.Begin.request(.init(version: HomeHelperPairing.Exchange.sealed.rawValue))
+        let publicKey = try await client.send(begin).value.publicKey
+        let key = Self.bytes(HomeHelperPairing.generateKey())
+        let sealed = try HomeHelperPairing.seal(
+            key,
+            to: publicKey,
+            info: HomeHelperPairing.sealingInfo(for: connection)
         )
         do {
-            _ = try await client.send(HomeHelperPairing.Pair.request(both)).value
+            _ = try await client.send(HomeHelperPairing.Pair.request(.init(key: key, sealedKey: sealed))).value
             XCTFail("The helper must refuse a request that carries a plain key.")
-        } catch MCPError.serverError(HomeHelperPairing.refusalCode, _) {}
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
+            XCTAssertTrue(message.hasSuffix(HelperServer.olderAppMessage), message)
+        }
+        XCTAssertNil(try helperStore.read())
+        // The same sealed key alone is refused too, because the refusal dropped the one-time key pair.
+        do {
+            _ = try await client.send(HomeHelperPairing.Pair.request(.init(sealedKey: sealed))).value
+            XCTFail("The helper must not open a key after it refused the request that carried it.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
+            XCTAssertTrue(message.contains("didn't start this pairing"), message)
+        }
         await client.disconnect()
         XCTAssertNil(try helperStore.read())
         let reported = await events.count

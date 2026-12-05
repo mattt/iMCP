@@ -300,10 +300,9 @@ actor HelperServer {
         guard sessions[session] != nil, case .code(let current) = credential, current == code, pairing == nil else {
             throw Self.refusal("This pairing code was already used.")
         }
+        guard version >= exchange.rawValue else { throw Self.refusal(Self.olderAppMessage) }
         guard version == exchange.rawValue, #available(macOS 26.0, iOS 26.0, macCatalyst 26.0, *) else {
-            throw Self.refusal(
-                "iMCP and iMCP Helper use different versions of pairing. Update both, then pair again."
-            )
+            throw Self.refusal(Self.olderHelperMessage)
         }
         do {
             let oneTimeKey = try HomeHelperPairing.OneTimeKey()
@@ -324,6 +323,15 @@ actor HelperServer {
         switch (exchange, parameters.key, parameters.sealedKey) {
         case (.plain, let key?, nil):
             return key
+        case (.plain, _, _):
+            throw Self.refusal(Self.olderHelperMessage)
+        case (.sealed, .some, _):
+            // An iMCP from before the sealed exchange sends only the plain key.
+            // A request with both fields also sent the key as plain JSON, so its sealed key doesn't count.
+            oneTimeKeys.removeValue(forKey: session)
+            throw Self.refusal(Self.olderAppMessage)
+        case (.sealed, nil, nil):
+            throw Self.refusal("iMCP sent no pairing key. Pair again.")
         case (.sealed, nil, let sealedKey?):
             // The key pair opens one key, so remove it before it is used.
             guard let oneTimeKey = oneTimeKeys.removeValue(forKey: session) else {
@@ -335,12 +343,15 @@ actor HelperServer {
                 log.error("Cannot open the pairing key: \(error.localizedDescription)")
                 throw Self.refusal("iMCP Helper couldn't open the pairing key. Pair again.")
             }
-        default:
-            throw Self.refusal(
-                "iMCP and iMCP Helper use different versions of pairing. Update both, then pair again."
-            )
         }
     }
+
+    /// Tells the user that iMCP sent the key unsealed, or began an older exchange.
+    /// `Scripts/install-helper.sh` builds only the helper, so the user must update iMCP itself.
+    static let olderAppMessage =
+        "This version of iMCP sent the pairing key without sealing it, which iMCP Helper doesn't accept. Update iMCP, then pair again."
+    private static let olderHelperMessage =
+        "iMCP Helper uses an older version of pairing. Quit iMCP Helper, rebuild it with Scripts/install-helper.sh from the source of this version of iMCP, then pair again."
 
     /// Accepts the key from the first pairing connection that sends one,
     /// and stores it before the response acknowledges it.
