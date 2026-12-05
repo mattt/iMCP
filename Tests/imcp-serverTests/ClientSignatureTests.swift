@@ -79,6 +79,8 @@ final class ClientSignatureTests: XCTestCase {
 
         final class Change {
             var report: (inout ProcessReport) -> Void = { _ in }
+            /// Holders that replace ``FakeInspector/holders`` when set.
+            var holders: [Int32: Set<pid_t>]?
         }
 
         func currentParentProcessID() -> pid_t {
@@ -96,7 +98,7 @@ final class ClientSignatureTests: XCTestCase {
 
         func processesHoldingPeer(of endpoint: StreamEndpoint) -> Set<pid_t>? {
             guard let descriptor = streams.first(where: { $0.value == endpoint })?.key else { return nil }
-            return holders[descriptor]
+            return (change.holders ?? holders)[descriptor]
         }
 
         func report(for token: AuditToken) -> ProcessReport? {
@@ -225,7 +227,7 @@ final class ClientSignatureTests: XCTestCase {
 
         XCTAssertEqual(
             ClientEvidenceCollector.collect(using: inspector),
-            .failure(.holders(input: 2, output: 1, same: false))
+            .failure(.holders(input: 2, output: 1, same: false, parentHolds: true))
         )
     }
 
@@ -235,7 +237,7 @@ final class ClientSignatureTests: XCTestCase {
 
         XCTAssertEqual(
             ClientEvidenceCollector.collect(using: inspector),
-            .failure(.holders(input: 0, output: 0, same: true))
+            .failure(.holders(input: 0, output: 0, same: true, parentHolds: false))
         )
     }
 
@@ -245,8 +247,52 @@ final class ClientSignatureTests: XCTestCase {
 
         XCTAssertEqual(
             ClientEvidenceCollector.collect(using: inspector),
-            .failure(.holders(input: 1, output: 1, same: false))
+            .failure(.holders(input: 1, output: 1, same: false, parentHolds: false))
         )
+    }
+
+    func testLooksAgainWhileAnotherProcessHoldsStdioWithTheParent() async throws {
+        let change = FakeInspector.Change()
+        change.holders = [STDIN_FILENO: [100, 77], STDOUT_FILENO: [100, 77]]
+        var inspector = FakeInspector()
+        inspector.change = change
+        let pauses = FakeInspector.Counter()
+
+        // The other process lets go of the pipes after the second pause.
+        let result = await ClientEvidenceCollector.collect(using: inspector) { delay in
+            XCTAssertEqual(delay, ClientEvidenceCollector.retryDelay)
+            pauses.value += 1
+            if pauses.value == 2 { change.holders = nil }
+        }
+        XCTAssertEqual(try result.get().client.token, Self.token(100))
+        XCTAssertEqual(pauses.value, 2)
+    }
+
+    func testStopsLookingAgainAfterTheRetryLimit() async {
+        var inspector = FakeInspector()
+        inspector.holders = [STDIN_FILENO: [100, 77], STDOUT_FILENO: [100, 77]]
+        let pauses = FakeInspector.Counter()
+
+        let result = await ClientEvidenceCollector.collect(using: inspector) { _ in pauses.value += 1 }
+        XCTAssertEqual(result, .failure(.holders(input: 2, output: 2, same: true, parentHolds: true)))
+        XCTAssertEqual(pauses.value, ClientEvidenceCollector.retryLimit)
+    }
+
+    func testDoesNotLookAgainWithoutTheParentAmongTheHolders() async {
+        var inspector = FakeInspector()
+        inspector.tokens[77] = Self.token(77)
+        let pauses = FakeInspector.Counter()
+
+        for holders: [Int32: Set<pid_t>] in [
+            [STDIN_FILENO: [77, 78], STDOUT_FILENO: [77, 78]],
+            [STDIN_FILENO: [100], STDOUT_FILENO: [50]],
+            [STDIN_FILENO: [], STDOUT_FILENO: []],
+        ] {
+            inspector.holders = holders
+            let result = await ClientEvidenceCollector.collect(using: inspector) { _ in pauses.value += 1 }
+            if case .success = result { XCTFail("Collected evidence from \(holders)") }
+        }
+        XCTAssertEqual(pauses.value, 0)
     }
 
     func testRefusesFilesAndTerminals() {
@@ -527,7 +573,7 @@ final class ClientSignatureTests: XCTestCase {
         inspector.holders[STDOUT_FILENO] = [100, 77]
         XCTAssertEqual(
             ClientEvidenceCollector.collect(using: inspector),
-            .failure(.holders(input: 1, output: 2, same: false))
+            .failure(.holders(input: 1, output: 2, same: false, parentHolds: true))
         )
     }
 
@@ -656,7 +702,7 @@ final class ClientSignatureTests: XCTestCase {
         )
     }
 
-    func testEachHelloGathersFreshEvidence() {
+    func testEachHelloGathersFreshEvidence() async {
         // The first attempt finds a client that passes;
         // by the second, the client restarted as a build without the hardened runtime.
         let change = FakeInspector.Change()
@@ -673,13 +719,13 @@ final class ClientSignatureTests: XCTestCase {
             parents: [300: 100]
         )
 
-        let (first, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        let (first, _) = await LocalSocketHello.forConnection(environment: [:], inspector: inspector)
         XCTAssertNotNil(
             ClientVerification.verify(first.evidence, serverProcessID: 300, using: verifier).verifiedClient
         )
 
         change.report = { $0.status = ClientSignaturePolicy.Status.valid }
-        let (second, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        let (second, _) = await LocalSocketHello.forConnection(environment: [:], inspector: inspector)
         XCTAssertEqual(
             ClientVerification.verify(second.evidence, serverProcessID: 300, using: verifier),
             .failed(.notHardened)
@@ -734,10 +780,10 @@ final class ClientSignatureTests: XCTestCase {
         XCTAssertEqual(decoded.unidentifiedReason, LocalSocketHello.evidenceTooLongReason)
     }
 
-    func testHelloNamesWhyItHasNoEvidence() throws {
+    func testHelloNamesWhyItHasNoEvidence() async throws {
         var inspector = FakeInspector()
         inspector.holders[STDIN_FILENO] = [100, 150]
-        let (hello, _) = LocalSocketHello.forConnection(environment: [:], inspector: inspector)
+        let (hello, _) = await LocalSocketHello.forConnection(environment: [:], inspector: inspector)
         XCTAssertNil(hello.evidence)
         XCTAssertEqual(
             hello.unidentifiedReason,
@@ -747,7 +793,7 @@ final class ClientSignatureTests: XCTestCase {
         let decoded = try LocalSocketHello.decode(try hello.encodedWithinLimit().dropLast())
         XCTAssertEqual(decoded, hello)
 
-        let (identified, _) = LocalSocketHello.forConnection(environment: [:], inspector: FakeInspector())
+        let (identified, _) = await LocalSocketHello.forConnection(environment: [:], inspector: FakeInspector())
         XCTAssertNotNil(identified.evidence)
         XCTAssertNil(identified.unidentifiedReason)
     }

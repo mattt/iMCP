@@ -698,7 +698,8 @@ enum ClientEvidenceCollector {
         /// The processes of the user couldn't be listed.
         case processesUnavailable
         /// Not exactly one process holds the other ends of both standard input and output.
-        case holders(input: Int, output: Int, same: Bool)
+        /// `parentHolds` is whether the parent is one of the holders of both.
+        case holders(input: Int, output: Int, same: Bool, parentHolds: Bool)
         /// The process that holds the other ends is neither the parent nor the grandparent.
         case holderOutsideTree
         /// The client's signature couldn't be read.
@@ -714,7 +715,7 @@ enum ClientEvidenceCollector {
                 return "\(descriptor == STDIN_FILENO ? "stdin" : "stdout") is \(kind)"
             case .processesUnavailable:
                 return "the processes couldn't be listed"
-            case .holders(let input, let output, let same):
+            case .holders(let input, let output, let same, _):
                 if input == 1, output == 1, !same {
                     return "different processes hold the other ends of stdin and stdout"
                 }
@@ -725,6 +726,39 @@ enum ClientEvidenceCollector {
                 return "the client's signature couldn't be read"
             }
         }
+
+        /// Whether the parent and another process hold the other ends of stdio.
+        ///
+        /// A client that starts several processes at once
+        /// can leave another of them with a copy of the pipes for a moment,
+        /// so ``collect(using:pause:)`` looks again.
+        var isPossibleRace: Bool {
+            guard case .holders(let input, let output, _, true) = self else { return false }
+            return input > 1 || output > 1
+        }
+    }
+
+    /// How long ``collect(using:pause:)`` waits before each new attempt.
+    static let retryDelay = Duration.milliseconds(50)
+
+    /// The most new attempts that ``collect(using:pause:)`` makes, about 300 ms in all.
+    static let retryLimit = 6
+
+    /// Finds the client, and looks again for a short time
+    /// while another process holds the other ends of stdio with the parent.
+    ///
+    /// The rule doesn't change: exactly one process must hold the other ends.
+    static func collect(
+        using inspector: some ProcessInspecting,
+        pause: (Duration) async -> Void
+    ) async -> Result<ClientEvidence, Unavailable> {
+        var result = collect(using: inspector)
+        for _ in 0 ..< retryLimit {
+            guard case .failure(let reason) = result, reason.isPossibleRace else { break }
+            await pause(retryDelay)
+            result = collect(using: inspector)
+        }
+        return result
     }
 
     /// Finds the client and gathers the evidence about it.
@@ -752,7 +786,14 @@ enum ClientEvidenceCollector {
             holders.append(found)
         }
         guard holders[0].count == 1, holders[0] == holders[1], let holder = holders[0].first else {
-            return .failure(.holders(input: holders[0].count, output: holders[1].count, same: holders[0] == holders[1]))
+            return .failure(
+                .holders(
+                    input: holders[0].count,
+                    output: holders[1].count,
+                    same: holders[0] == holders[1],
+                    parentHolds: holders[0].contains(parent) && holders[1].contains(parent)
+                )
+            )
         }
 
         let clientToken: AuditToken
@@ -790,9 +831,10 @@ extension LocalSocketHello {
     /// and the result of gathering it.
     static func forConnection(
         environment: [String: String],
-        inspector: some ProcessInspecting
-    ) -> (hello: Self, evidence: Result<ClientEvidence, ClientEvidenceCollector.Unavailable>) {
-        let result = ClientEvidenceCollector.collect(using: inspector)
+        inspector: some ProcessInspecting,
+        pause: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) async -> (hello: Self, evidence: Result<ClientEvidence, ClientEvidenceCollector.Unavailable>) {
+        let result = await ClientEvidenceCollector.collect(using: inspector, pause: pause)
         let hello: Self
         switch result {
         case .success(let evidence):
