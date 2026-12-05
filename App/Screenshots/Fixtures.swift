@@ -135,6 +135,8 @@
                 isTrusted: true
             ),
         ]
+        // In the order that `ClientCredentialStore.trustedRecords` gives.
+        .sorted(byLocalizedName: \.displayName, tieBreaker: \.id)
         private(set) var legacyTrustedClientNames: [String] = []
 
         let serverCommand = "/Applications/iMCP.app/Contents/MacOS/imcp-server"
@@ -184,6 +186,8 @@
                 ]
             ),
         ]
+        // In the order that `CalendarService.calendarsBySource()` gives.
+        .sorted(byLocalizedName: \.name, tieBreaker: \.name)
 
         init(defaults: UserDefaults) {
             self.defaults = defaults
