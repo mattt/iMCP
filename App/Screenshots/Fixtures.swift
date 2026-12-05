@@ -227,7 +227,9 @@
                 utilitiesEnabled: binding("utilities"),
                 voiceMemosEnabled: binding("voiceMemos"),
                 voicemailEnabled: binding("voicemail"),
-                weatherEnabled: binding("weather")
+                weatherEnabled: binding("weather"),
+                // As a Release build lists it.
+                includesWeather: true
             )
         }
 
