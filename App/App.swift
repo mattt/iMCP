@@ -47,7 +47,7 @@ struct App: SwiftUI.App {
             isInserted: $appDelegate.isMenuBarExtraInserted
         ) {
             ContentView(
-                serverManager: serverController,
+                model: serverController,
                 isEnabled: $isEnabled,
                 updater: updaterController.updater
             )

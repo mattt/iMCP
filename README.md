@@ -162,7 +162,7 @@ you can run the following command:
 brew install --cask mattt/tap/iMCP
 ```
 
-<img align="right" width="344" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of the iMCP menu, with the Enable MCP Server switch at the top and a list of services below it" />
+<img align="right" width="220" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of the iMCP menu, with the Enable MCP Server switch at the top and a list of services below it" />
 
 When you open the app,
 you'll see a
@@ -203,7 +203,7 @@ Click "Allow Full Access" to continue.
 
 <br clear="all">
 
-<img align="right" width="344" src="/Assets/imcp-screenshot-all-services-active.png" alt="Screenshot of the iMCP menu with all services turned on" />
+<img align="right" width="220" src="/Assets/imcp-screenshot-all-services-active.png" alt="Screenshot of the iMCP menu with all services turned on" />
 
 When a service is on,
 its icon changes from gray to the service's color:
@@ -261,7 +261,7 @@ the Phone app asks you to confirm before dialing.
 
 ### Approve connections
 
-<img align="right" width="372" src="/Assets/imcp-screenshot-approve-connection.png" alt="Screenshot of the iMCP dialog that asks whether to allow an app to connect, with Don't Allow and Allow buttons" />
+<img align="right" width="400" src="/Assets/imcp-screenshot-approve-connection.png" alt="Screenshot of the iMCP dialog that asks whether to allow an app to connect, with Don't Allow and Allow buttons" />
 
 The first time an AI app connects,
 iMCP asks whether to allow it to connect
