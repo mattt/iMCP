@@ -162,7 +162,7 @@ you can run the following command:
 brew install --cask mattt/tap/iMCP
 ```
 
-<img align="right" width="253" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of the iMCP menu, with the Enable MCP Server switch at the top and a list of services below it" />
+<img align="right" width="220" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of the iMCP menu, with the Enable MCP Server switch at the top and a list of services below it" />
 
 When you open the app,
 you'll see a
@@ -203,7 +203,7 @@ Click "Allow Full Access" to continue.
 
 <br clear="all">
 
-<img align="right" width="253" src="/Assets/imcp-screenshot-all-services-active.png" alt="Screenshot of the iMCP menu with all services turned on" />
+<img align="right" width="220" src="/Assets/imcp-screenshot-all-services-active.png" alt="Screenshot of the iMCP menu with all services turned on" />
 
 When a service is on,
 its icon changes from gray to the service's color:
