@@ -14,6 +14,13 @@ import Security
 /// Later connections use TLS with that key,
 /// so a connection without it fails the TLS handshake.
 ///
+/// The code is short, so the pairing connection's TLS protects the key
+/// only as long as its ECDHE key exchange holds.
+/// On macOS 26 and later, iMCP also seals the key with X-Wing HPKE
+/// to a one-time public key from the helper (see `Exchange`),
+/// so someone who records the connection must break both X25519 and ML-KEM-768 to read the key.
+/// The code and the TLS handshake still authenticate the two apps to each other.
+///
 /// A process that pretends to be the helper while iMCP pairs
 /// receives a TLS `Finished` message that it can use to search for the code offline.
 /// The key derivation makes each guess slow,
@@ -169,14 +176,122 @@ enum HomeHelperPairing {
     /// Other errors, such as a failed send, don't say whether the helper kept the key.
     static let refusalCode = -32010
 
-    /// The one request that a pairing connection accepts:
-    /// iMCP sends the key that both apps use from then on.
+    // MARK: - Exchange
+
+    /// How iMCP sends the key on a pairing connection.
+    /// The raw value is the version of the pairing exchange.
+    enum Exchange: Int, Sendable {
+        /// iMCP sends the key as plain JSON in `Pair`, protected only by the connection's TLS.
+        /// Versions of macOS before 26 have no X-Wing, so they use this exchange.
+        case plain = 1
+        /// iMCP asks for the helper's one-time X-Wing public key with `Begin`,
+        /// then sends the key sealed to it with HPKE in `Pair`.
+        case sealed = 2
+
+        /// The exchange for this version of macOS.
+        /// Both apps run on one Mac, so both choose the same exchange,
+        /// and neither accepts the other one.
+        static var current: Exchange {
+            if #available(macOS 26.0, iOS 26.0, macCatalyst 26.0, *) { .sealed } else { .plain }
+        }
+    }
+
+    /// The request that starts a sealed exchange:
+    /// iMCP sends the version of its exchange, and the helper answers with a one-time public key.
+    /// A helper that uses the plain exchange doesn't have this method.
+    enum Begin: MCP.Method {
+        static let name = "imcp/pair/begin"
+
+        struct Parameters: Hashable, Codable, Sendable {
+            let version: Int
+        }
+
+        struct Result: Hashable, Codable, Sendable {
+            /// The raw representation of an X-Wing (ML-KEM-768 with X25519) public key.
+            let publicKey: Data
+        }
+    }
+
+    /// The request that ends a pairing:
+    /// iMCP sends the key that both apps use from then on,
+    /// as `key` in the plain exchange and as `sealedKey` in the sealed exchange.
     enum Pair: MCP.Method {
         static let name = "imcp/pair"
 
         struct Parameters: Hashable, Codable, Sendable {
-            let key: Data
+            var key: Data?
+            var sealedKey: SealedKey?
         }
+    }
+
+    /// A pairing key that HPKE sealed to the helper's one-time public key.
+    struct SealedKey: Hashable, Codable, Sendable {
+        let encapsulatedKey: Data
+        let ciphertext: Data
+    }
+
+    /// The helper's key pair for one sealed exchange.
+    /// The private key exists only in this value, so it is gone when the helper drops the value.
+    struct OneTimeKey: Sendable {
+        /// The raw representation of the public key, which the helper sends to iMCP.
+        let publicKey: Data
+        private let openKey: @Sendable (SealedKey, Data) throws -> Data
+
+        @available(macOS 26.0, iOS 26.0, macCatalyst 26.0, *)
+        init() throws {
+            let privateKey = try XWingMLKEM768X25519.PrivateKey.generate()
+            publicKey = privateKey.publicKey.rawRepresentation
+            openKey = { sealed, info in
+                var recipient = try HPKE.Recipient(
+                    privateKey: privateKey,
+                    ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256,
+                    info: info,
+                    encapsulatedKey: sealed.encapsulatedKey
+                )
+                return try recipient.open(sealed.ciphertext)
+            }
+        }
+
+        /// Opens a key that iMCP sealed with the same `info`.
+        func open(_ sealed: SealedKey, info: Data) throws -> Data { try openKey(sealed, info) }
+    }
+
+    /// Seals a pairing key to the helper's one-time public key with HPKE in base mode.
+    /// HPKE with X-Wing has no mode that takes a pre-shared key,
+    /// so the TLS handshake with the code is what authenticates the helper.
+    @available(macOS 26.0, iOS 26.0, macCatalyst 26.0, *)
+    static func seal(_ key: Data, to publicKey: Data, info: Data) throws -> SealedKey {
+        var sender = try HPKE.Sender(
+            recipientKey: try XWingMLKEM768X25519.PublicKey(rawRepresentation: publicKey),
+            ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256,
+            info: info
+        )
+        let ciphertext = try sender.seal(key)
+        return SealedKey(encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
+    }
+
+    private static let sealingLabel = Data("iMCP Helper pairing key v2".utf8)
+    /// RFC 5705 reserves labels that begin with "EXPERIMENTAL" for private use.
+    private static let exporterLabel = "EXPERIMENTAL iMCP Helper pairing"
+    private static let exportedSecretLength = 32
+
+    /// The HPKE `info` for a pairing key: a fixed label, then a secret exported from the TLS connection.
+    /// Both apps export the same secret only from the same TLS connection,
+    /// so a sealed key opens only on the connection that iMCP sealed it for.
+    static func sealingInfo(exportedSecret: Data) -> Data { sealingLabel + exportedSecret }
+
+    /// The HPKE `info` for a pairing key on a ready connection.
+    static func sealingInfo(for connection: NWConnection) throws -> Data {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+            let secret = sec_protocol_metadata_create_secret(
+                metadata.securityProtocolMetadata,
+                exporterLabel.utf8.count,
+                exporterLabel,
+                exportedSecretLength
+            ),
+            case let secret = Data(secret as DispatchData), secret.count == exportedSecretLength
+        else { throw HomeError("Cannot bind the pairing key to its connection.") }
+        return sealingInfo(exportedSecret: secret)
     }
 
     // MARK: - Keychain

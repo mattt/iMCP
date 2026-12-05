@@ -58,12 +58,16 @@ actor HomeService: Service, HomeBackend {
     private static let outdatedHelperMessage =
         "iMCP Helper doesn't match this version of iMCP. Quit iMCP Helper, then rebuild it with Scripts/install-helper.sh."
 
+    private static let outdatedPairingMessage =
+        "iMCP Helper uses an older version of pairing. Quit iMCP Helper, rebuild it with Scripts/install-helper.sh, then pair again."
+
     private let log = Logger.service("home")
     private let helperURL: URL?
     private let keyStore: any HomeHelperKeyStore
     /// A key that iMCP sent while pairing, kept until the helper acknowledges it or a connection uses it,
     /// so a lost acknowledgment doesn't leave the apps with different keys.
     private let pendingKeyStore: any HomeHelperKeyStore
+    private let exchange: HomeHelperPairing.Exchange
     private let isRunning: @MainActor @Sendable (pid_t) -> Bool
     private var client: MCP.Client?
     private var connection: NWConnection?
@@ -76,10 +80,12 @@ actor HomeService: Service, HomeBackend {
     /// Creates a service that uses `helperURL` instead of the helper that the user chose,
     /// and keeps its pairing keys in `keyStore` and `pendingKeyStore`.
     /// `isRunning` tells whether the helper process with a given ID still runs.
+    /// Tests set `exchange`, to act as iMCP on a version of macOS before 26.
     init(
         helperURL: URL? = nil,
         keyStore: any HomeHelperKeyStore = HomeHelperPairing.Keychain.app,
         pendingKeyStore: any HomeHelperKeyStore = HomeHelperPairing.Keychain.appPending,
+        exchange: HomeHelperPairing.Exchange = .current,
         isRunning: @escaping @MainActor @Sendable (pid_t) -> Bool = { pid in
             NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false
         }
@@ -87,6 +93,7 @@ actor HomeService: Service, HomeBackend {
         self.helperURL = helperURL
         self.keyStore = keyStore
         self.pendingKeyStore = pendingKeyStore
+        self.exchange = exchange
         self.isRunning = isRunning
     }
 
@@ -502,11 +509,11 @@ actor HomeService: Service, HomeBackend {
                 authorized = true
                 log.info("Connected to iMCP Helper")
             case .pair(let key):
+                let parameters = try await pairingParameters(for: key, client: client, connection: connection)
                 // Keep the key as pending first, so iMCP can still use it if the acknowledgment is lost.
                 try pendingKeyStore.save(key)
                 do {
-                    let data = key.withUnsafeBytes { Data($0) }
-                    _ = try await client.send(HomeHelperPairing.Pair.request(.init(key: data))).value
+                    _ = try await client.send(HomeHelperPairing.Pair.request(parameters)).value
                 } catch {
                     // Only an explicit refusal says that the helper didn't keep the key.
                     // After a send error or a lost answer, iMCP keeps the key as pending.
@@ -539,6 +546,36 @@ actor HomeService: Service, HomeBackend {
                 )
             }
             throw error
+        }
+    }
+
+    /// Returns the pairing request for `key` on a ready pairing connection.
+    /// With the sealed exchange, asks the helper for its one-time public key and seals `key` to it;
+    /// iMCP then never sends the key as plain JSON, whatever the helper answers.
+    private func pairingParameters(
+        for key: SymmetricKey,
+        client: MCP.Client,
+        connection: NWConnection
+    ) async throws -> HomeHelperPairing.Pair.Parameters {
+        let data = key.withUnsafeBytes { Data($0) }
+        guard exchange == .sealed else { return .init(key: data) }
+        guard #available(macOS 26.0, *) else {
+            throw HomeError("This version of macOS can't protect the pairing key. Update macOS, then pair again.")
+        }
+        let publicKey: Data
+        do {
+            let request = HomeHelperPairing.Begin.request(.init(version: exchange.rawValue))
+            publicKey = try await client.send(request).value.publicKey
+        } catch MCPError.methodNotFound {
+            throw HomeError(Self.outdatedPairingMessage)
+        } catch {
+            throw HomeError("iMCP Helper didn't accept the pairing: \(error.localizedDescription)")
+        }
+        do {
+            let info = try HomeHelperPairing.sealingInfo(for: connection)
+            return .init(sealedKey: try HomeHelperPairing.seal(data, to: publicKey, info: info))
+        } catch {
+            throw HomeError("iMCP can't protect the pairing key: \(error.localizedDescription)")
         }
     }
 

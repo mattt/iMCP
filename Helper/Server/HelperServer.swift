@@ -41,6 +41,7 @@ actor HelperServer {
     private let storeKey: @Sendable (SymmetricKey, _ code: String) async throws -> Void
     private let onEvent: @Sendable (Event) async -> Void
     private let willStartSession: @Sendable () async -> Void
+    private let exchange: HomeHelperPairing.Exchange
     private var credential: Credential
     private var listener: NWListener?
     private var sessions: [UUID: NWConnection] = [:]
@@ -48,6 +49,9 @@ actor HelperServer {
     private var failedPairings = 0
     /// Set when a pairing connection sends a key, so the code works only once.
     private var pairing: Pairing?
+    /// The key pair of each pairing connection that began a sealed exchange.
+    /// A connection's key pair opens one key, and it is dropped when the connection ends.
+    private var oneTimeKeys: [UUID: HomeHelperPairing.OneTimeKey] = [:]
     private let log = Logger.service("helper.server")
 
     /// Creates a server.
@@ -55,15 +59,18 @@ actor HelperServer {
     /// and `onEvent` reports changes for the window to apply.
     /// `willStartSession` runs where a session can be suspended before it starts;
     /// tests use it to restart the server at that point.
+    /// Tests also set `exchange`, to act as a helper on a version of macOS before 26.
     init(
         backend: any HomeBackend,
         credential: Credential,
+        exchange: HomeHelperPairing.Exchange = .current,
         storeKey: @escaping @Sendable (SymmetricKey, _ code: String) async throws -> Void = { _, _ in },
         onEvent: @escaping @Sendable (Event) async -> Void = { _ in },
         willStartSession: @escaping @Sendable () async -> Void = {}
     ) {
         self.backend = backend
         self.credential = credential
+        self.exchange = exchange
         self.storeKey = storeKey
         self.onEvent = onEvent
         self.willStartSession = willStartSession
@@ -117,6 +124,7 @@ actor HelperServer {
         self.credential = credential
         failedPairings = 0
         pairing = nil
+        oneTimeKeys = [:]
         return try await start()
     }
 
@@ -177,9 +185,16 @@ actor HelperServer {
                 version: Bundle.main.shortVersionString ?? "1.0",
                 configuration: .strict
             )
+            if exchange == .sealed {
+                await server.withMethodHandler(HomeHelperPairing.Begin.self) { [weak self] parameters in
+                    guard let self else { throw MCPError.internalError("iMCP Helper stopped.") }
+                    return try await self.beginPairing(version: parameters.version, session: id, code: code)
+                }
+            }
             await server.withMethodHandler(HomeHelperPairing.Pair.self) { [weak self] parameters in
                 guard let self else { throw MCPError.internalError("iMCP Helper stopped.") }
-                try await self.receivePairing(parameters.key, session: id, code: code)
+                let key = try await self.pairingKey(from: parameters, session: id, connection: connection)
+                try await self.receivePairing(key, session: id, code: code)
                 return Empty()
             }
         case .key:
@@ -231,6 +246,7 @@ actor HelperServer {
         deadline.cancel()
         await server.stop()
         sessions.removeValue(forKey: id)
+        oneTimeKeys.removeValue(forKey: id)
         connection.cancel()
         await reportPairing()
     }
@@ -276,6 +292,53 @@ actor HelperServer {
                     isError: true
                 )
             }
+        }
+    }
+
+    /// Makes the one-time key pair for a pairing connection and returns its public key.
+    func beginPairing(version: Int, session: UUID, code: String) throws -> HomeHelperPairing.Begin.Result {
+        guard sessions[session] != nil, case .code(let current) = credential, current == code, pairing == nil else {
+            throw Self.refusal("This pairing code was already used.")
+        }
+        guard version == exchange.rawValue, #available(macOS 26.0, iOS 26.0, macCatalyst 26.0, *) else {
+            throw Self.refusal(
+                "iMCP and iMCP Helper use different versions of pairing. Update both, then pair again."
+            )
+        }
+        do {
+            let oneTimeKey = try HomeHelperPairing.OneTimeKey()
+            oneTimeKeys[session] = oneTimeKey
+            return .init(publicKey: oneTimeKey.publicKey)
+        } catch {
+            throw Self.refusal("iMCP Helper couldn't prepare the pairing: \(error.localizedDescription)")
+        }
+    }
+
+    /// Returns the key that a pairing request carries.
+    /// With the sealed exchange, the helper never accepts a key that iMCP sent as plain JSON.
+    func pairingKey(
+        from parameters: HomeHelperPairing.Pair.Parameters,
+        session: UUID,
+        connection: NWConnection
+    ) throws -> Data {
+        switch (exchange, parameters.key, parameters.sealedKey) {
+        case (.plain, let key?, nil):
+            return key
+        case (.sealed, nil, let sealedKey?):
+            // The key pair opens one key, so remove it before it is used.
+            guard let oneTimeKey = oneTimeKeys.removeValue(forKey: session) else {
+                throw Self.refusal("iMCP Helper didn't start this pairing. Pair again.")
+            }
+            do {
+                return try oneTimeKey.open(sealedKey, info: HomeHelperPairing.sealingInfo(for: connection))
+            } catch {
+                log.error("Cannot open the pairing key: \(error.localizedDescription)")
+                throw Self.refusal("iMCP Helper couldn't open the pairing key. Pair again.")
+            }
+        default:
+            throw Self.refusal(
+                "iMCP and iMCP Helper use different versions of pairing. Update both, then pair again."
+            )
         }
     }
 
