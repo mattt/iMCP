@@ -4,6 +4,14 @@ import Envelope
 import OSLog
 
 private let log = Logger.service("mail")
+
+extension Notification.Name {
+    /// Posted after someone grants iMCP access to the Mail folder.
+    static let mailFolderAccessGranted = Notification.Name("me.mattt.iMCP.mailFolderAccessGranted")
+    /// Posted after the offer of account info from `~/Library/Accounts` is made, so Settings can stop pointing it out.
+    static let mailAccountDetailsOfferChanged = Notification.Name("me.mattt.iMCP.mailAccountDetailsOfferChanged")
+}
+
 private let defaultMailDirectoryURL = FileManager.userHomeDirectoryURL.appendingPathComponent("Library/Mail")
 private let mailDirectoryBookmarkKey = "me.mattt.iMCP.mailDirectoryBookmark"
 private let defaultLimit = 30
@@ -19,11 +27,21 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     /// A store runs one operation at a time, so concurrent reads wait their turn.
     private let currentStore = OSAllocatedUnfairLock<Envelope.Store?>(initialState: nil)
 
+    /// Which Mail accounts clients can read.
+    let accountSelectionStore: MailAccountSelectionStore
+
+    /// The optional grant, and the switch, that let iMCP show and share the descriptions and email addresses in `~/Library/Accounts`.
+    let accountDetailsAccess: MailAccountDetailsAccess
+
     /// Creates a service for a Mail folder.
-    /// - Parameter mailDirectoryURL: The Mail folder to read when no folder is bookmarked.
-    ///   The default is `~/Library/Mail`.
-    init(mailDirectoryURL: URL? = nil) {
+    /// - Parameters:
+    ///   - mailDirectoryURL: The Mail folder to read when no folder is bookmarked.
+    ///     The default is `~/Library/Mail`.
+    ///   - defaults: Where the account selection and the account info setting are kept.
+    init(mailDirectoryURL: URL? = nil, defaults: UserDefaults = .standard) {
         self.mailDirectoryURL = mailDirectoryURL ?? defaultMailDirectoryURL
+        self.accountSelectionStore = MailAccountSelectionStore(defaults: defaults)
+        self.accountDetailsAccess = MailAccountDetailsAccess(defaults: defaults)
     }
 
     var isActivated: Bool {
@@ -35,6 +53,11 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     }
 
     /// Asks for the Mail folder when the index is not readable yet.
+    ///
+    /// After a successful Mail grant, it also asks for `~/Library/Accounts`
+    /// when there is no grant for it, and granting it turns on account info from it,
+    /// after a warning when that would change an address that clients see.
+    /// Skipping that request changes nothing else.
     ///
     /// Activation reports failures in an alert and never throws.
     /// `mail_compose` needs no folder access,
@@ -57,6 +80,12 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
                 try storeBookmark(for: url)
             }
             log.debug("Granted access to the Mail folder")
+            if !accountDetailsAccess.isGranted,
+                await MainActor.run(body: { accountDetailsAccess.requestGrantIfNeeded() })
+            {
+                await allowAccountDetails(confirming: MailAccountEmailChangeAlert.confirm)
+            }
+            await MainActor.run { NotificationCenter.default.post(name: .mailFolderAccessGranted, object: nil) }
         } catch is CancellationError {
             return
         } catch {
@@ -72,7 +101,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_mailboxes_list",
             description:
-                "List mailboxes in the local Mail index. Use each @id as the mailbox search filter. Account email is included when available. Requires folder access.",
+                "List mailboxes in the local Mail index. Use each @id as the mailbox search filter. Account email is included when available; with account info from ~/Library/Accounts allowed in iMCP's Settings, the email can come from there, and the account description is included too. Requires folder access. Only the Mail accounts chosen in iMCP's Settings are included.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -84,19 +113,31 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
             )
         ) { _ in
             let mailboxes = try await self.withStore { store in try await store.mailboxes() }
+            let selection = self.accountSelectionStore.selection
+            _ = try selection.homeMailboxIDs(for: mailboxes)
+            let shared = selection.sharedMailboxes(mailboxes)
+            let details = self.accountDetailsAccess.storedDetails().byAccount
 
-            log.debug("Successfully listed \(mailboxes.count) mailboxes")
+            log.debug("Successfully listed \(shared.count) of \(mailboxes.count) mailboxes")
             return [
                 "@context": "https://schema.org",
                 "@type": "ItemList",
-                "itemListElement": Value.array(mailboxes.map(\.value)),
+                "itemListElement": Value.array(
+                    shared.map { mailbox in
+                        let info = mailbox.accountID.flatMap { details[MailAccountSelection.key(for: $0)] }
+                        return mailbox.value(
+                            accountEmail: MailAccountDetailsReader.email(map: mailbox.account?.email, details: info),
+                            accountDescription: info?.description
+                        )
+                    }
+                ),
             ]
         }
 
         Tool(
             name: "mail_messages_search",
             description:
-                "Search local sender and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
+                "Search local sender and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty. Only the Mail accounts chosen in iMCP's Settings are included.",
             inputSchema: .object(
                 properties: [
                     "sender": .string(
@@ -176,13 +217,25 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
             }
 
             let fetchRequest = request
-            return try await self.withStore { store in try await store.search(fetchRequest).value }
+            let selection = self.accountSelectionStore.selection
+            return try await self.withStore { store in
+                // The mailbox list and the search read the same snapshot of the index.
+                try await store.withSnapshot { snapshot in
+                    let mailboxes = try snapshot.mailboxes()
+                    if let mailboxID = fetchRequest.mailboxID {
+                        try selection.require(mailbox: mailboxID, in: mailboxes)
+                    }
+                    var scoped = fetchRequest
+                    scoped.homeMailboxIDs = try selection.homeMailboxIDs(for: mailboxes)
+                    return try snapshot.search(scoped)
+                }
+            }.value
         }
 
         Tool(
             name: "mail_messages_read",
             description:
-                "Read local MIME content by a returned message identifier. HTML is returned as labeled data; remote content is never loaded. Attachments are listed without their content; isStoredSeparately marks parts that Mail keeps outside the message file.",
+                "Read local MIME content by a returned message identifier. HTML is returned as labeled data; remote content is never loaded. Attachments are listed without their content; isStoredSeparately marks parts that Mail keeps outside the message file. Only the Mail accounts chosen in iMCP's Settings are included.",
             inputSchema: .object(
                 properties: [
                     "id": .string(
@@ -205,8 +258,13 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
             }
 
             // The store closes its database connection before it reads the message file.
+            let homeMailboxID = identifier.homeMailboxID
+            let selection = self.accountSelectionStore.selection
             let content = try await self.withStore { store in
-                try await store.readMessage(identifier) { file in
+                let mailboxes = try await store.mailboxes()
+                _ = try selection.homeMailboxIDs(for: mailboxes)
+                try selection.require(messageIn: homeMailboxID, in: mailboxes)
+                return try await store.readMessage(identifier) { file in
                     try Envelope.Content(emlx: file.data, expectedMessageID: file.message.messageID)
                 }
             }
@@ -258,6 +316,45 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
                 "description": "Opened the compose URL in the default email app. No message was saved or sent by iMCP.",
             ]
         }
+    }
+
+    /// Turns on account info after the person has granted `~/Library/Accounts` during Mail setup,
+    /// asking first when it would change an address that clients see.
+    ///
+    /// The switch stays off when the person cancels, or when iMCP can't tell whether addresses would change.
+    func allowAccountDetails(confirming confirm: @MainActor ([MailAccountEmailChange]) -> Bool) async {
+        do {
+            let changes = try await emailChangesFromAccountDetails()
+            if !changes.isEmpty, !(await confirm(changes)) { return }
+            accountDetailsAccess.setDetailsAllowed(true)
+        } catch {
+            log.error("Leaving account info off; couldn't check for address changes: \(error.localizedDescription)")
+        }
+    }
+
+    /// The accounts in the Mail index, with their account info when allowed, for Settings.
+    func accountSummaries() async throws -> MailAccountList {
+        let mailboxes = try await withStore { store in try await store.mailboxes() }
+        let details = accountDetailsAccess.storedDetails()
+        return MailAccountList(
+            accounts: MailAccountDetailsReader.summaries(of: mailboxes, details: details.byAccount),
+            details: details
+        )
+    }
+
+    /// The accounts whose `account.email` would change if account info from `~/Library/Accounts` were turned on.
+    ///
+    /// This reads `Accounts4.sqlite` whether or not the switch is on, so call it only when the person is turning
+    /// the switch on.
+    ///
+    /// - Throws: ``MailError/accountDetailsUnreadable`` unless the details loaded,
+    ///   so that an unreadable database can't look like no changes.
+    func emailChangesFromAccountDetails() async throws -> [MailAccountEmailChange] {
+        let mailboxes = try await withStore { store in try await store.mailboxes() }
+        guard case .loaded(let details) = accountDetailsAccess.readDetails() else {
+            throw MailError.accountDetailsUnreadable
+        }
+        return MailAccountDetailsReader.emailChanges(of: mailboxes, details: details)
     }
 
     /// Returns an optional argument, or throws if it is present with the wrong type.
@@ -437,6 +534,7 @@ enum MailError: LocalizedError, CustomStringConvertible, Equatable {
     case accessExpired
     case folderNotReadable
     case composeFailed
+    case accountDetailsUnreadable
 
     var description: String { localizedDescription }
 
@@ -451,6 +549,8 @@ enum MailError: LocalizedError, CustomStringConvertible, Equatable {
                 "Mail folder access is unavailable. Switch Mail off and on to select ~/Library/Mail. Composition remains available."
         case .composeFailed:
             return "The default email app could not open the compose URL."
+        case .accountDetailsUnreadable:
+            return "iMCP can't read the accounts database in ~/Library/Accounts."
         }
     }
 }
@@ -488,23 +588,36 @@ struct MailToolError: LocalizedError, CustomStringConvertible {
     }
 }
 
+// `UserDefaults` is documented as thread-safe, and the store only reads and writes one key.
+extension MailAccountSelectionStore: @unchecked Sendable {}
+
 extension Envelope.Account {
-    var value: Value {
-        [
+    /// The account as a JSON object for tool output.
+    /// - Parameters:
+    ///   - email: The address to report, which may come from `~/Library/Accounts`.
+    ///   - description: What the person called the account.
+    ///     The `description` key is left out when this is `nil`.
+    func value(email: String?, description: String?) -> Value {
+        var object: [String: Value] = [
             "@id": .string(id),
             "email": email.map(Value.string) ?? .null,
         ]
+        if let description { object["description"] = .string(description) }
+        return .object(object)
     }
 }
 
 extension Envelope.Mailbox {
     /// The mailbox as a JSON object for tool output.
-    var value: Value {
+    /// - Parameters:
+    ///   - accountEmail: The address to show for the mailbox's account.
+    ///   - accountDescription: The description to show for the mailbox's account, if allowed.
+    func value(accountEmail: String?, accountDescription: String?) -> Value {
         [
             "@id": .string(id.description),
             "name": name.map(Value.string) ?? .null,
             "url": url.map(Value.string) ?? .null,
-            "account": account?.value ?? .null,
+            "account": account?.value(email: accountEmail, description: accountDescription) ?? .null,
         ]
     }
 }

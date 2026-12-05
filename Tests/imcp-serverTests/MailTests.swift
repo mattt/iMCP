@@ -74,14 +74,28 @@ final class MailIndexTests: XCTestCase {
     private var fixture: MailFixture!
     private var service: MailService!
 
+    private var suiteName = ""
+    private var defaults: UserDefaults!
+
     override func setUpWithError() throws {
         fixture = try MailFixture()
-        service = MailService(mailDirectoryURL: fixture.root)
+        suiteName = "MailIndexTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        service = MailService(mailDirectoryURL: fixture.root, defaults: defaults)
     }
 
     override func tearDown() {
         service = nil
         fixture = nil
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func shareOnly(_ accountIDs: [String], allAccountIDs: [String]) {
+        var selection = MailAccountSelection()
+        for id in allAccountIDs {
+            selection.setSelected(accountIDs.contains(id), for: id)
+        }
+        MailAccountSelectionStore(defaults: defaults).selection = selection
     }
 
     func testMailboxesListReadsTheIndexAndAccountMap() async throws {
@@ -92,6 +106,276 @@ final class MailIndexTests: XCTestCase {
         let account = try XCTUnwrap(mailboxes.first?.objectValue?["account"]?.objectValue)
         XCTAssertEqual(account["@id"], .string(MailFixture.accountID))
         XCTAssertEqual(account["email"], "alice@example.com")
+        XCTAssertNil(account["description"], "No grant and the switch off means no description.")
+    }
+
+    func testEveryAccountIsSearchedByDefault() async throws {
+        try fixture.addSecondAccount()
+        let result = try await call("mail_messages_search")
+        XCTAssertEqual(rowIDs(result), [5, 3, 2, 1, 4])
+        XCTAssertEqual(result.objectValue?["localIndex"]?.objectValue?["indexedMessageCount"], 5)
+    }
+
+    func testAnAccountThatIsNotSharedIsLeftOut() async throws {
+        try fixture.addSecondAccount()
+        shareOnly(
+            [MailFixture.accountID],
+            allAccountIDs: [MailFixture.accountID, MailFixture.secondAccountID]
+        )
+
+        let mailboxes = try await call("mail_mailboxes_list")
+        let ids = mailboxes.objectValue?["itemListElement"]?.arrayValue?.compactMap {
+            $0.objectValue?["@id"]?.stringValue
+        }
+        XCTAssertEqual(ids, ["V10:2", "V10:1"])
+
+        let result = try await call("mail_messages_search")
+        XCTAssertEqual(rowIDs(result), [3, 2, 1, 4])
+        XCTAssertEqual(result.objectValue?["localIndex"]?.objectValue?["indexedMessageCount"], 4)
+
+        // A mailbox or message that isn't shared must read exactly like one that doesn't exist.
+        let hiddenMailbox = await failure(of: "mail_messages_search", ["mailbox": "V10:3"])
+        let missingMailbox = await failure(of: "mail_messages_search", ["mailbox": "V10:99"])
+        XCTAssertNotNil(hiddenMailbox)
+        XCTAssertEqual(hiddenMailbox, missingMailbox)
+
+        let hiddenMessage = await failure(of: "mail_messages_read", ["id": "V10:3:5"])
+        let missingMessage = await failure(of: "mail_messages_read", ["id": "V10:1:999"])
+        XCTAssertNotNil(hiddenMessage)
+        XCTAssertEqual(hiddenMessage, missingMessage)
+    }
+
+    /// The text of the error that a tool call throws, or `nil` when it succeeds.
+    private func failure(of tool: String, _ arguments: [String: Value] = [:]) async -> String? {
+        do {
+            _ = try await call(tool, arguments)
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    func testReadingAMessageInASharedAccountWorksWhileAnotherAccountIsExcluded() async throws {
+        try fixture.addSecondAccount()
+        try fixture.writeMessage(
+            rowID: 1,
+            mime: """
+                Message-ID: <message-1@example.com>
+                From: alice@example.com
+                Subject: Quarterly budget
+                MIME-Version: 1.0
+                Content-Type: text/plain; charset=utf-8
+
+                The draft budget is attached.
+                """
+        )
+        shareOnly(
+            [MailFixture.accountID],
+            allAccountIDs: [MailFixture.accountID, MailFixture.secondAccountID]
+        )
+
+        let result = try await call("mail_messages_read", ["id": "V10:1:1"])
+        XCTAssertEqual(result.objectValue?["@id"], "V10:1:1")
+        XCTAssertEqual(result.objectValue?["text"], "The draft budget is attached.")
+    }
+
+    func testPagingUnderASelectionReturnsOnlySharedMessagesInOrder() async throws {
+        try fixture.addSecondAccount()
+        shareOnly(
+            [MailFixture.accountID],
+            allAccountIDs: [MailFixture.accountID, MailFixture.secondAccountID]
+        )
+
+        var pages: [[Int64]] = []
+        var cursor: Value?
+        repeat {
+            var arguments: [String: Value] = ["limit": 1]
+            if let cursor { arguments["cursor"] = cursor }
+            let page = try await call("mail_messages_search", arguments)
+            pages.append(rowIDs(page))
+            cursor = page.objectValue?["nextCursor"]?.stringValue.map(Value.string)
+        } while cursor != nil && pages.count < 10
+
+        XCTAssertEqual(pages, [[3], [2], [1], [4]])
+        XCTAssertNil(cursor, "The last page ends with no cursor.")
+    }
+
+    func testReadingFailsWhenNoAccountsAreShared() async throws {
+        shareOnly([], allAccountIDs: [MailFixture.accountID])
+        do {
+            _ = try await call("mail_messages_read", ["id": "V10:1:1"])
+            XCTFail("A read must fail when no account is shared.")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("No Mail accounts are shared"))
+        }
+    }
+
+    func testSharingNoAccountsExplainsWhy() async throws {
+        shareOnly([], allAccountIDs: [MailFixture.accountID])
+        for tool in ["mail_mailboxes_list", "mail_messages_search"] {
+            do {
+                _ = try await call(tool)
+                XCTFail("\(tool) must fail when no account is shared.")
+            } catch {
+                XCTAssertTrue(String(describing: error).contains("No Mail accounts are shared with iMCP"), tool)
+            }
+        }
+    }
+
+    func testAccountSummariesListEveryAccount() async throws {
+        try fixture.addSecondAccount()
+        let list = try await service.accountSummaries()
+        XCTAssertEqual(
+            list,
+            MailAccountList(
+                accounts: [
+                    MailAccountSummary(id: MailFixture.accountID, description: nil, email: "alice@example.com"),
+                    MailAccountSummary(id: MailFixture.secondAccountID, description: nil, email: nil),
+                ],
+                details: .notAllowed
+            )
+        )
+    }
+
+    /// Writes an `Accounts4.sqlite` that gives the fixture's account the description `Work`
+    /// and the username `username`, and stores the bookmark. Leaves the switch as it is.
+    private func grantAccountsFolder(username: String = "alice@work.example") throws {
+        let accountsDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: accountsDirectory) }
+
+        let databaseURL = accountsDirectory.appendingPathComponent("Accounts4.sqlite")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(databaseURL.path, &db), SQLITE_OK)
+        let sql = """
+            CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZIDENTIFIER VARCHAR, ZACCOUNTDESCRIPTION VARCHAR, ZPARENTACCOUNT INTEGER, ZUSERNAME VARCHAR);
+            INSERT INTO ZACCOUNT (Z_PK, ZIDENTIFIER, ZACCOUNTDESCRIPTION, ZPARENTACCOUNT, ZUSERNAME) VALUES (1, '\(MailFixture.accountID)', 'Work', NULL, '\(username)');
+            """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let bookmark = try accountsDirectory.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        defaults.set(bookmark, forKey: MailAccountDetailsAccess.bookmarkKey)
+    }
+
+    func testMailboxesListUsesAccountInfoOnlyWhileAllowed() async throws {
+        try grantAccountsFolder()
+        defaults.set(true, forKey: MailAccountDetailsAccess.detailsAllowedKey)
+
+        func firstAccount() async throws -> [String: Value] {
+            let result = try await call("mail_mailboxes_list")
+            let mailboxes = try XCTUnwrap(result.objectValue?["itemListElement"]?.arrayValue)
+            return try XCTUnwrap(mailboxes.first?.objectValue?["account"]?.objectValue)
+        }
+
+        let allowed = try await firstAccount()
+        XCTAssertEqual(allowed["description"], "Work")
+        XCTAssertEqual(allowed["email"], "alice@work.example")
+
+        defaults.set(false, forKey: MailAccountDetailsAccess.detailsAllowedKey)
+        let notAllowed = try await firstAccount()
+        XCTAssertNil(notAllowed["description"], "A description must not reach clients while the switch is off.")
+        XCTAssertEqual(notAllowed["email"], "alice@example.com")
+        XCTAssertEqual(notAllowed["@id"], .string(MailFixture.accountID))
+    }
+
+    func testEmailChangesFromAccountDetailsReadRegardlessOfTheSwitch() async throws {
+        try grantAccountsFolder()
+        defaults.set(false, forKey: MailAccountDetailsAccess.detailsAllowedKey)
+        let changes = try await service.emailChangesFromAccountDetails()
+        XCTAssertEqual(
+            changes,
+            [
+                MailAccountEmailChange(
+                    accountID: MailFixture.accountID,
+                    name: "Work",
+                    current: "alice@example.com",
+                    new: "alice@work.example"
+                )
+            ]
+        )
+    }
+
+    func testEmailChangesFromAccountDetailsFailWhenTheDatabaseCannotBeRead() async throws {
+        let emptyDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: emptyDirectory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: emptyDirectory) }
+        let bookmark = try emptyDirectory.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        defaults.set(bookmark, forKey: MailAccountDetailsAccess.bookmarkKey)
+
+        do {
+            _ = try await service.emailChangesFromAccountDetails()
+            XCTFail("An unreadable accounts database must not look like no changes.")
+        } catch {
+            XCTAssertEqual(error as? MailError, .accountDetailsUnreadable)
+        }
+    }
+
+    func testSetupWarnsAboutAddressChangesAndTurnsAccountInfoOnWhenConfirmed() async throws {
+        try grantAccountsFolder()
+        var asked: [MailAccountEmailChange] = []
+        await service.allowAccountDetails { changes in
+            asked = changes
+            return true
+        }
+        XCTAssertEqual(asked.map(\.new), ["alice@work.example"])
+        XCTAssertTrue(service.accountDetailsAccess.areDetailsAllowed)
+    }
+
+    func testSetupLeavesAccountInfoOffWhenTheWarningIsCanceled() async throws {
+        try grantAccountsFolder()
+        await service.allowAccountDetails { _ in false }
+        XCTAssertFalse(service.accountDetailsAccess.areDetailsAllowed)
+    }
+
+    func testSetupTurnsAccountInfoOnWithoutAskingWhenNothingChanges() async throws {
+        try grantAccountsFolder(username: "alice@example.com")
+        await service.allowAccountDetails { _ in
+            XCTFail("An unchanged address needs no warning.")
+            return false
+        }
+        XCTAssertTrue(service.accountDetailsAccess.areDetailsAllowed)
+    }
+
+    func testSetupLeavesAccountInfoOffWhenTheDatabaseCannotBeRead() async throws {
+        let emptyDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: emptyDirectory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: emptyDirectory) }
+        defaults.set(
+            try emptyDirectory.bookmarkData(
+                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            ),
+            forKey: MailAccountDetailsAccess.bookmarkKey
+        )
+        await service.allowAccountDetails { _ in
+            XCTFail("There is nothing to confirm.")
+            return true
+        }
+        XCTAssertFalse(service.accountDetailsAccess.areDetailsAllowed)
+    }
+
+    func testAccountSummariesUseAccountInfoOnlyWhileAllowed() async throws {
+        try grantAccountsFolder()
+        defaults.set(true, forKey: MailAccountDetailsAccess.detailsAllowedKey)
+        let on = try await service.accountSummaries()
+        XCTAssertEqual(on.accounts.first?.email, "alice@work.example")
+        XCTAssertEqual(on.accounts.first?.description, "Work")
+
+        defaults.set(false, forKey: MailAccountDetailsAccess.detailsAllowedKey)
+        let off = try await service.accountSummaries()
+        XCTAssertEqual(off.accounts.first?.email, "alice@example.com")
+        XCTAssertNil(off.accounts.first?.description)
+        XCTAssertEqual(off.details, .notAllowed)
     }
 
     func testSearchReturnsNewestFirstWithUnixEpochDates() async throws {
@@ -430,6 +714,23 @@ private final class MailFixture {
     deinit {
         sqlite3_close(writer)
         try? FileManager.default.removeItem(at: root)
+    }
+
+    static let secondAccountID = "11111111-2222-4333-8444-555555555555"
+
+    /// Adds a second account with one mailbox, row 3, that holds message 5.
+    func addSecondAccount() throws {
+        try execute("INSERT INTO mailboxes VALUES (3, 'imap://\(Self.secondAccountID)/INBOX');")
+        try insert(
+            Row(
+                rowID: 5,
+                mailbox: 3,
+                subject: "Second account",
+                sender: "dave@example.com",
+                date: Self.date("2026-01-17T09:00:00Z"),
+                isRead: false
+            )
+        )
     }
 
     /// Adds a message through the writer connection, with its own subject and address rows.
