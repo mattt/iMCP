@@ -469,6 +469,40 @@ the message file keeps the text, and each of those attachments has
 `isStoredSeparately` set to `true`.
 Body search is not available, and these tools do not download messages.
 
+#### Choosing Mail accounts
+
+By default, the Mail tools read every account in Mail, including On My Mac
+and accounts added later.
+To leave some out, turn off their switches in Settings > Mail, under Accounts.
+Turn off "Show new accounts automatically"
+to keep accounts that you add later out until you turn them on.
+Mailbox lists and searches leave out the accounts that are off,
+and a search or read in one of them returns the same error as for a mailbox or message that doesn't exist.
+Mailboxes that Mail doesn't tie to an account follow "Show new accounts automatically".
+If you turn off every account, the tools share no mail and say so;
+they never go back to sharing every account.
+
+Each account is listed by its identifier, the UUID that Mail uses for it,
+and by the email address that `mail_mailboxes_list` reports in `account.email`.
+macOS keeps more about your accounts, such as the descriptions that you gave them
+and their email addresses, in `~/Library/Accounts`, outside Mail's folder.
+When you first turn on Mail, iMCP also asks for that folder;
+if you allow it, iMCP turns on "Fetch additional account info from ~/Library/Accounts".
+While that switch is on, Settings shows each account's description,
+`mail_mailboxes_list` includes `account.description`,
+and `account.email` comes from `~/Library/Accounts` when it has an address there,
+or else from Mail's account map, as when the switch is off.
+While it's off, iMCP doesn't read `~/Library/Accounts`.
+Whenever turning the switch on would change an address that clients already see,
+including when you set up Mail again,
+iMCP lists the changes and asks before turning it on.
+A first setup with no earlier addresses doesn't ask.
+Turning the switch off keeps the grant, so turning it on again doesn't ask again.
+If you set up Mail before this setting existed,
+Settings marks Mail as New and explains the setting
+until you turn it on or click Dismiss.
+iMCP reads `Accounts4.sqlite` without changing it.
+
 ### Connect to Claude Desktop
 
 If you don't have Claude Desktop installed,

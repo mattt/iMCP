@@ -9,6 +9,9 @@ struct SettingsView: View {
     // Settings reopens to the pane that was open last.
     @AppStorage("settingsPane") private var pane = SettingsPane.general
 
+    /// Whether to mark Mail as New, because the account info switch hasn't been offered.
+    @State private var offersMailAccountDetails = false
+
     var body: some View {
         let configs = serverController.computedServiceConfigs
         let selection = selection(in: configs)
@@ -36,6 +39,7 @@ struct SettingsView: View {
                             ServiceIcon(config: config, isOn: config.binding.wrappedValue)
                         }
                         .accessibilityValue(config.binding.wrappedValue ? "On" : "Off")
+                        .badge(config.service is MailService && offersMailAccountDetails ? Text("New") : nil)
                         .tag(SettingsPane.service(config.id))
                     }
                 }
@@ -65,6 +69,26 @@ struct SettingsView: View {
         // Each pane's form scrolls.
         .frame(width: 715)
         .frame(minHeight: 560, idealHeight: 560, maxHeight: .infinity)
+        .task(id: configs.first { $0.service is MailService }?.binding.wrappedValue) {
+            await updateMailAccountDetailsOffer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mailAccountDetailsOfferChanged)) { _ in
+            Task { await updateMailAccountDetailsOffer() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mailFolderAccessGranted)) { _ in
+            Task { await updateMailAccountDetailsOffer() }
+        }
+    }
+
+    private func updateMailAccountDetailsOffer() async {
+        let isMailOn =
+            serverController.computedServiceConfigs
+            .first { $0.service is MailService }?.binding.wrappedValue ?? false
+        let isMailReadable = await MailService.shared.isActivated
+        offersMailAccountDetails = MailService.shared.accountDetailsAccess.shouldOffer(
+            isMailOn: isMailOn,
+            isMailReadable: isMailReadable
+        )
     }
 
     /// The stored pane, or General if the stored pane is for a service that this build doesn't include.
