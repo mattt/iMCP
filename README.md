@@ -1207,6 +1207,11 @@ so a recorded connection stays secret even if the key or code is found later.
 The pairing connection uses a key derived from the code with PBKDF2,
 which makes each guess slow for a process
 that advertises itself as the helper while you pair.
+On macOS 26 and later, iMCP also seals the key that it sends when it pairs
+to a one-time public key from the helper, with X-Wing HPKE,
+so someone who records the pairing must break both X25519 and ML-KEM-768 to read the key.
+On those versions of macOS, iMCP and a helper pair only if both seal the key;
+if one of them is older, rebuild the helper with `Scripts/install-helper.sh`, then pair again.
 If you built the helper with an earlier version of iMCP,
 quit it and rebuild it with `Scripts/install-helper.sh`;
 iMCP refuses a helper that doesn't declare the current protocol version.
