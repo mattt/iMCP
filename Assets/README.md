@@ -54,6 +54,7 @@ and `menu-all-services` shows it with every service on.
 The panel's window belongs to its menu bar icon,
 so the mode shows the panel's view in a borderless window of its own,
 with rounded corners and the size of the view.
+The Settings images scroll the sidebar to the selected service.
 The images include Weather, as a Release build does,
 although a Debug build leaves Weather out of the app's own services.
 The script exits with a failure status if an image is missing.
@@ -80,3 +81,5 @@ Put any new data in `Fixtures.swift`.
 A Settings view gets its data from `SettingsModel`,
 and the menu bar panel from `MenuModel`.
 `FixtureSettings` implements both with the fixtures.
+To change a window after it lays out, such as to scroll it,
+give the capture a `prepare` closure.

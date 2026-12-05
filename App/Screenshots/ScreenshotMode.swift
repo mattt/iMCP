@@ -41,6 +41,8 @@
         /// A window to capture, and the name of its images without the appearance.
         struct Capture {
             let name: String
+            /// Changes the window after it lays out, such as to scroll to what the image must show.
+            var prepare: (@MainActor (NSWindow) -> Void)? = nil
             let makeWindow: @MainActor (FixtureSettings) -> NSWindow
         }
 
@@ -77,6 +79,9 @@
         /// How long a window gets to lay out and to finish its animations,
         /// and for the dialogs' Allow button to turn on.
         private static let settleTime: Duration = .seconds(1.5)
+
+        /// How long a window gets to finish the changes of a capture's `prepare`.
+        private static let prepareTime: Duration = .seconds(0.5)
 
         /// How long the whole run can take before it fails.
         private static let timeout: TimeInterval = 180
@@ -155,6 +160,10 @@
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             try await Task.sleep(for: settleTime)
+            if let prepare = capture.prepare {
+                prepare(window)
+                try await Task.sleep(for: prepareTime)
+            }
             if !window.isKeyWindow {
                 printWarning("\(url.lastPathComponent): The window isn't active, so its controls look inactive.")
             }
@@ -183,7 +192,7 @@
         /// so this mode hosts the same view in a window of its own,
         /// with the title that the scene takes from the pane.
         private static func settings(_ name: String, pane: SettingsPane, title: String) -> Capture {
-            Capture(name: name) { model in
+            Capture(name: name, prepare: scrollSidebarToSelection) { model in
                 model.defaults.register(defaults: ["settingsPane": pane.rawValue])
                 let view = SettingsView(model: model, isMenuBarExtraInserted: true)
                     .defaultAppStorage(model.defaults)
@@ -196,6 +205,30 @@
                 window.isReleasedWhenClosed = false
                 return window
             }
+        }
+
+        /// Scrolls the Settings sidebar so that the selected pane shows,
+        /// with the rows after it, when the pane is low in the list.
+        private static func scrollSidebarToSelection(_ window: NSWindow) {
+            guard let contentView = window.contentView,
+                let sidebar = tableView(in: contentView, where: { $0.selectedRow >= 0 })
+            else {
+                printWarning("\(window.title): Can't find the sidebar's selected row.")
+                return
+            }
+            sidebar.scrollRowToVisible(min(sidebar.selectedRow + 2, sidebar.numberOfRows - 1))
+        }
+
+        private static func tableView(in view: NSView, where predicate: (NSTableView) -> Bool) -> NSTableView? {
+            if let tableView = view as? NSTableView, predicate(tableView) {
+                return tableView
+            }
+            for subview in view.subviews {
+                if let tableView = tableView(in: subview, where: predicate) {
+                    return tableView
+                }
+            }
+            return nil
         }
 
         /// The menu bar panel, which the app's `MenuBarExtra` scene shows under its menu bar icon,
