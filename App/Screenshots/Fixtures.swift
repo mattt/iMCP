@@ -309,6 +309,25 @@
         var initiallyExpandedCalendarAccounts: Set<String> { ["iCloud"] }
     }
 
+    // MARK: - Menu
+
+    extension FixtureSettings: MenuModel {
+        /// No tool titles, because reading a service's tools creates the service.
+        /// The screenshots don't show help tags.
+        func toolSummary(for config: ServiceConfig) -> String { "" }
+
+        func setEnabled(_ enabled: Bool) async {}
+
+        func updateServiceBindings() async {}
+    }
+
+    /// An updater that can check for updates and never does.
+    struct FixtureUpdater: UpdateChecker {
+        var canCheckForUpdates: Bool { true }
+
+        func checkForUpdates() {}
+    }
+
     extension CalendarAccount.Calendar {
         fileprivate init(id: String, title: String, color: NSColor) {
             self.init(id: id, title: title, color: color.usingColorSpace(.sRGB)?.cgColor)
