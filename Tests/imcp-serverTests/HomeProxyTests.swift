@@ -170,6 +170,217 @@ final class HomeHelperPairingTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    func testSealedKeyOpensOnlyWithTheSameLabelAndExportedSecret() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("X-Wing needs macOS 26.") }
+        let key = Self.bytes(HomeHelperPairing.generateKey())
+        let exported = Data((0 ..< 32).map { UInt8($0) })
+        let info = HomeHelperPairing.sealingInfo(exportedSecret: exported)
+        let oneTimeKey = try HomeHelperPairing.OneTimeKey()
+        let sealed = try HomeHelperPairing.seal(key, to: oneTimeKey.publicKey, info: info)
+        XCTAssertEqual(oneTimeKey.publicKey.count, 1216)
+        XCTAssertEqual(sealed.encapsulatedKey.count, 1120)
+        // The ciphertext is the 32-byte key and the 16-byte AES-GCM tag.
+        XCTAssertEqual(sealed.ciphertext.count, 48)
+        XCTAssertNotEqual(Data(sealed.ciphertext.prefix(32)), key)
+        XCTAssertEqual(try oneTimeKey.open(sealed, info: info), key)
+
+        // A secret from another TLS connection doesn't open the key.
+        var otherExported = exported
+        otherExported[otherExported.startIndex] ^= 1
+        XCTAssertThrowsError(
+            try oneTimeKey.open(sealed, info: HomeHelperPairing.sealingInfo(exportedSecret: otherExported))
+        )
+        // Another label doesn't open it, with the same exported secret.
+        XCTAssertTrue(info.starts(with: Data("iMCP Helper pairing key v2".utf8)))
+        XCTAssertThrowsError(try oneTimeKey.open(sealed, info: Data("iMCP Helper pairing key v1".utf8) + exported))
+        XCTAssertThrowsError(try oneTimeKey.open(sealed, info: exported))
+        // Another key pair doesn't open it.
+        XCTAssertThrowsError(try HomeHelperPairing.OneTimeKey().open(sealed, info: info))
+        // A changed ciphertext or encapsulated key doesn't open.
+        var ciphertext = sealed.ciphertext
+        ciphertext[ciphertext.startIndex] ^= 1
+        XCTAssertThrowsError(
+            try oneTimeKey.open(.init(encapsulatedKey: sealed.encapsulatedKey, ciphertext: ciphertext), info: info)
+        )
+        var encapsulatedKey = sealed.encapsulatedKey
+        encapsulatedKey[encapsulatedKey.startIndex] ^= 1
+        XCTAssertThrowsError(
+            try oneTimeKey.open(.init(encapsulatedKey: encapsulatedKey, ciphertext: sealed.ciphertext), info: info)
+        )
+    }
+
+    func testChoosesTheSealedExchangeFromMacOS26() {
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(HomeHelperPairing.Exchange.current, .sealed)
+        } else {
+            XCTAssertEqual(HomeHelperPairing.Exchange.current, .plain)
+        }
+        XCTAssertEqual(HomeHelperPairing.Exchange.plain.rawValue, 1)
+        XCTAssertEqual(HomeHelperPairing.Exchange.sealed.rawValue, 2)
+    }
+
+    func testBothEndsOfAConnectionDeriveTheSameSealingInfo() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("X-Wing needs macOS 26.") }
+        let code = try HomeHelperPairing.generateCode()
+        let helperStore = MemoryKeyStore()
+        let server = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(code),
+            exchange: .sealed,
+            storeKey: { key, _ in try helperStore.save(key) }
+        )
+        let port = try await server.start()
+        let parameters = try HomeHelperPairing.pairingParameters(code: code)
+        let (first, firstConnection) = try await connectClientAndConnection(port: port, parameters: parameters)
+        let (second, secondConnection) = try await connectClientAndConnection(port: port, parameters: parameters)
+        let firstInfo = try HomeHelperPairing.sealingInfo(for: firstConnection)
+        let secondInfo = try HomeHelperPairing.sealingInfo(for: secondConnection)
+        XCTAssertEqual(firstInfo.count, "iMCP Helper pairing key v2".utf8.count + 32)
+        XCTAssertEqual(firstInfo, try HomeHelperPairing.sealingInfo(for: firstConnection))
+        XCTAssertNotEqual(firstInfo, secondInfo)
+
+        // A key sealed for one connection doesn't open on another, even with that connection's public key.
+        let begin = HomeHelperPairing.Begin.request(.init(version: HomeHelperPairing.Exchange.sealed.rawValue))
+        let key = Self.bytes(HomeHelperPairing.generateKey())
+        let secondPublicKey = try await second.send(begin).value.publicKey
+        let misdirected = try HomeHelperPairing.seal(key, to: secondPublicKey, info: firstInfo)
+        do {
+            _ = try await second.send(HomeHelperPairing.Pair.request(.init(sealedKey: misdirected))).value
+            XCTFail("A key sealed for another connection must not open.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
+            XCTAssertTrue(message.contains("couldn't open"), message)
+        }
+        XCTAssertNil(try helperStore.read())
+        // The key pair opened one request, so the same connection must begin again.
+        let replayed = try HomeHelperPairing.seal(key, to: secondPublicKey, info: secondInfo)
+        do {
+            _ = try await second.send(HomeHelperPairing.Pair.request(.init(sealedKey: replayed))).value
+            XCTFail("A one-time key pair must open only one request.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, _) {}
+        XCTAssertNil(try helperStore.read())
+
+        // The helper opens a key sealed with the info of the connection that carries it.
+        let firstPublicKey = try await first.send(begin).value.publicKey
+        XCTAssertNotEqual(firstPublicKey, secondPublicKey)
+        let sealed = try HomeHelperPairing.seal(key, to: firstPublicKey, info: firstInfo)
+        _ = try await first.send(HomeHelperPairing.Pair.request(.init(sealedKey: sealed))).value
+        XCTAssertEqual(try helperStore.read().map(Self.bytes), key)
+        await first.disconnect()
+        await second.disconnect()
+        withExtendedLifetime(server) {}
+    }
+
+    func testPairsWithThePlainExchangeBeforeMacOS26() async throws {
+        let code = try HomeHelperPairing.generateCode()
+        let helperStore = MemoryKeyStore()
+        let server = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(code),
+            exchange: .plain,
+            storeKey: { key, _ in try helperStore.save(key) }
+        )
+        let port = try await server.start()
+        let store = MemoryKeyStore()
+        let key = HomeHelperPairing.generateKey()
+        try await HomeService(keyStore: store, pendingKeyStore: MemoryKeyStore(), exchange: .plain).connect(
+            to: .hostPort(host: .ipv4(.loopback), port: port),
+            parameters: HomeHelperPairing.pairingParameters(code: code),
+            deadline: .now + .seconds(10),
+            purpose: .pair(key)
+        )
+        XCTAssertEqual(try store.read().map(Self.bytes), Self.bytes(key))
+        XCTAssertEqual(try helperStore.read().map(Self.bytes), Self.bytes(key))
+        withExtendedLifetime(server) {}
+    }
+
+    func testDoesNotSendAPlainKeyToAHelperWithTheOlderPairing() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("X-Wing needs macOS 26.") }
+        let code = try HomeHelperPairing.generateCode()
+        let helperStore = MemoryKeyStore()
+        // A helper from before the sealed exchange has only the plain `imcp/pair` request.
+        let server = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(code),
+            exchange: .plain,
+            storeKey: { key, _ in try helperStore.save(key) }
+        )
+        let port = try await server.start()
+        let store = MemoryKeyStore()
+        let pending = MemoryKeyStore()
+        do {
+            try await HomeService(keyStore: store, pendingKeyStore: pending, exchange: .sealed).connect(
+                to: .hostPort(host: .ipv4(.loopback), port: port),
+                parameters: HomeHelperPairing.pairingParameters(code: code),
+                deadline: .now + .seconds(10),
+                purpose: .pair(HomeHelperPairing.generateKey())
+            )
+            XCTFail("iMCP must not pair with a helper that can't open a sealed key.")
+        } catch let error as HomeError {
+            XCTAssertTrue(error.localizedDescription.contains("older version of pairing"), "\(error)")
+            XCTAssertTrue(error.localizedDescription.contains("pair again"), "\(error)")
+        }
+        // iMCP sent no key, so neither app keeps one.
+        XCTAssertNil(try store.read())
+        XCTAssertNil(try pending.read())
+        XCTAssertNil(try helperStore.read())
+        withExtendedLifetime(server) {}
+    }
+
+    func testRefusesAPlainKeyFromAnAppWithTheOlderPairing() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("X-Wing needs macOS 26.") }
+        let code = try HomeHelperPairing.generateCode()
+        let events = EventRecorder()
+        let helperStore = MemoryKeyStore()
+        let server = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(code),
+            exchange: .sealed,
+            storeKey: { key, _ in try helperStore.save(key) },
+            onEvent: { await events.record($0) }
+        )
+        let port = try await server.start()
+        let store = MemoryKeyStore()
+        let pending = MemoryKeyStore()
+        // An app from before the sealed exchange sends the key as plain JSON.
+        do {
+            try await HomeService(keyStore: store, pendingKeyStore: pending, exchange: .plain).connect(
+                to: .hostPort(host: .ipv4(.loopback), port: port),
+                parameters: HomeHelperPairing.pairingParameters(code: code),
+                deadline: .now + .seconds(10),
+                purpose: .pair(HomeHelperPairing.generateKey())
+            )
+            XCTFail("The helper must refuse a key that wasn't sealed.")
+        } catch let error as HomeError {
+            XCTAssertTrue(error.localizedDescription.contains("different versions of pairing"), "\(error)")
+            XCTAssertTrue(error.localizedDescription.contains("pair again"), "\(error)")
+        }
+        XCTAssertNil(try store.read())
+        XCTAssertNil(try pending.read())
+        XCTAssertNil(try helperStore.read())
+
+        // The helper also refuses another version of the sealed exchange, and a request with both forms of the key.
+        let client = try await connectClient(port: port, parameters: HomeHelperPairing.pairingParameters(code: code))
+        do {
+            _ = try await client.send(HomeHelperPairing.Begin.request(.init(version: 3))).value
+            XCTFail("The helper must refuse a version that it doesn't use.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, let message) {
+            XCTAssertTrue(message.contains("different versions of pairing"), message)
+        }
+        let both = HomeHelperPairing.Pair.Parameters(
+            key: Data(count: 32),
+            sealedKey: .init(encapsulatedKey: Data(count: 1120), ciphertext: Data(count: 48))
+        )
+        do {
+            _ = try await client.send(HomeHelperPairing.Pair.request(both)).value
+            XCTFail("The helper must refuse a request that carries a plain key.")
+        } catch MCPError.serverError(HomeHelperPairing.refusalCode, _) {}
+        await client.disconnect()
+        XCTAssertNil(try helperStore.read())
+        let reported = await events.count
+        XCTAssertEqual(reported, 0)
+        withExtendedLifetime(server) {}
+    }
+
     func testReplacesTheCodeAfterFiveFailedHandshakes() async throws {
         let code = try HomeHelperPairing.generateCode()
         let events = EventRecorder()
@@ -326,6 +537,7 @@ final class HomeHelperPairingTests: XCTestCase {
         let server = HelperServer(
             backend: StaticHomeBackend(),
             credential: .code(code),
+            exchange: .plain,
             storeKey: { _, _ in await gate.pass() },
             onEvent: { await events.record($0) }
         )
@@ -701,6 +913,13 @@ final class HomeHelperPairingTests: XCTestCase {
     }
 
     private func connectClient(port: NWEndpoint.Port, parameters: NWParameters) async throws -> MCP.Client {
+        try await connectClientAndConnection(port: port, parameters: parameters).0
+    }
+
+    private func connectClientAndConnection(
+        port: NWEndpoint.Port,
+        parameters: NWParameters
+    ) async throws -> (MCP.Client, NWConnection) {
         let connection = NWConnection(host: .ipv4(.loopback), port: port, using: parameters)
         let client = MCP.Client(name: "iMCP", version: "1")
         let result = try await client.connect(
@@ -711,7 +930,7 @@ final class HomeHelperPairingTests: XCTestCase {
             )
         )
         XCTAssertEqual(result.serverInfo.name, "iMCP Helper")
-        return client
+        return (client, connection)
     }
 
     private func waitUntilReady(_ connection: NWConnection) async throws {
