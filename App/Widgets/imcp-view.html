@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iMCP</title>
+<style>
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+html, body { margin: 0; padding: 0; background: transparent; }
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-sans, system-ui), sans-serif;
+  -webkit-font-smoothing: antialiased;
+  --bg: var(--color-background-primary, light-dark(#ffffff, #1c1c1e));
+  --grouped: light-dark(#f2f2f7, #000000);
+  --cell: light-dark(#ffffff, #1c1c1e);
+  --label: light-dark(#000000, #ffffff);
+  --ink: light-dark(#3a3a3c, #e5e5ea);
+  --text2: light-dark(rgba(60,60,67,.6), rgba(235,235,245,.6));
+  --text3: light-dark(rgba(60,60,67,.3), rgba(235,235,245,.3));
+  --line: light-dark(rgba(60,60,67,.18), rgba(84,84,88,.6));
+  --sep: light-dark(rgba(60,60,67,.12), rgba(84,84,88,.45));
+  --code-bg: light-dark(rgba(0,0,0,.045), rgba(255,255,255,.07));
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --blue: light-dark(#007aff, #0a84ff);
+  --red: light-dark(#ff3b30, #ff453a);
+  --yellow: #ffd60a;
+  --yellow-deep: #ffbf00;
+  color: var(--label);
+}
+.card { position: relative; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 18px; }
+.empty { padding: 18px; font-size: 13px; color: var(--text2); text-align: center; }
+.more {
+  display: block; width: 100%; margin: 0; padding: 10px 0 12px; font: inherit; font-size: 13px; font-weight: 600;
+  background: none; border: 0; border-top: .5px solid var(--sep); cursor: pointer; color: var(--blue);
+}
+
+/* ——— Notes ——— */
+.note { color: var(--ink); }
+.note .band { height: 22px; background: linear-gradient(180deg, var(--yellow), var(--yellow-deep)); }
+.note .perf {
+  height: 6px; background-image: radial-gradient(circle, var(--line) 1.1px, transparent 1.5px);
+  background-size: 7px 6px; background-position: 3px 1px; background-repeat: repeat-x;
+}
+.note .sheet { padding: 16px 24px 4px; }
+.note .title { font-size: 26px; line-height: 1.18; font-weight: 700; letter-spacing: -.015em; margin: 0 0 14px; overflow-wrap: anywhere; }
+.note .clip { position: relative; }
+.note[data-long]:not([data-expanded]) .clip { max-height: 340px; overflow: hidden; }
+.note[data-long]:not([data-expanded]) .clip::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 84px;
+  background: linear-gradient(180deg, transparent, var(--bg)); pointer-events: none;
+}
+.note .body { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.note .body p { margin: 0; min-height: 1em; }
+.note .body .gap { height: .6em; }
+.note .body h2 { font-size: 20px; line-height: 1.25; margin: 10px 0 2px; }
+.note .body h3 { font-size: 15px; margin: 10px 0 2px; }
+.note .body ul, .note .body ol { margin: 0; padding-left: 26px; }
+.note .body li { padding-left: 4px; }
+.note .body li + li { margin-top: 2px; }
+.note .body ul.dashed { list-style: none; }
+.note .body ul.dashed > li::before { content: "–"; margin-left: -18px; margin-right: 8px; }
+.note .body ul.checks { list-style: none; padding-left: 0; }
+.note .check { display: flex; gap: 10px; align-items: flex-start; }
+.note .circle {
+  flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%;
+  border: 1.5px solid var(--text3); display: inline-flex; align-items: center; justify-content: center;
+}
+.note .check.done .circle { background: var(--yellow-deep); border-color: var(--yellow-deep); }
+.note .check.done .text { color: var(--text2); }
+.note .body blockquote { margin: 0; border-left: 3px solid var(--line); padding-left: 10px; color: var(--text2); }
+.note .body pre { margin: 4px 0; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; background: var(--code-bg); border-radius: 8px; padding: 8px 10px; }
+.note .body code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); border-radius: 4px; padding: 0 3px; }
+.note .body mark { background: light-dark(rgba(255,214,10,.45), rgba(255,214,10,.35)); color: inherit; border-radius: 3px; }
+.note .body .link { text-decoration: underline; text-decoration-color: var(--text3); text-underline-offset: 2px; }
+.note .body .attachment { color: var(--text2); font-style: italic; }
+.note .body table { border-collapse: collapse; margin: 6px 0; font-size: 14px; width: 100%; }
+.note .body th, .note .body td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.note .body th { background: var(--grouped); font-weight: 600; }
+.note .notemore { display: none; margin: 6px 0 0; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 600; color: light-dark(#7a5900, #ffd60a); background: none; border: 0; cursor: pointer; }
+.note[data-long] .notemore { display: block; }
+.note .foot { display: flex; align-items: center; gap: 7px; padding: 10px 24px 16px; font-size: 13.5px; color: var(--text2); }
+.note .foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ——— Calendar ——— */
+.cal .day { padding: 12px 16px 4px; }
+.cal .day + .day { border-top: .5px solid var(--sep); }
+.cal .dayhead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.cal .dayname { font-size: 15px; font-weight: 700; }
+.cal .day.today .dayname { color: var(--red); }
+.cal .daydate { font-size: 13px; color: var(--text2); }
+.cal .event { display: grid; grid-template-columns: 62px 4px 1fr; gap: 10px; padding: 7px 0; align-items: stretch; }
+.cal .event + .event { border-top: .5px solid var(--sep); }
+.cal .times { font-size: 12px; line-height: 1.35; text-align: right; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.cal .times .end { color: var(--text2); }
+.cal .bar { border-radius: 2px; background: var(--c); }
+.cal .what { min-width: 0; }
+.cal .etitle { font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.cal .canceled .etitle { text-decoration: line-through; color: var(--text2); }
+.cal .sub { font-size: 12px; color: var(--text2); line-height: 1.35; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal .allday .times { color: var(--text2); }
+.cal .alldaybox { background: color-mix(in srgb, var(--c) 16%, transparent); border-radius: 6px; padding: 5px 8px; }
+.cal[data-long]:not([data-expanded]) .day.extra { display: none; }
+
+/* ——— Contacts ——— */
+.contacts { background: var(--grouped); }
+.contact { padding: 18px 16px 16px; }
+.contact + .contact { border-top: .5px solid var(--sep); }
+.contact .head { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 14px; }
+.avatar {
+  width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, #a5abb8, #848993); color: #fff; font-size: 30px; font-weight: 500; letter-spacing: .02em;
+}
+.contact .name { font-size: 22px; font-weight: 700; margin-top: 10px; letter-spacing: -.01em; }
+.contact .role { font-size: 13px; color: var(--text2); margin-top: 2px; }
+.group { background: var(--cell); border-radius: 10px; overflow: hidden; }
+.group + .group { margin-top: 10px; }
+.field { padding: 8px 14px; }
+.field + .field { border-top: .5px solid var(--sep); }
+.field .flabel { font-size: 12px; color: var(--text2); }
+.field .fvalue { font-size: 15px; margin-top: 1px; overflow-wrap: anywhere; white-space: pre-line; }
+.field .fvalue.action { color: var(--blue); }
+.rowlist .crow { display: flex; align-items: center; gap: 12px; padding: 9px 14px; background: var(--cell); }
+.rowlist .crow + .crow { border-top: .5px solid var(--sep); }
+.rowlist .avatar { width: 40px; height: 40px; font-size: 16px; flex: none; }
+.rowlist .cname { font-size: 15px; font-weight: 600; }
+.rowlist .cline { font-size: 12.5px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ——— Weather ——— */
+.wx { color: #fff; border: 0; background: var(--sky, linear-gradient(180deg, #4a90d9, #8cc3f2)); }
+.wx .now { text-align: center; padding: 18px 16px 14px; }
+.wx .temp { font-size: 64px; font-weight: 200; line-height: 1; letter-spacing: -.02em; }
+.wx .cond { font-size: 17px; font-weight: 600; margin-top: 4px; }
+.wx .hl { font-size: 15px; font-weight: 500; margin-top: 2px; opacity: .95; }
+.wx .panel { margin: 0 12px 12px; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.14); backdrop-filter: blur(20px); }
+.wx .ptitle { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; opacity: .7; padding-bottom: 7px; border-bottom: .5px solid rgba(255,255,255,.25); margin-bottom: 4px; }
+.wx .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; padding-top: 4px; }
+.wx .stat .k { font-size: 11px; opacity: .75; text-transform: uppercase; letter-spacing: .02em; }
+.wx .stat .v { font-size: 18px; font-weight: 500; margin-top: 2px; }
+.wx .hours { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-top: 4px; }
+.wx .hour { flex: 0 0 50px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.wx .hour .t { font-size: 12.5px; font-weight: 600; }
+.wx .icon { font-size: 22px; line-height: 1; }
+.wx .chance { font-size: 11px; font-weight: 600; color: #a8dcff; min-height: 13px; }
+.wx .hour .deg { font-size: 16px; font-weight: 500; }
+.wx .drow { display: grid; grid-template-columns: 52px 44px 38px 1fr 38px; align-items: center; gap: 6px; padding: 7px 0; }
+.wx .drow + .drow { border-top: .5px solid rgba(255,255,255,.22); }
+.wx .dname { font-size: 16px; font-weight: 600; }
+.wx .dicon { display: flex; flex-direction: column; align-items: center; }
+.wx .lo { font-size: 16px; font-weight: 500; opacity: .6; text-align: right; }
+.wx .hi { font-size: 16px; font-weight: 500; }
+.wx .range { position: relative; height: 5px; border-radius: 3px; background: rgba(0,0,0,.18); }
+.wx .range span { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, #8fd3ff, #ffd60a, #ff9f0a); }
+.wx .attrib { font-size: 10.5px; opacity: .7; text-align: center; padding: 0 0 10px; }
+/* ——— macOS lists (Mail, Messages, everything else) ——— */
+.mac { font-size: 13px; line-height: 1.35; }
+.mac .head { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px 8px; }
+.mac .htitle { font-size: 15px; font-weight: 700; }
+.mac .hsub { font-size: 12px; color: var(--text2); margin-left: auto; }
+.mac .rows { border-top: .5px solid var(--sep); }
+.mac .row { display: flex; gap: 10px; padding: 8px 16px 9px 10px; position: relative; }
+.mac .row + .row::before { content: ""; position: absolute; top: 0; left: var(--inset, 30px); right: 0; border-top: .5px solid var(--sep); }
+.mac .dotcol { flex: 0 0 10px; padding-top: 5px; }
+.mac .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); }
+.mac .main { flex: 1; min-width: 0; }
+.mac .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mac .who { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac .when { margin-left: auto; flex: none; font-size: 12px; color: var(--text2); }
+.mac .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mac .preview { color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 1px; }
+.mac .glyph { flex: none; width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 15px; background: var(--grouped); }
+.mac .ava { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, #a5abb8, #848993); color: #fff; font-size: 14px; font-weight: 500; }
+.mac[data-long]:not([data-expanded]) .row.extra { display: none; }
+
+/* Mail message */
+.mailmsg .mhead { display: flex; gap: 10px; padding: 14px 16px 10px; border-bottom: .5px solid var(--sep); }
+.mailmsg .msubject { font-weight: 700; margin-top: 1px; overflow-wrap: anywhere; }
+.mailmsg .mto { font-size: 12px; color: var(--text2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mailmsg .mbody { padding: 12px 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
+.mailmsg[data-long]:not([data-expanded]) .mbody { max-height: 300px; overflow: hidden; }
+.mailmsg[data-long]:not([data-expanded]) .mbody::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 70px; background: linear-gradient(180deg, transparent, var(--bg)); }
+.mailmsg .attach { padding: 0 16px 12px; font-size: 12px; color: var(--text2); }
+
+/* Messages conversation */
+.thread { padding: 10px 12px 12px; }
+.thread .to { text-align: center; font-size: 11.5px; color: var(--text2); padding: 2px 0 8px; }
+.thread .to b { color: var(--label); font-weight: 600; }
+.thread .stamp { text-align: center; font-size: 11px; color: var(--text2); margin: 10px 0 6px; }
+.thread .stamp b { font-weight: 600; }
+.thread .msg { display: flex; flex-direction: column; align-items: flex-start; margin-top: 2px; }
+.thread .msg.me { align-items: flex-end; }
+.thread .sender { font-size: 11px; color: var(--text2); margin: 6px 12px 1px; }
+.thread .bubble { max-width: 72%; padding: 6px 12px 7px; border-radius: 18px; font-size: 13px; line-height: 1.32; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: light-dark(#e9e9eb, #3b3b3d); color: var(--label); }
+.thread .me .bubble { background: #0a84ff; color: #fff; }
+.thread .status { font-size: 10.5px; color: var(--text2); margin: 2px 6px 0; }
+.thread .attachment { font-style: italic; opacity: .85; }
+
+/* Everything else: inset grouped list and info panel */
+.auto { background: var(--grouped); }
+.auto .ahead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.auto .atitle { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.auto .asub { font-size: 12px; color: var(--text2); }
+.auto .group { margin: 0 12px 12px; border-radius: 10px; border: .5px solid var(--sep); }
+.auto .kv { display: flex; gap: 12px; padding: 7px 12px; align-items: baseline; }
+.auto .kv + .kv { border-top: .5px solid var(--sep); }
+.auto .k { flex: 0 0 34%; color: var(--text2); overflow-wrap: anywhere; }
+.auto .v { flex: 1; text-align: right; overflow-wrap: anywhere; white-space: pre-line; }
+.auto .v.wrap { text-align: left; }
+.auto .grouplabel { font-size: 11px; font-weight: 600; color: var(--text2); text-transform: uppercase; letter-spacing: .02em; margin: 4px 24px 5px; }
+.auto .rows { border-top: none; margin: 0 12px 12px; border-radius: 10px; border: .5px solid var(--sep); background: var(--cell); }
+.auto .row { padding: 8px 12px; }
+.auto .row + .row::before { left: 50px; }
+.auto .row.noglyph + .row.noglyph::before { left: 12px; }
+.ok { width: 30px; height: 30px; border-radius: 50%; background: #34c759; display: flex; align-items: center; justify-content: center; flex: none; }
+.plain { margin: 0 12px 12px; padding: 10px 12px; border-radius: 10px; background: var(--cell); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ——— Maps ——— */
+.pinmap { position: relative; height: 150px; margin: 0 12px 10px; border-radius: 10px; overflow: hidden;
+  background: light-dark(#f2efe9, #2b2d31); border: .5px solid var(--sep); }
+.pinmap::before { content: ""; position: absolute; inset: 0;
+  background-image: linear-gradient(light-dark(rgba(255,255,255,.9), rgba(255,255,255,.06)) 2px, transparent 2px),
+    linear-gradient(90deg, light-dark(rgba(255,255,255,.9), rgba(255,255,255,.06)) 2px, transparent 2px);
+  background-size: 46px 38px; }
+.mpin { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; }
+.mpin .head { width: 22px; height: 22px; padding: 0; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #ff3b30;
+  border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; }
+.mpin .head span { transform: rotate(45deg); color: #fff; font-size: 10px; font-weight: 700; }
+.pinglyph { flex: none; width: 28px; height: 28px; border-radius: 50%; background: #ff3b30; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.trip .eta { display: flex; align-items: baseline; gap: 10px; padding: 4px 16px 10px; }
+.trip .big { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+.trip .route { display: flex; flex-direction: column; gap: 2px; padding: 0 16px 10px; }
+.trip .stop { display: flex; align-items: center; gap: 8px; }
+.trip .sdot { width: 10px; height: 10px; border-radius: 50%; background: #34c759; flex: none; }
+.trip .sdot.end { background: #ff3b30; }
+.trip .arrow { flex: none; width: 28px; height: 28px; border-radius: 7px; background: var(--grouped); display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.host { color: var(--text2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.locdot { flex: none; margin: 0 4px 0 6px; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(10,132,255,.25); }
+
+/* ——— Music ——— */
+.np { display: flex; gap: 14px; align-items: center; padding: 16px; }
+.art { flex: none; border-radius: 6px; background: linear-gradient(135deg, #fc3c44, #a1308f); display: flex; align-items: center; justify-content: center;
+  color: rgba(255,255,255,.9); overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.np .art { width: 72px; height: 72px; font-size: 30px; }
+.np .ttl { font-size: 15px; font-weight: 600; }
+.np .by { color: var(--text2); margin-top: 1px; }
+.np .bar { height: 4px; border-radius: 2px; background: var(--grouped); margin-top: 10px; overflow: hidden; }
+.np .bar span { display: block; height: 100%; background: var(--text2); }
+.np .times { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.np .state { flex: none; font-size: 22px; color: #fc3c44; }
+.mac .art.sm { width: 40px; height: 40px; font-size: 16px; border-radius: 5px; }
+.mac .art.sm.round { border-radius: 50%; }
+.mac .art.pl { width: 32px; height: 32px; font-size: 15px; }
+.sectionlabel { font-size: 11px; font-weight: 600; color: var(--text2); padding: 10px 16px 4px; }
+
+/* ——— Phone, Voicemail, Voice Memos ——— */
+.missed { color: var(--red) !important; }
+.callglyph { flex: none; width: 16px; padding-top: 2px; color: var(--text2); font-size: 11px; }
+.dur { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.badge { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--grouped); color: var(--text2); margin-left: 6px; }
+.wave { flex: none; width: 28px; height: 28px; display: flex; align-items: center; gap: 2px; justify-content: center; }
+.wave i { display: block; width: 2px; border-radius: 1px; background: var(--red); }
+
+/* ——— Shortcuts ——— */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 0 12px 12px; }
+.tile { border-radius: 14px; padding: 10px 12px 12px; min-height: 76px; color: #fff; display: flex; flex-direction: column; justify-content: space-between;
+  box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.tile .ti { font-size: 18px; }
+.tile .tn { font-size: 13px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+
+@media (max-width: 420px) {
+  .note .sheet { padding: 14px 18px 4px; }
+  .note .foot { padding: 10px 18px 14px; }
+  .note .title { font-size: 23px; }
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+  "use strict";
+  // Draws iMCP results like the Apple apps. The result's _meta[VIEW_KEY] names the kind,
+  // and the data is the same JSON text the model reads. Nothing here reaches the network.
+  const VIEW_KEY = "imcp/view";
+  const root = document.getElementById("root");
+  let locale = navigator.language || "en-US";
+
+  const el = (tag, cls, ...kids) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    for (const kid of kids) if (kid != null && kid !== "") node.append(kid);
+    return node;
+  };
+  const svg = (markup) => {
+    const t = document.createElement("template");
+    t.innerHTML = markup.trim();
+    return t.content.firstChild;
+  };
+  const checkIcon = (color) => svg(
+    '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.5" stroke="' +
+    color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  const folderIcon = () => svg(
+    '<svg width="17" height="14" viewBox="0 0 17 14" fill="none" aria-hidden="true"><path d="M1.5 3.2A1.7 1.7 0 0 1 3.2 1.5h3.3l1.6 1.7h5.7a1.7 1.7 0 0 1 1.7 1.7v6.4a1.7 1.7 0 0 1-1.7 1.7H3.2a1.7 1.7 0 0 1-1.7-1.7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M1.5 5.2h14" stroke="currentColor" stroke-width="1.3"/></svg>');
+  const str = (value, max) => typeof value === "string" ? value.slice(0, max || 300) : "";
+  const list = (value) => Array.isArray(value) ? value : (value == null ? [] : [value]);
+  const graph = (data) => Array.isArray(data && data["@graph"]) ? data["@graph"] : (data ? [data] : []);
+  const isUS = () => /-(US|LR|MM)$/i.test(locale) || locale === "en";
+
+  function moreButton(card, label) {
+    const button = el("button", "more", label || "Show more");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const expanded = card.hasAttribute("data-expanded");
+      card.toggleAttribute("data-expanded", !expanded);
+      button.textContent = expanded ? (label || "Show more") : "Show less";
+    });
+    return button;
+  }
+
+  /* ════════ Notes ════════ */
+  function inline(source) {
+    const out = [];
+    const pattern = /\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|==([^=]+)==|`([^`]+)`|\*([^*\s][^*]*)\*|_([^_\s][^_]*)_|!\[([^\]]*)\]\([^)]*\)|\[([^\]]+)\]\([^)]*\)|\\([\\`*_{}\[\]()#+\-.!~=>|])/g;
+    let last = 0, m;
+    while ((m = pattern.exec(source))) {
+      if (m.index > last) out.push(source.slice(last, m.index));
+      if (m[1] != null || m[2] != null) out.push(el("strong", null, ...inline(m[1] ?? m[2])));
+      else if (m[3] != null) out.push(el("s", null, ...inline(m[3])));
+      else if (m[4] != null) out.push(el("mark", null, ...inline(m[4])));
+      else if (m[5] != null) out.push(el("code", null, m[5]));
+      else if (m[6] != null || m[7] != null) out.push(el("em", null, ...inline(m[6] ?? m[7])));
+      else if (m[8] != null) out.push(el("span", "attachment", m[8] || "Image"));
+      else if (m[9] != null) out.push(el("span", "link", ...inline(m[9])));
+      else out.push(m[10]);
+      last = pattern.lastIndex;
+    }
+    if (last < source.length) out.push(source.slice(last));
+    return out;
+  }
+
+  function noteTable(lines) {
+    const node = el("table");
+    const divider = (l) => /^\|?\s*:?-{2,}/.test(l.trim());
+    const hasHeader = lines.length > 1 && divider(lines[1]);
+    lines.filter((l) => !divider(l)).forEach((line, index) => {
+      const tr = el("tr");
+      const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+      for (const cell of cells) tr.append(el(index === 0 && hasHeader ? "th" : "td", null, ...inline(cell)));
+      node.append(tr);
+    });
+    return node;
+  }
+
+  function noteBody(markdown, title) {
+    const box = el("div", "body");
+    let lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+    const first = lines.findIndex((l) => l.trim());
+    if (first >= 0) {
+      const heading = lines[first].match(/^#\s+(.+)$/);
+      if (heading && heading[1].trim() === title) lines = lines.slice(first + 1);
+    }
+    let listNode = null, kind = null, code = null, rows = null, afterHeading = false;
+    const flush = () => { if (listNode) { box.append(listNode); listNode = null; kind = null; } };
+    const flushRows = () => { if (rows) { box.append(noteTable(rows)); rows = null; } };
+    const open = (tag, cls, k, start) => {
+      if (kind === k) return;
+      flush();
+      listNode = el(tag, cls);
+      if (start && start !== 1) listNode.start = start;
+      kind = k;
+    };
+    for (const raw of lines) {
+      const line = raw.replace(/\s+$/, "");
+      if (/^\s*```/.test(line)) {
+        flush(); flushRows();
+        if (code) { box.append(el("pre", null, code.join("\n"))); code = null; } else code = [];
+        continue;
+      }
+      if (code) { code.push(raw); continue; }
+      if (/^\s*\|/.test(line)) { flush(); (rows = rows || []).push(line); afterHeading = false; continue; }
+      flushRows();
+      if (!line.trim()) {
+        flush();
+        if (!afterHeading && box.lastChild && box.lastChild.className !== "gap") box.append(el("div", "gap"));
+        continue;
+      }
+      const indent = Math.floor(line.match(/^\s*/)[0].replace(/\t/g, "  ").length / 2);
+      const content = line.trim();
+      const heading = content.match(/^(#{1,6})\s+(.+)$/);
+      afterHeading = false;
+      if (heading) {
+        flush();
+        box.append(el(heading[1].length <= 2 ? "h2" : "h3", null, ...inline(heading[2])));
+        afterHeading = true;
+        continue;
+      }
+      const quote = content.match(/^>\s?(.*)$/);
+      if (quote) { flush(); box.append(el("blockquote", null, ...inline(quote[1]))); continue; }
+      const check = content.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
+      const numbered = content.match(/^(\d+)[.)]\s+(.*)$/);
+      const dashed = content.match(/^[–—]\s+(.*)$/);
+      const bullet = content.match(/^[-*+•]\s+(.*)$/);
+      let item = null;
+      if (check) {
+        open("ul", "checks", "check");
+        const done = /[xX]/.test(check[1]);
+        const circle = el("span", "circle");
+        if (done) circle.append(checkIcon("#fff"));
+        item = el("li", "check" + (done ? " done" : ""), circle, el("span", "text", ...inline(check[2])));
+      } else if (numbered) {
+        open("ol", null, "number", Number(numbered[1]));
+        item = el("li", null, ...inline(numbered[2]));
+      } else if (dashed) {
+        open("ul", "dashed", "dash");
+        item = el("li", null, ...inline(dashed[1]));
+      } else if (bullet) {
+        open("ul", null, "bullet");
+        item = el("li", null, ...inline(bullet[1]));
+      }
+      if (item) {
+        if (indent) item.style.marginLeft = (indent * 22) + "px";
+        listNode.append(item);
+        continue;
+      }
+      flush();
+      box.append(el("p", null, ...inline(content)));
+    }
+    flush(); flushRows();
+    if (code) box.append(el("pre", null, code.join("\n")));
+    while (box.lastChild && box.lastChild.className === "gap") box.lastChild.remove();
+    return box;
+  }
+
+  // notes_read: { name, text, isPartOf: { name, account } }, with the text in Markdown or plain text.
+  function renderNote(data) {
+    if (!data || typeof data.text !== "string") return null;
+    const folder = data.isPartOf || {};
+    const title = str(data.name, 200) || "New Note";
+    const card = el("article", "card note");
+    card.setAttribute("aria-label", "Note: " + title);
+    card.append(el("div", "band"), el("div", "perf"));
+    const clip = el("div", "clip", el("h1", "title", title), noteBody(data.text.slice(0, 40000), title));
+    const more = el("button", "notemore", "Show more");
+    more.type = "button";
+    more.addEventListener("click", () => {
+      const expanded = card.hasAttribute("data-expanded");
+      card.toggleAttribute("data-expanded", !expanded);
+      more.textContent = expanded ? "Show more" : "Show less";
+    });
+    card.append(el("div", "sheet", clip, more));
+    const place = [str(folder.name, 120), str(folder.account, 120)].filter(Boolean).join(" — ");
+    if (place) card.append(el("div", "foot", folderIcon(), el("span", null, place)));
+    card.afterMount = () => { if (clip.scrollHeight > 400) card.dataset.long = ""; };
+    return card;
+  }
+
+  /* ════════ Calendar ════════ */
+  const CALENDAR_COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#30b0c7", "#007aff", "#5856d6", "#af52de", "#ff2d55", "#a2845e"];
+  let calendarColors = {};
+  function calendarColor(name) {
+    const known = calendarColors[name];
+    if (typeof known === "string" && /^#[0-9a-f]{6}$/i.test(known)) return known;
+    let hash = 0;
+    for (const ch of String(name || "")) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+    return CALENDAR_COLORS[hash % CALENDAR_COLORS.length];
+  }
+  const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+  const timeText = (d) => d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+
+  function renderEvents(data) {
+    const events = graph(data).filter((e) => e && e.startDate)
+      .map((e) => ({ e, start: new Date(e.startDate), end: e.endDate ? new Date(e.endDate) : null }))
+      .filter((x) => !isNaN(x.start))
+      .sort((a, b) => (b.e.isAllDay === true) - (a.e.isAllDay === true) || a.start - b.start);
+    if (!events.length) {
+      const card = el("article", "card");
+      card.append(el("div", "empty", "No events"));
+      return card;
+    }
+    const days = new Map();
+    for (const x of events) {
+      const key = dayKey(x.start);
+      if (!days.has(key)) days.set(key, { date: x.start, items: [] });
+      days.get(key).items.push(x);
+    }
+    const sorted = [...days.values()].sort((a, b) => a.date - b.date);
+    const today = new Date(), tomorrow = new Date(Date.now() + 864e5);
+    const card = el("article", "card cal");
+    let shown = 0;
+    sorted.forEach((day, index) => {
+      const isToday = dayKey(day.date) === dayKey(today);
+      const isTomorrow = dayKey(day.date) === dayKey(tomorrow);
+      const weekday = day.date.toLocaleDateString(locale, { weekday: "long" });
+      const date = day.date.toLocaleDateString(locale, { month: "long", day: "numeric" });
+      const box = el("section", "day" + (isToday ? " today" : ""));
+      box.append(el("div", "dayhead", el("span", "dayname", isToday ? "Today" : isTomorrow ? "Tomorrow" : weekday),
+        el("span", "daydate", isToday || isTomorrow ? weekday + ", " + date : date)));
+      for (const { e, start, end } of day.items) {
+        const color = calendarColor(e.calendar);
+        const allDay = e.isAllDay === true;
+        const times = allDay ? el("div", "times", "all-day")
+          : el("div", "times", el("div", null, timeText(start)), end && !isNaN(end) ? el("div", "end", timeText(end)) : null);
+        const sub = [str(e.location, 120).split("\n")[0], str(e.calendar, 60)].filter(Boolean).join(" · ");
+        const what = el("div", "what" + (allDay ? " alldaybox" : ""), el("div", "etitle", str(e.name, 200) || "New Event"),
+          sub ? el("div", "sub", sub) : null);
+        const row = el("div", "event" + (allDay ? " allday" : "") + (e.eventStatus === "EventCancelled" ? " canceled" : ""),
+          times, el("div", "bar"), what);
+        row.style.setProperty("--c", color);
+        box.append(row);
+      }
+      shown += day.items.length;
+      if (index >= 2 && shown > 12) box.classList.add("extra");
+      card.append(box);
+    });
+    if (card.querySelector(".day.extra")) {
+      card.dataset.long = "";
+      card.append(moreButton(card, "Show all " + sorted.length + " days"));
+    }
+    return card;
+  }
+
+  /* ════════ Contacts ════════ */
+  function initials(c) {
+    const a = str(c.givenName, 40).trim(), b = str(c.familyName, 40).trim();
+    const letters = (a[0] || "") + (b[0] || "");
+    return (letters || "?").toUpperCase();
+  }
+  const fullName = (c) => [c.givenName, c.familyName].map((p) => str(p, 80)).filter(Boolean).join(" ") || "No Name";
+
+  function addressText(a) {
+    if (typeof a === "string") return a;
+    if (!a || typeof a !== "object") return "";
+    const city = [str(a.addressLocality), str(a.addressRegion)].filter(Boolean).join(", ");
+    return [str(a.streetAddress), [city, str(a.postalCode)].filter(Boolean).join(" "), str(a.addressCountry)]
+      .filter(Boolean).join("\n");
+  }
+  function labeled(value) {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return { label: str(value.name || value.contactType || value.label, 40), value: value.value ?? value };
+    }
+    return { label: "", value };
+  }
+
+  function contactCard(c) {
+    const box = el("section", "contact");
+    const role = [str(c.jobTitle, 80), str(c.worksFor && c.worksFor.name, 80)]
+      .filter(Boolean).join(" · ");
+    box.append(el("div", "head", el("div", "avatar", initials(c)), el("div", "name", fullName(c)), role ? el("div", "role", role) : null));
+    const add = (group, label, value, action) => {
+      if (!value) return;
+      group.append(el("div", "field", el("div", "flabel", label), el("div", "fvalue" + (action ? " action" : ""), value)));
+    };
+    const reach = el("div", "group");
+    list(c.telephone).forEach((t) => { const x = labeled(t); add(reach, x.label || "phone", str(x.value, 60), true); });
+    list(c.email).forEach((m) => { const x = labeled(m); add(reach, x.label || "email", str(x.value, 120), true); });
+    list(c.url).forEach((u) => { const x = labeled(u); add(reach, x.label || "homepage", str(x.value, 160), true); });
+    const more = el("div", "group");
+    list(c.address).forEach((a) => { const x = labeled(a); add(more, x.label || "address", addressText(x.value)); });
+    if (c.birthDate) {
+      const d = new Date(c.birthDate);
+      add(more, "birthday", isNaN(d) ? str(c.birthDate) : d.toLocaleDateString(locale, { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }));
+    }
+    list(c.relatedTo).forEach((r) => {
+      const x = labeled(r);
+      add(more, x.label || "related", typeof x.value === "string" ? x.value : fullName(x.value || {}));
+    });
+    if (reach.childNodes.length) box.append(reach);
+    if (more.childNodes.length) box.append(more);
+    return box;
+  }
+
+  function renderContacts(data) {
+    const people = graph(data).filter((c) => c && typeof c === "object");
+    const card = el("article", "card contacts");
+    if (!people.length) { card.append(el("div", "empty", "No contacts")); return card; }
+    if (people.length <= 2) { people.forEach((c) => card.append(contactCard(c))); return card; }
+    const rows = el("div", "rowlist");
+    people.slice(0, 50).forEach((c) => {
+      const line = [list(c.telephone).map((t) => str(labeled(t).value, 40))[0], list(c.email).map((m) => str(labeled(m).value, 80))[0]]
+        .filter(Boolean).join(" · ");
+      rows.append(el("div", "crow", el("div", "avatar", initials(c)),
+        el("div", null, el("div", "cname", fullName(c)), line ? el("div", "cline", line) : null)));
+    });
+    card.append(rows);
+    return card;
+  }
+
+  /* ════════ Weather ════════ */
+  const SKIES = {
+    clear: "linear-gradient(180deg, #2f7fd9, #6fb3f0)",
+    clearNight: "linear-gradient(180deg, #0b1a3a, #27406e)",
+    cloudy: "linear-gradient(180deg, #5f7590, #93a7bf)",
+    rain: "linear-gradient(180deg, #3c4c5e, #6f8195)",
+    snow: "linear-gradient(180deg, #6f86a3, #aab9cc)",
+    storm: "linear-gradient(180deg, #262f3d, #4b5868)"
+  };
+  function sky(condition, night) {
+    const c = String(condition || "").toLowerCase();
+    if (/thunder|storm|hurricane|tropical/.test(c)) return SKIES.storm;
+    if (/snow|flurr|sleet|wintry|blizzard|freezing|hail/.test(c)) return SKIES.snow;
+    if (/rain|drizzle|shower/.test(c)) return SKIES.rain;
+    if (/cloud|overcast|fog|haze|smoke|dust|breez|wind/.test(c)) return night ? SKIES.clearNight : SKIES.cloudy;
+    return night ? SKIES.clearNight : SKIES.clear;
+  }
+  function icon(condition, night) {
+    const c = String(condition || "").toLowerCase();
+    if (/thunder|storm/.test(c)) return "⛈️";
+    if (/snow|flurr|blizzard/.test(c)) return "🌨️";
+    if (/sleet|wintry|freezing|hail/.test(c)) return "🌨️";
+    if (/rain|shower/.test(c)) return "🌧️";
+    if (/drizzle/.test(c)) return "🌦️";
+    if (/fog|haze|smoke|dust/.test(c)) return "🌫️";
+    if (/wind|breez/.test(c)) return "💨";
+    if (/mostly cloudy|overcast|^cloudy/.test(c)) return "☁️";
+    if (/partly|mostly clear/.test(c)) return night ? "☁️" : "⛅";
+    return night ? "🌙" : "☀️";
+  }
+  const num = (q) => q && typeof q === "object" ? Number(q.value) : Number(q);
+  function temp(q) {
+    let v = num(q);
+    if (!isFinite(v)) return "–";
+    if (q && /F/.test(q.unitText || "")) v = (v - 32) * 5 / 9;
+    return Math.round(isUS() ? v * 9 / 5 + 32 : v) + "°";
+  }
+  const tempValue = (q) => { const v = num(q); return isFinite(v) ? v : null; };
+  function wind(q) {
+    const v = num(q);
+    if (!isFinite(v)) return "–";
+    return isUS() ? Math.round(v * 2.23694) + " mph" : Math.round(v * 3.6) + " km/h";
+  }
+  const percent = (q) => { const v = num(q); return isFinite(v) ? Math.round(v) + "%" : "–"; };
+  const isNight = (date) => { const h = date.getHours(); return h < 6 || h >= 18; };
+  const attribution = (data) => str(data && (data.attribution || data.provider), 80);
+
+  function renderWeatherCurrent(data) {
+    const when = new Date(data.dateTime || Date.now());
+    const night = isNight(when);
+    const card = el("article", "card wx");
+    card.style.setProperty("--sky", sky(data.condition, night));
+    card.append(el("div", "now",
+      el("div", "icon", icon(data.condition, night)),
+      el("div", "temp", temp(data.temperature)),
+      el("div", "cond", str(data.condition, 60)),
+      el("div", "hl", "Feels like " + temp(data.apparentTemperature))));
+    // Only what the result reports, as Weather shows only the tiles it has.
+    const tiles = [["Humidity", data.humidity, percent], ["Wind", data.windSpeed, wind], ["UV Index", data.uvIndex, String]]
+      .filter(([, value]) => value != null)
+      .map(([name, value, format]) => el("div", "stat", el("div", "k", name), el("div", "v", format(value))));
+    if (tiles.length) {
+      const stats = el("div", "stats", ...tiles);
+      stats.style.gridTemplateColumns = "repeat(" + tiles.length + ", 1fr)";
+      card.append(el("div", "panel", stats));
+    }
+    if (attribution(data)) card.append(el("div", "attrib", attribution(data)));
+    return card;
+  }
+
+  function renderWeatherHourly(data) {
+    const hours = graph(data).filter((h) => h && h.dateTime).slice(0, 48);
+    const first = hours[0] || {};
+    const firstDate = new Date(first.dateTime || Date.now());
+    const card = el("article", "card wx");
+    card.style.setProperty("--sky", sky(first.condition, isNight(firstDate)));
+    card.append(el("div", "now",
+      el("div", "temp", temp(first.temperature)),
+      el("div", "cond", str(first.condition, 60))));
+    const strip = el("div", "hours");
+    hours.forEach((h, index) => {
+      const d = new Date(h.dateTime);
+      const chance = num(h.precipitationChance);
+      strip.append(el("div", "hour",
+        el("div", "t", index === 0 ? "Now" : d.toLocaleTimeString(locale, { hour: "numeric" }).replace(/\s/g, "")),
+        el("div", "icon", icon(h.condition, isNight(d))),
+        el("div", "chance", isFinite(chance) && chance >= 20 ? Math.round(chance) + "%" : ""),
+        el("div", "deg", temp(h.temperature))));
+    });
+    card.append(el("div", "panel", el("div", "ptitle", "Hourly Forecast"), strip));
+    if (attribution(data)) card.append(el("div", "attrib", attribution(data)));
+    return card;
+  }
+
+  function renderWeatherDaily(data) {
+    const days = graph(data).filter((d) => d && d.dateTime).slice(0, 10);
+    const lows = days.map((d) => tempValue(d.lowTemperature)).filter((v) => v != null);
+    const highs = days.map((d) => tempValue(d.highTemperature)).filter((v) => v != null);
+    const min = Math.min(...lows), max = Math.max(...highs), span = Math.max(max - min, 1);
+    const first = days[0] || {};
+    const card = el("article", "card wx");
+    card.style.setProperty("--sky", sky(first.condition, false));
+    card.append(el("div", "now",
+      el("div", "temp", temp(first.highTemperature)),
+      el("div", "cond", str(first.condition, 60)),
+      el("div", "hl", "H:" + temp(first.highTemperature) + "  L:" + temp(first.lowTemperature))));
+    const panel = el("div", "panel", el("div", "ptitle", days.length + "-Day Forecast"));
+    const today = new Date();
+    days.forEach((d) => {
+      const date = new Date(d.dateTime);
+      const lo = tempValue(d.lowTemperature), hi = tempValue(d.highTemperature);
+      const chance = num(d.precipitationChance);
+      const bar = el("span");
+      if (lo != null && hi != null) {
+        bar.style.left = ((lo - min) / span * 100) + "%";
+        bar.style.right = ((max - hi) / span * 100) + "%";
+      }
+      panel.append(el("div", "drow",
+        el("div", "dname", dayKey(date) === dayKey(today) ? "Today" : date.toLocaleDateString(locale, { weekday: "short" })),
+        el("div", "dicon", el("div", "icon", icon(d.condition, false)),
+          el("div", "chance", isFinite(chance) && chance >= 20 ? Math.round(chance) + "%" : "")),
+        el("div", "lo", temp(d.lowTemperature)),
+        el("div", "range", bar),
+        el("div", "hi", temp(d.highTemperature))));
+    });
+    card.append(panel);
+    if (attribution(data)) card.append(el("div", "attrib", attribution(data)));
+    return card;
+  }
+
+  /* ════════ Shared macOS helpers ════════ */
+  const okIcon = () => svg('<svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  const oneLine = (v, max) => str(v, max || 300).replace(/\s+/g, " ").trim();
+  function shortDate(value) {
+    const d = new Date(value);
+    if (isNaN(d)) return "";
+    const now = new Date();
+    if (dayKey(d) === dayKey(now)) return timeText(d);
+    if (dayKey(d) === dayKey(new Date(Date.now() - 864e5))) return "Yesterday";
+    if (now - d < 6 * 864e5) return d.toLocaleDateString(locale, { weekday: "long" });
+    return d.toLocaleDateString(locale, { month: "numeric", day: "numeric", year: "2-digit" });
+  }
+  function initialsOf(name) {
+    const parts = oneLine(name, 80).replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
+    return ((parts[0] || "?")[0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+  }
+  function limitRows(card, rows, max) {
+    if (rows.length <= max) return;
+    rows.forEach((row, index) => { if (index >= max) row.classList.add("extra"); });
+    card.dataset.long = "";
+    card.append(moreButton(card, "Show " + (rows.length - max) + " more"));
+  }
+
+  /* ════════ Mail ════════ */
+  // mail_messages_search: an ItemList of { sender: { email }, subject, dateReceived, isRead }.
+  function renderMailList(data) {
+    const messages = list(data && data.itemListElement).filter((m) => m && typeof m === "object");
+    const card = el("article", "card mac");
+    card.append(header("Mail", count(messages.length, "message", "messages")));
+    if (!messages.length) { card.append(el("div", "empty", "No Messages")); return card; }
+    const rows = el("div", "rows"); const nodes = [];
+    for (const m of messages) {
+      const row = el("div", "row",
+        el("div", "dotcol", m.isRead === false ? el("div", "dot") : null),
+        el("div", "main",
+          el("div", "line", el("span", "who", oneLine(m.sender && m.sender.email, 160) || "No Sender"),
+            el("span", "when", shortDate(m.dateReceived))),
+          el("div", "subject", oneLine(m.subject, 300) || "No Subject")));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 12);
+    return card;
+  }
+
+  function cleanMailBody(text) {
+    return str(text, 60000)
+      .replace(/[​-‍⁠﻿͏­]/g, "")
+      .replace(/\s*<(?:https?|mailto):[^>\s]+>/g, "")
+      .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  // mail_messages_read: an EmailMessage with its headers, text, and attachments.
+  function renderMailMessage(data) {
+    if (!data || !Array.isArray(data.headers)) return null;
+    const headers = {};
+    for (const h of data.headers) if (h && h.name) headers[String(h.name).toLowerCase()] = String(h.value || "");
+    const fromName = oneLine((headers.from || "").replace(/<[^>]*>/, "").replace(/"/g, ""), 120) || "No Sender";
+    const to = oneLine(headers.to || "", 200).replace(/"/g, "");
+    const card = el("article", "card mac mailmsg");
+    card.append(el("div", "mhead", el("div", "ava", initialsOf(fromName)),
+      el("div", "main",
+        el("div", "line", el("span", "who", fromName), el("span", "when", shortDate(headers.date))),
+        el("div", "msubject", oneLine(headers.subject, 400) || "No Subject"),
+        to ? el("div", "mto", "To: " + to) : null)));
+    const body = cleanMailBody(data.text);
+    const bodyNode = el("div", "mbody", body || "This message has no text.");
+    card.append(bodyNode);
+    const files = list(data.attachment).filter((f) => f && typeof f === "object");
+    if (files.length) card.append(el("div", "attach", "📎 " + files.map((f) => oneLine(f.name, 80) || "Attachment").join(", ")));
+    card.afterMount = () => {
+      if (bodyNode.scrollHeight > 340) { card.dataset.long = ""; card.append(moreButton(card)); }
+    };
+    return card;
+  }
+
+  /* ════════ Messages ════════ */
+  // A handle such as "+15551234567", or a chat's "iMessage;-;+15551234567", as the person reads it.
+  function handleText(handle) {
+    const h = String(handle || "").replace(/^[^;]*;[-+];/, "");
+    return /^\+?\d[\d\s()-]{6,}$/.test(h) ? phoneText(h) : h;
+  }
+  // messages_fetch: a Conversation whose hasPart holds { sender: { @id }, text, createdAt, isPartOf }.
+  // The sender's @id is "me" for the user's own messages.
+  function renderMessagesThread(data) {
+    const messages = list(data && data.hasPart)
+      .filter((m) => m && typeof m === "object" && (m.text != null || m.createdAt))
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const card = el("article", "card thread");
+    if (!messages.length) { card.append(el("div", "empty", "No Messages")); return card; }
+    const chats = new Set(messages.map((m) => m.isPartOf && m.isPartOf["@id"]).filter(Boolean));
+    const convo = messages.map((m) => m.isPartOf).find((p) => p && (p.name || p.participant)) || {};
+    const people = list(convo.participant).map((p) => handleText(p && p["@id"])).filter(Boolean);
+    // Name each sender in a group chat, or when the result spans several chats.
+    const namesSenders = chats.size > 1 || people.length > 1;
+    const to = chats.size > 1 ? "" : oneLine(convo.name, 120) || people.join(", ");
+    if (to) card.append(el("div", "to", "To: ", el("b", null, to)));
+    const isMine = (m) => m.sender && m.sender["@id"] === "me";
+    const lastMine = [...messages].reverse().find(isMine);
+    let lastTime = 0, lastSender = null;
+    for (const m of messages) {
+      const when = new Date(m.createdAt);
+      if (!isNaN(when) && when - lastTime > 3600e3) {
+        const day = dayKey(when) === dayKey(new Date()) ? "Today" : when.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" });
+        card.append(el("div", "stamp", el("b", null, day), " " + timeText(when)));
+        lastSender = null;
+      }
+      lastTime = isNaN(when) ? lastTime : when.getTime();
+      const mine = isMine(m);
+      const id = m.sender && m.sender["@id"];
+      const senderName = mine || id === "unknown" ? "" : oneLine(handleText(id), 80);
+      const box = el("div", "msg" + (mine ? " me" : ""));
+      if (namesSenders && !mine && senderName && senderName !== lastSender) box.append(el("div", "sender", senderName));
+      lastSender = mine ? null : senderName;
+      const text = str(m.text, 4000);
+      box.append(el("div", "bubble", text || (list(m.attachment).length ? el("span", "attachment", "Attachment") : " ")));
+      if (m === lastMine && m.dateRead) box.append(el("div", "status", "Read " + shortDate(m.dateRead)));
+      card.append(box);
+    }
+    return card;
+  }
+
+  /* ════════ Everything else ════════ */
+  const HIDDEN = /^(@context|@type|@id|actionStatus|id|identifier|url|uri|.*Identifier|.*Id|durationSeconds|nextCursor)$/;
+  const TITLE_KEYS = ["name", "title", "subject", "displayName", "label", "headline", "text", "summary", "path", "@id"];
+  const DATE_KEYS = ["dateModified", "modified", "dateCreated", "created", "createdAt", "startDate", "dateReceived", "date", "dateTime", "timestamp", "uploadDate"];
+  const humanize = (key) => String(key).replace(/^@/, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+  function glyphFor(item) {
+    const t = String((item && (item["@type"] || item.kind || item.type)) || "").toLowerCase();
+    const table = [[/place|address|geo|location|map/, "📍"], [/music|song|track|recording|album/, "🎵"], [/playlist/, "🎶"],
+      [/shortcut|workflow/, "⚡️"], [/folder|directory/, "📁"], [/file|document/, "📄"],
+      [/call|phone/, "📞"], [/voicemail/, "📮"], [/memo|audio/, "🎙️"], [/home|accessory|room|scene/, "🏠"], [/person|contact/, "👤"],
+      [/event|calendar/, "📅"], [/mail|email|mailbox/, "✉️"], [/note/, "📝"], [/reminder|task/, "☑️"]];
+    const found = table.find(([pattern]) => pattern.test(t));
+    return found ? found[1] : null;
+  }
+  function scalarText(value) {
+    if (value == null || value === "") return "";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+    if (typeof value === "string") {
+      const iso = value.match(/^P(?:\d+D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/);
+      if (iso) {
+        const h = Number(iso[1] || 0), m = Number(iso[2] || 0), s = Math.round(Number(iso[3] || 0));
+        return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s).padStart(2, "0");
+      }
+      if (/^[a-z]+$/.test(value) && value.length < 24) return value[0].toUpperCase() + value.slice(1);
+      if (/^[A-Za-z]+;-;\S+$/.test(value)) return handleText(value);
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+        const d = new Date(value);
+        if (!isNaN(d)) return d.toLocaleString(locale, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+      }
+      return str(value, 600);
+    }
+    if (typeof value === "object" && !Array.isArray(value)) {
+      if ("value" in value && ("unitText" in value || "unitCode" in value)) return scalarText(value.value) + " " + str(value.unitText || value.unitCode, 20);
+      const named = value.name || value.title || value.email || value.address || value.streetAddress;
+      if (typeof named === "string") return str(named, 300);
+    }
+    if (Array.isArray(value) && value.every((v) => typeof v !== "object" || v === null)) return value.map(scalarText).filter(Boolean).join(", ");
+    return "";
+  }
+  function itemTitle(item) {
+    for (const key of TITLE_KEYS) { const v = scalarText(item[key]); if (v) return oneLine(v, 200); }
+    return "Item";
+  }
+  function itemSubtitle(item, titleKey) {
+    const parts = [];
+    for (const [key, value] of Object.entries(item)) {
+      if (parts.length >= 2 || HIDDEN.test(key) || TITLE_KEYS.slice(0, 7).includes(key) || DATE_KEYS.includes(key)) continue;
+      const text = scalarText(value);
+      if (text && text.length < 120) parts.push(text);
+    }
+    return parts.join(" · ");
+  }
+  function listOf(data) {
+    if (Array.isArray(data)) return data;
+    if (!data || typeof data !== "object") return null;
+    for (const key of ["@graph", "itemListElement", "hasPart", "items", "results", "rows", "messages"]) {
+      if (Array.isArray(data[key]) && data[key].some((v) => v && typeof v === "object")) return data[key];
+    }
+    const arrays = Object.entries(data).filter(([, v]) => Array.isArray(v) && v.length && v.every((x) => x && typeof x === "object"));
+    return arrays.length === 1 ? arrays[0][1] : null;
+  }
+  function renderList(card, items) {
+    const rows = el("div", "rows"); const nodes = [];
+    for (const item of items.slice(0, 200)) {
+      if (!item || typeof item !== "object") continue;
+      const glyph = glyphFor(item);
+      const date = DATE_KEYS.map((k) => item[k]).find((v) => typeof v === "string");
+      const sub = itemSubtitle(item);
+      const row = el("div", "row" + (glyph ? "" : " noglyph"), glyph ? el("div", "glyph", glyph) : null,
+        el("div", "main", el("div", "line", el("span", "subject", itemTitle(item)), date ? el("span", "when", shortDate(date)) : null),
+          sub ? el("div", "preview", sub) : null));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+  }
+  function renderPanel(card, object, skip) {
+    const group = el("div", "group");
+    group.style.background = "var(--cell)";
+    const nested = [];
+    let count = 0;
+    for (const [key, value] of Object.entries(object)) {
+      if (HIDDEN.test(key) || count >= 40 || (skip && skip.includes(key))) continue;
+      if (Array.isArray(value) && value.some((v) => v && typeof v === "object")) { nested.push([key, value]); continue; }
+      const text = scalarText(value);
+      if (!text) {
+        if (value && typeof value === "object" && !Array.isArray(value)) nested.push([key, [value]]);
+        continue;
+      }
+      const long = text.length > 60 || text.includes("\n");
+      group.append(el("div", "kv", el("div", "k", humanize(key)), el("div", "v" + (long ? " wrap" : ""), text)));
+      count++;
+    }
+    if (group.childNodes.length) card.append(group);
+    for (const [key, items] of nested.slice(0, 4)) {
+      card.append(el("div", "grouplabel", humanize(key)));
+      renderList(card, items);
+    }
+  }
+  const DONE = /^(ok|success|succeeded|sent|created|updated|deleted|moved|saved|done|completed|applied|added|removed|trashed|archived|scheduled|queued|opened|closed|played|paused|renamed|copied|written)$/i;
+  function renderAuto(data) {
+    const card = el("article", "card mac auto");
+    if (typeof data === "string" || typeof data === "number") { card.append(el("div", "plain", String(data))); return card; }
+    const items = listOf(data);
+    if (items) {
+      const title = data && !Array.isArray(data) && scalarText(data.name || data.title) || "";
+      card.append(el("div", "ahead", el("div", "atitle", title || (items.length + (items.length === 1 ? " Item" : " Items")))));
+      renderList(card, items);
+      return card;
+    }
+    if (data && typeof data === "object") {
+      const status = scalarText(data.status || data.result || data.action);
+      const done = DONE.test(status) || data.success === true || data.ok === true || data.actionStatus === "CompletedActionStatus";
+      const title = itemTitle(data);
+      const sub = data["@type"] ? humanize(String(data["@type"]).replace(/^.*[\/#]/, "").replace(/(.)Action$/, "$1")) : "";
+      card.append(el("div", "ahead", done ? el("div", "ok", okIcon()) : (glyphFor(data) ? el("div", "glyph", glyphFor(data)) : null),
+        el("div", null, el("div", "atitle", done && title === "Item" ? humanize(status || "Done") : title), sub ? el("div", "asub", sub) : null)));
+      const titleKey = TITLE_KEYS.find((k) => scalarText(data[k]));
+      renderPanel(card, data, [titleKey, done ? "status" : null].filter(Boolean));
+      return card;
+    }
+    return null;
+  }
+
+  /* ════════ Apps: Maps, Music, Phone, Voicemail, Voice Memos, Shortcuts ════════ */
+  const host = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; } };
+  const itemsOf = (data) => listOf(data) || (Array.isArray(data) ? data : []);
+  const header = (title, sub) => el("div", "head", el("span", "htitle", title), sub ? el("span", "hsub", sub) : null);
+  const count = (n, one, many) => n + " " + (n === 1 ? one : many);
+  function clock(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(r).padStart(2, "0");
+  }
+  function addressLine(a) {
+    if (!a) return "";
+    if (typeof a === "string") return oneLine(a, 200);
+    return [a.streetAddress, a.addressLocality, a.addressRegion].map((p) => oneLine(p, 80)).filter(Boolean).join(", ");
+  }
+  function phoneText(number) {
+    const n = String(number || "");
+    const m = n.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
+    return m ? "(" + m[1] + ") " + m[2] + "-" + m[3] : n;
+  }
+
+  // Maps
+  function pinMap(points) {
+    const geo = points.map((p) => p && p.geo).filter((g) => g && isFinite(g.latitude) && isFinite(g.longitude));
+    if (geo.length < 1) return null;
+    const lats = geo.map((g) => g.latitude), lons = geo.map((g) => g.longitude);
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons);
+    const spanLat = Math.max(maxLat - minLat, 0.002), spanLon = Math.max(maxLon - minLon, 0.002);
+    // Center the pins, so that a single place sits in the middle of the map.
+    const midLat = (minLat + maxLat) / 2, midLon = (minLon + maxLon) / 2;
+    const box = el("div", "pinmap");
+    points.forEach((p, index) => {
+      const g = p && p.geo;
+      if (!g || !isFinite(g.latitude)) return;
+      const pin = el("div", "mpin", el("div", "head", el("span", null, String(index + 1))));
+      pin.style.left = (50 + ((g.longitude - midLon) / spanLon) * 76) + "%";
+      pin.style.top = (54 + ((midLat - g.latitude) / spanLat) * 64) + "%";
+      box.append(pin);
+    });
+    return box;
+  }
+  // maps_search and maps_explore return a list of places; location_geocode returns one.
+  function renderPlaces(data) {
+    const one = data && !Array.isArray(data) && (data.geo || data.address);
+    const places = (one ? [data] : itemsOf(data)).filter((p) => p && typeof p === "object").slice(0, 25);
+    const card = el("article", "card mac");
+    card.append(header("Places", count(places.length, "result", "results")));
+    if (!places.length) { card.append(el("div", "empty", "No Results")); return card; }
+    const map = pinMap(places);
+    if (map) card.append(map);
+    const rows = el("div", "rows"); rows.style.setProperty("--inset", "48px");
+    places.forEach((p, index) => {
+      const lines = [addressLine(p.address), oneLine(p.telephone, 40)].filter(Boolean).join(" · ");
+      rows.append(el("div", "row", el("div", "pinglyph", String(index + 1)),
+        el("div", "main", el("div", "line", el("span", "who", oneLine(p.name, 160) || addressLine(p.address) || "Place")),
+          lines ? el("div", "preview", lines) : null, p.url ? el("div", "host", host(p.url)) : null)));
+    });
+    card.append(rows);
+    return card;
+  }
+  function turnGlyph(text) {
+    const t = String(text || "").toLowerCase();
+    if (/arrive|destination/.test(t)) return "🏁";
+    if (/u-turn/.test(t)) return "↩︎";
+    if (/left/.test(t)) return "↰";
+    if (/right/.test(t)) return "↱";
+    if (/merge|exit|ramp/.test(t)) return "⤴︎";
+    return "↑";
+  }
+  function renderTrip(data) {
+    const trip = data || {};
+    const steps = Array.isArray(trip.itinerary) ? trip.itinerary : [];
+    const destination = [...steps].reverse().find((s) => s && (s.name || (s.address && Object.keys(s.address).length))) || steps[steps.length - 1] || {};
+    const origin = trip.tripOrigin || {};
+    const card = el("article", "card mac trip");
+    const depart = new Date(trip.departureTime), arrive = new Date(trip.arrivalTime);
+    const placeName = (p) => oneLine(p && p.name, 120) || addressLine(p && p.address) ||
+      (p && p.geo ? p.geo.latitude.toFixed(3) + ", " + p.geo.longitude.toFixed(3) : "");
+    card.append(header(trip.name ? "Directions via " + oneLine(trip.name, 80) : "Directions"));
+    if (!isNaN(depart) && !isNaN(arrive)) {
+      const minutes = Math.round((arrive - depart) / 60000);
+      const text = minutes >= 60 ? Math.floor(minutes / 60) + " hr " + (minutes % 60) + " min" : minutes + " min";
+      card.append(el("div", "eta", el("span", "big", text), el("span", "hsub", "Arrive " + timeText(arrive))));
+    }
+    card.append(el("div", "route",
+      el("div", "stop", el("span", "sdot"), el("span", null, placeName(origin) || "Start")),
+      el("div", "stop", el("span", "sdot end"), el("span", null, placeName(destination) || "Destination"))));
+    const turns = steps.filter((s) => s && s.description);
+    if (turns.length) {
+      const rows = el("div", "rows"); rows.style.setProperty("--inset", "48px");
+      turns.forEach((s) => rows.append(el("div", "row", el("div", "arrow", turnGlyph(s.description)),
+        el("div", "main", el("div", "subject", oneLine(s.description, 200))))));
+      card.append(rows);
+    }
+    return card;
+  }
+  function renderLocation(data) {
+    const g = data && (data.geo || data);
+    const card = el("article", "card mac");
+    const lat = Number(g && g.latitude), lon = Number(g && g.longitude);
+    card.append(el("div", "head", el("div", "locdot"), el("span", "htitle", oneLine(data && data.name, 120) || "Current Location"),
+      el("span", "hsub", isFinite(lat) ? lat.toFixed(5) + ", " + lon.toFixed(5) : "")));
+    if (data && data.address) card.append(el("div", "empty", addressLine(data.address)));
+    return card;
+  }
+
+  // Music
+  function artwork(url, cls, glyph) {
+    const box = el("div", "art " + cls, glyph || "♪");
+    if (typeof url === "string" && /^https:\/\/[a-z0-9-]+\.mzstatic\.com\//i.test(url)) {
+      const img = document.createElement("img");
+      img.alt = ""; img.loading = "lazy";
+      img.src = url.replace(/\d+x\d+bb/, "120x120bb");
+      img.addEventListener("load", () => { box.textContent = ""; box.append(img); });
+    }
+    return box;
+  }
+  // music_now_playing: { state, title, artist, album, duration, position }.
+  function renderNowPlaying(data) {
+    const d = data || {};
+    const title = oneLine(d.title, 160);
+    const artist = oneLine(d.artist, 120);
+    const album = oneLine(d.album, 120);
+    const state = String(d.state || "").toLowerCase();
+    const duration = Number(d.duration) || 0;
+    const position = Number(d.position) || 0;
+    const card = el("article", "card mac");
+    const info = el("div", "main",
+      el("div", "ttl", title || (state === "stopped" ? "Not Playing" : "Music")),
+      artist || album ? el("div", "by", [artist, album].filter(Boolean).join(" — ")) : null);
+    if (duration > 0) {
+      const bar = el("div", "bar", el("span")); bar.firstChild.style.width = Math.min(100, (position / duration) * 100) + "%";
+      info.append(bar, el("div", "times", el("span", null, clock(position)), el("span", null, "-" + clock(duration - position))));
+    }
+    card.append(el("div", "np", el("div", "art", "♫"), info,
+      el("div", "state", state === "playing" ? "❚❚" : state === "paused" ? "▶︎" : "■")));
+    return card;
+  }
+  // music_catalog_search: [{ type, title, artistName, artworkURL }].
+  // music_playlist_tracks: { name, total, tracks: [{ name, artist, album, duration }] }.
+  function renderMusicItems(data) {
+    const items = itemsOf(data).filter((i) => i && typeof i === "object");
+    const card = el("article", "card mac");
+    const total = data && !Array.isArray(data) ? data.total : null;
+    card.append(header(oneLine(data && !Array.isArray(data) && data.name, 120) || "Apple Music", count(Number(total) || items.length, "item", "items")));
+    const rows = el("div", "rows"); rows.style.setProperty("--inset", "62px"); const nodes = [];
+    for (const i of items.slice(0, 200)) {
+      const kind = String(i.type || "song").toLowerCase();
+      const title = oneLine(i.title || i.name, 160) || "Untitled";
+      const by = [oneLine(i.artistName || i.artist, 120), kind === "song" ? oneLine(i.album, 120) : humanize(kind)].filter(Boolean).join(" · ");
+      const time = Number(i.duration);
+      const row = el("div", "row", artwork(i.artworkURL, "sm" + (kind === "artist" ? " round" : ""), kind === "artist" ? "👤" : "♪"),
+        el("div", "main", el("div", "line", el("span", "subject", title), isFinite(time) && time > 0 ? el("span", "when", clock(time)) : null),
+          by ? el("div", "preview", by) : null));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function renderPlaylists(data) {
+    const lists = itemsOf(data).filter((p) => p && typeof p === "object");
+    const card = el("article", "card mac");
+    card.append(header("Library", count(lists.length, "playlist", "playlists")));
+    const groups = [["system", "Library"], ["folder", "Folders"], ["smart", "Smart Playlists"], ["user", "Playlists"]];
+    const nodes = [];
+    for (const [kind, label] of groups) {
+      const members = lists.filter((p) => (p.kind || "user") === kind);
+      if (!members.length) continue;
+      card.append(el("div", "sectionlabel", label));
+      const rows = el("div", "rows"); rows.style.setProperty("--inset", "54px");
+      for (const p of members) {
+        const glyph = { smart: "⚙︎", system: "♫", folder: "📁" }[kind] || "♪";
+        const row = el("div", "row", el("div", "art pl", glyph),
+          el("div", "main", el("div", "line", el("span", "subject", oneLine(p.name, 160)),
+            kind === "folder" ? null : el("span", "when", count(Number(p.trackCount) || 0, "song", "songs")))));
+        nodes.push(row); rows.append(row);
+      }
+      card.append(rows);
+    }
+    limitRows(card, nodes, 18);
+    return card;
+  }
+
+  // Phone, Voicemail, Voice Memos
+  function renderCalls(data) {
+    const calls = itemsOf(data).filter((c) => c && typeof c === "object");
+    const card = el("article", "card mac");
+    card.append(header("Recents", count(calls.length, "call", "calls")));
+    const rows = el("div", "rows"); rows.style.setProperty("--inset", "36px"); const nodes = [];
+    for (const c of calls) {
+      const missed = c.callType === "missed";
+      const who = oneLine(c.name, 120) || phoneText(c.phoneNumber) || "Unknown";
+      const kind = [c.name ? phoneText(c.phoneNumber) : "", missed ? "Missed" : humanize(c.callType || "call"),
+        Number(c.durationSeconds) > 0 ? clock(c.durationSeconds) : ""].filter(Boolean).join(" · ");
+      const row = el("div", "row", el("div", "callglyph", c.callType === "outgoing" ? "↗" : ""),
+        el("div", "main", el("div", "line", el("span", "who" + (missed ? " missed" : ""), who), el("span", "when", shortDate(c.date))),
+          el("div", "preview", kind)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function renderVoicemails(data) {
+    const items = itemsOf(data).filter((v) => v && typeof v === "object");
+    const card = el("article", "card mac");
+    card.append(header("Voicemail", count(items.length, "message", "messages")));
+    const rows = el("div", "rows"); const nodes = [];
+    for (const v of items) {
+      const type = v.type === "faceTimeVideo" ? "FaceTime Video" : v.type === "faceTimeAudio" ? "FaceTime Audio" : "";
+      const row = el("div", "row", el("div", "dotcol", v.isRead === false ? el("div", "dot") : null),
+        el("div", "main", el("div", "line", el("span", "who", phoneText(v.sender) || "Unknown"),
+          el("span", "when", shortDate(v.date))),
+          el("div", "preview", [type, clock(v.durationSeconds)].filter(Boolean).join(" · "),
+            v.transcribed ? el("span", "badge", "Transcript") : null)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function waveGlyph() {
+    const box = el("div", "wave");
+    for (const h of [8, 14, 20, 12, 16, 9]) { const bar = el("i"); bar.style.height = h + "px"; box.append(bar); }
+    return box;
+  }
+  function renderMemos(data) {
+    const items = itemsOf(data).filter((m) => m && typeof m === "object");
+    const card = el("article", "card mac");
+    card.append(header("All Recordings", count(items.length, "recording", "recordings")));
+    const rows = el("div", "rows"); rows.style.setProperty("--inset", "48px"); const nodes = [];
+    for (const m of items) {
+      const d = new Date(m.date);
+      const row = el("div", "row", waveGlyph(),
+        el("div", "main", el("div", "line", el("span", "who", oneLine(m.title, 160) || "New Recording"),
+          el("span", "dur", clock(m.durationSeconds))),
+          el("div", "preview", isNaN(d) ? "" : d.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" }),
+            m.transcribed ? el("span", "badge", "Transcript") : null)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+
+  // Shortcuts
+  const SHORTCUT_COLORS = ["#ff6961", "#ff9f0a", "#30b0c7", "#5e5ce6", "#bf5af2", "#ff375f", "#32d74b", "#0a84ff", "#ac8e68", "#64d2ff"];
+  function renderShortcuts(data) {
+    const names = list(data).filter((s) => typeof s === "string");
+    const card = el("article", "card mac");
+    card.append(header("Shortcuts", count(names.length, "shortcut", "shortcuts")));
+    const grid = el("div", "tiles");
+    names.slice(0, 60).forEach((name) => {
+      let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+      const tile = el("div", "tile", el("div", "ti", "⚡︎"), el("div", "tn", oneLine(name, 80)));
+      tile.style.background = "linear-gradient(160deg, " + SHORTCUT_COLORS[h % SHORTCUT_COLORS.length] + ", " + SHORTCUT_COLORS[(h >>> 4) % SHORTCUT_COLORS.length] + ")";
+      grid.append(tile);
+    });
+    card.append(grid);
+    return card;
+  }
+
+  /* ════════ Result ════════ */
+  const RENDERERS = {
+    note: renderNote,
+    events: renderEvents,
+    contacts: renderContacts,
+    "weather-current": renderWeatherCurrent,
+    "weather-hourly": renderWeatherHourly,
+    "weather-daily": renderWeatherDaily,
+    "mail-list": renderMailList,
+    "mail-message": renderMailMessage,
+    "messages-thread": renderMessagesThread,
+    "maps-places": renderPlaces,
+    "maps-trip": renderTrip,
+    location: renderLocation,
+    "music-now": renderNowPlaying,
+    "music-items": renderMusicItems,
+    "music-playlists": renderPlaylists,
+    "phone-calls": renderCalls,
+    voicemails: renderVoicemails,
+    "voice-memos": renderMemos,
+    shortcuts: renderShortcuts,
+    auto: renderAuto
+  };
+
+  function dataFrom(result) {
+    if (result && result.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
+    const block = result && Array.isArray(result.content) ? result.content.find((b) => b && b.type === "text") : null;
+    if (!block) return null;
+    try { return JSON.parse(block.text); } catch (_) { return typeof block.text === "string" ? block.text : null; }
+  }
+
+  function show(kind, data) {
+    root.textContent = "";
+    let node = null;
+    try { node = data != null ? (RENDERERS[kind] || renderAuto)(data) : null; } catch (_) { node = null; }
+    if (!node && data != null) { try { node = renderAuto(data); } catch (_) { node = null; } }
+    root.append(node || el("div", "card", el("div", "empty", "This result can't be shown here.")));
+    if (node && node.afterMount) node.afterMount();
+  }
+
+  // MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host.
+  let nextId = 1, ready = false, lastSize = "", received = false;
+  const waiting = new Map();
+  const post = (message) => window.parent.postMessage(message, "*");
+  const notify = (method, params) => post({ jsonrpc: "2.0", method, ...(params ? { params } : {}) });
+
+  function applyContext(context) {
+    if (!context || typeof context !== "object") return;
+    if (typeof context.locale === "string" && context.locale) locale = context.locale;
+    if (context.theme === "light" || context.theme === "dark") document.documentElement.dataset.theme = context.theme;
+  }
+
+  function reportSize() {
+    if (!ready) return;
+    const rect = document.documentElement.getBoundingClientRect();
+    const width = Math.ceil(rect.width), height = Math.ceil(rect.height);
+    if (!(width > 0 && height > 0)) return;
+    const size = width + "x" + height;
+    if (size === lastSize) return;
+    lastSize = size;
+    notify("ui/notifications/size-changed", { width, height });
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.id != null && waiting.has(message.id) && ("result" in message || "error" in message)) {
+      const done = waiting.get(message.id);
+      waiting.delete(message.id);
+      done(message.result || null);
+      return;
+    }
+    switch (message.method) {
+      case "ui/notifications/tool-result": {
+        let result = message.params || {};
+        // Some hosts wrap the result; take it either way.
+        if (!Array.isArray(result.content) && result.result && typeof result.result === "object") result = result.result;
+        else if (!Array.isArray(result.content) && result.toolResult && typeof result.toolResult === "object") result = result.toolResult;
+        received = true;
+        const meta = result._meta && typeof result._meta === "object" ? result._meta : {};
+        const viewData = meta["imcp/viewData"] && typeof meta["imcp/viewData"] === "object" ? meta["imcp/viewData"] : {};
+        calendarColors = viewData.calendarColors && typeof viewData.calendarColors === "object" ? viewData.calendarColors : {};
+        show(meta[VIEW_KEY], dataFrom(result));
+        reportSize();
+        break;
+      }
+      case "ui/notifications/host-context-changed": applyContext(message.params); break;
+      case "ui/resource-teardown":
+        if (message.id != null) post({ jsonrpc: "2.0", id: message.id, result: {} });
+        break;
+    }
+  });
+
+  const id = nextId++;
+  waiting.set(id, (result) => {
+    if (result) applyContext(result.hostContext);
+    ready = true;
+    notify("ui/notifications/initialized");
+    reportSize();
+  });
+  post({
+    jsonrpc: "2.0", id, method: "ui/initialize",
+    params: { appInfo: { name: "iMCP", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" }
+  });
+  new ResizeObserver(reportSize).observe(document.body);
+  // A host that never sends the result would leave an empty card: say where the result is.
+  setTimeout(() => {
+    if (received || root.childElementCount) return;
+    root.append(el("div", "card", el("div", "empty", "This view didn't receive the result. The conversation has it.")));
+    reportSize();
+  }, 20000);
+  // For a page opened by itself, such as a preview: window.iMCPView("events", data).
+  window.iMCPView = show;
+})();
+</script>
+</body>
+</html>
