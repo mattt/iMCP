@@ -101,6 +101,99 @@ final class NotesTests: XCTestCase {
         XCTAssertNil(web?["contentSize"])
     }
 
+    private func scan(_ id: String, type: String, recognized: String?) -> Run {
+        Run(
+            text: "\u{FFFC}",
+            attachment: Attachment(id: Attachment.ID(id)!, typeIdentifier: type, recognizedText: recognized)
+        )
+    }
+
+    func testRecognizedTextIsLabeledTrimmedAndOmittedWhenEmpty() {
+        let image = Attachment(id: Attachment.ID("I1")!, typeIdentifier: "public.jpeg", recognizedText: "  Receipt\n")
+        XCTAssertEqual(recognizedTextProperties(of: image), ["recognizedText": "Receipt"])
+        for empty in [nil, "", " \n "] {
+            let blank = Attachment(id: Attachment.ID("I2")!, typeIdentifier: "public.jpeg", recognizedText: empty)
+            XCTAssertTrue(recognizedTextProperties(of: blank).isEmpty)
+        }
+    }
+
+    func testRecognizedTextKeepsOnlyTheFirstReadingOfEachLine() {
+        // As Notes stores it: each line, then its other readings indented by a tab.
+        let stored =
+            "pick up the dry cleaning\n\tpick up the dry c1eaning\n\tpick upthe dry cleaning\nthen the bank\n\tthen the bark"
+        let image = Attachment(id: Attachment.ID("I1")!, typeIdentifier: "public.png", recognizedText: stored)
+        XCTAssertEqual(
+            recognizedTextProperties(of: image),
+            ["recognizedText": "pick up the dry cleaning\nthen the bank"]
+        )
+        let onlyAlternates = Attachment(id: Attachment.ID("I2")!, recognizedText: "\tstray reading")
+        XCTAssertTrue(recognizedTextProperties(of: onlyAlternates).isEmpty)
+    }
+
+    func testRecognizedTextIsCutAndFlaggedPastTheLimit() {
+        let long = Attachment(id: Attachment.ID("I1")!, recognizedText: String(repeating: "a", count: 25))
+        let cut = recognizedTextProperties(of: long, limit: 10)
+        XCTAssertEqual(cut["recognizedText"], .string(String(repeating: "a", count: 10)))
+        XCTAssertEqual(cut["recognizedTextTruncated"], true)
+        let exact = recognizedTextProperties(of: long, limit: 25)
+        XCTAssertNil(exact["recognizedTextTruncated"])
+    }
+
+    func testAttachmentValuesAndImageTextCarryRecognizedText() {
+        let content = Content(paragraphs: [
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: "Invoice total")]),
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: "Invoice total")]),
+            Paragraph(runs: [scan("I2", type: "public.png", recognized: nil)]),
+            Paragraph(runs: [attachment("T1", type: "com.apple.notes.inlinetextattachment.hashtag", text: "#bills")]),
+        ])
+        let listed = attachmentValues(in: content) { _ in nil }.compactMap(\.objectValue)
+        XCTAssertEqual(listed.count, 2)
+        XCTAssertEqual(listed[0]["recognizedText"], "Invoice total")
+        XCTAssertNil(listed[1]["recognizedText"])
+
+        let imageText = imageTextValues(in: content).compactMap(\.objectValue)
+        XCTAssertEqual(imageText.count, 1)
+        XCTAssertEqual(imageText[0]["@id"], .string("I1"))
+        XCTAssertEqual(imageText[0]["kind"], "image")
+        XCTAssertEqual(imageText[0]["recognizedText"], "Invoice total")
+    }
+
+    func testHandwritingTextIsLabeledSeparatelyFromRecognizedText() {
+        let drawing = Attachment(
+            id: Attachment.ID("D1")!,
+            typeIdentifier: "com.apple.paper",
+            recognizedText: "Sketch label",
+            handwritingText: "  buy milk\n\tbuy m1lk\neggs "
+        )
+        XCTAssertEqual(handwritingTextProperties(of: drawing), ["handwritingText": "buy milk\neggs"])
+        XCTAssertEqual(recognizedTextProperties(of: drawing), ["recognizedText": "Sketch label"])
+        let blank = Attachment(id: Attachment.ID("D2")!, handwritingText: " \n")
+        XCTAssertTrue(handwritingTextProperties(of: blank).isEmpty)
+        let long = Attachment(id: Attachment.ID("D3")!, handwritingText: String(repeating: "a", count: 25))
+        let cut = handwritingTextProperties(of: long, limit: 10)
+        XCTAssertEqual(cut["handwritingText"], .string(String(repeating: "a", count: 10)))
+        XCTAssertEqual(cut["handwritingTextTruncated"], true)
+    }
+
+    func testAttachmentValuesAndImageTextCarryHandwritingText() {
+        let drawing = Run(
+            text: "\u{FFFC}",
+            attachment: Attachment(
+                id: Attachment.ID("D1")!,
+                typeIdentifier: "com.apple.paper",
+                handwritingText: "buy milk"
+            )
+        )
+        let content = Content(paragraphs: [Paragraph(runs: [drawing])])
+        let listed = attachmentValues(in: content) { _ in nil }.compactMap(\.objectValue)
+        XCTAssertEqual(listed[0]["handwritingText"], "buy milk")
+        XCTAssertNil(listed[0]["recognizedText"])
+        let imageText = imageTextValues(in: content).compactMap(\.objectValue)
+        XCTAssertEqual(imageText.count, 1)
+        XCTAssertEqual(imageText[0]["@id"], .string("D1"))
+        XCTAssertEqual(imageText[0]["handwritingText"], "buy milk")
+    }
+
     func testFolderPathStopsAtUnknownParentsAndLoops() {
         let a = TopoText.Folder.ID("A")!
         let b = TopoText.Folder.ID("B")!

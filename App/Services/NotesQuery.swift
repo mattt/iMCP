@@ -249,6 +249,81 @@ func attachmentValues(
             if let size = fileSize(attachment) {
                 object["contentSize"] = .int(size)
             }
+            object.merge(recognizedTextProperties(of: attachment)) { current, _ in current }
+            object.merge(handwritingTextProperties(of: attachment)) { current, _ in current }
+            values.append(.object(object))
+        }
+    }
+    return values
+}
+
+/// The most characters of an image's recognized text that a tool result carries for one attachment.
+let recognizedTextLimit = 4_000
+
+/// The text that Notes recognized in an image or scan, labeled as such, or nothing if there is none.
+///
+/// This is not note text: Notes finds it by reading the picture, so it can be wrong or incomplete.
+/// Notes follows each recognized line with its other readings of that line, indented by a tab;
+/// only the first reading is kept. A long text is cut at `limit` characters and flagged
+/// with `recognizedTextTruncated`.
+func recognizedTextProperties(
+    of attachment: TopoText.Note.Attachment,
+    limit: Int = recognizedTextLimit
+) -> [String: Value] {
+    labeledReadings(attachment.recognizedText, key: "recognizedText", limit: limit)
+}
+
+/// The text that Notes recognized in handwriting in a drawing, labeled as such, or nothing if there is none.
+///
+/// Like `recognizedTextProperties(of:limit:)`, this is not note text and can be wrong or incomplete;
+/// it is trimmed, cut at `limit` characters, and flagged with `handwritingTextTruncated`.
+/// `firstReadings(of:)` leaves text without tab-indented alternate readings unchanged,
+/// so it is applied here too.
+func handwritingTextProperties(
+    of attachment: TopoText.Note.Attachment,
+    limit: Int = recognizedTextLimit
+) -> [String: Value] {
+    labeledReadings(attachment.handwritingText, key: "handwritingText", limit: limit)
+}
+
+private func labeledReadings(_ stored: String?, key: String, limit: Int) -> [String: Value] {
+    guard let stored else { return [:] }
+    let text = firstReadings(of: stored)
+    guard !text.isEmpty else { return [:] }
+    guard text.count > limit else { return [key: .string(text)] }
+    return [
+        key: .string(String(text.prefix(limit))),
+        "\(key)Truncated": true,
+    ]
+}
+
+/// Recognized text without the alternative readings that Notes stores after each line,
+/// on lines that start with a tab, and without surrounding whitespace.
+func firstReadings(of recognized: String) -> String {
+    recognized.split(separator: "\n", omittingEmptySubsequences: false)
+        .filter { !$0.hasPrefix("\t") }
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// The attachments of a note that have recognized or handwriting text, for `notes_read`, in the order they appear.
+///
+/// Each has the attachment's `@id` (the same one `notes_attachments` lists), its `kind`,
+/// and the properties of `recognizedTextProperties(of:limit:)` and `handwritingTextProperties(of:limit:)`.
+func imageTextValues(in content: TopoText.Note.Content) -> [Value] {
+    var seen: Set<TopoText.Note.Attachment.ID> = []
+    var values: [Value] = []
+    for paragraph in content.paragraphs {
+        for attachment in paragraph.runs.compactMap(\.attachment) {
+            guard !attachment.kind.isInline, seen.insert(attachment.id).inserted else { continue }
+            let text = recognizedTextProperties(of: attachment)
+                .merging(handwritingTextProperties(of: attachment)) { current, _ in current }
+            guard !text.isEmpty else { continue }
+            var object: [String: Value] = [
+                "@id": .string(attachment.id.description),
+                "kind": .string(attachment.kind.label),
+            ]
+            object.merge(text) { current, _ in current }
             values.append(.object(object))
         }
     }
