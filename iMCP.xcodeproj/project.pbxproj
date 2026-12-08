@@ -57,6 +57,9 @@
 		A50000000000000000000030 /* Envelope in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000040 /* Envelope */; };
 		4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000013 /* MessagesFetchTests.swift */; };
 		4D5347000000000000000021 /* ../../App/Services/Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000011 /* ../../App/Services/Messages.swift */; };
+		504E45000000000000000023 /* PhoneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000013 /* PhoneTests.swift */; };
+		504E45000000000000000021 /* ../../App/Services/Phone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000011 /* ../../App/Services/Phone.swift */; };
+		504E45000000000000000022 /* ../../App/Shared/PhoneNumberMatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */; };
 		4D5347000000000000000030 /* iMessage in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5347000000000000000040 /* iMessage */; };
 		B0D1DEADBEEF000000000002 /* BonjourDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D1DEADBEEF000000000001 /* BonjourDiscovery.swift */; };
 		5EC5A1E70000000000000002 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
@@ -203,6 +206,9 @@
 		A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Foundation+Extensions.swift"; sourceTree = "<group>"; };
 		4D5347000000000000000013 /* MessagesFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFetchTests.swift; sourceTree = "<group>"; };
 		4D5347000000000000000011 /* ../../App/Services/Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Messages.swift; sourceTree = "<group>"; };
+		504E45000000000000000013 /* PhoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTests.swift; sourceTree = "<group>"; };
+		504E45000000000000000011 /* ../../App/Services/Phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Phone.swift; sourceTree = "<group>"; };
+		504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/PhoneNumberMatch.swift; sourceTree = "<group>"; };
 		B0D1DEADBEEF000000000001 /* BonjourDiscovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BonjourDiscovery.swift; path = ../../CLI/BonjourDiscovery.swift; sourceTree = "<group>"; };
 		5EC5A1E70000000000000001 /* LocalSocket.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LocalSocket.swift; path = ../../CLI/LocalSocket.swift; sourceTree = "<group>"; };
 		C1E5161A0000000000000001 /* ClientSignature.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClientSignature.swift; path = ../../CLI/ClientSignature.swift; sourceTree = "<group>"; };
@@ -427,6 +433,9 @@
 				A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */,
 				4D5347000000000000000013 /* MessagesFetchTests.swift */,
 				4D5347000000000000000011 /* ../../App/Services/Messages.swift */,
+				504E45000000000000000013 /* PhoneTests.swift */,
+				504E45000000000000000011 /* ../../App/Services/Phone.swift */,
+				504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */,
 				B13400000000000000000010 /* AppleScriptTests.swift */,
 				C0A7E00000000000000000B1 /* ConnectionApprovalGateTests.swift */,
 				C0A7E00000000000000000A1 /* ../../App/Controllers/ConnectionApprovalGate.swift */,
@@ -816,6 +825,9 @@
 				A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */,
 				4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */,
 				4D5347000000000000000021 /* ../../App/Services/Messages.swift in Sources */,
+				504E45000000000000000023 /* PhoneTests.swift in Sources */,
+				504E45000000000000000021 /* ../../App/Services/Phone.swift in Sources */,
+				504E45000000000000000022 /* ../../App/Shared/PhoneNumberMatch.swift in Sources */,
 				B13400000000000000000020 /* AppleScriptTests.swift in Sources */,
 				A30000000000000000000020 /* HomeToolsTests.swift in Sources */,
 				A30000000000000000000021 /* ../../Shared/Home/HomeBackend.swift in Sources */,
