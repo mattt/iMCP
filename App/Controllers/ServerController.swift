@@ -1506,7 +1506,9 @@ actor ServerNetworkManager {
                             return CallTool.Result(
                                 content: [.text(text: text, annotations: nil, _meta: nil)],
                                 isError: false,
-                                _meta: AppWidget.resultMeta(forTool: params.name, viewData: viewData.data)
+                                _meta: service.tools.first(where: { $0.name == params.name }).flatMap {
+                                    AppWidget.resultMeta(for: $0, viewData: viewData.data)
+                                }
                             )
                         }
                     } catch {

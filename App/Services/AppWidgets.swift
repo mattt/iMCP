@@ -7,7 +7,7 @@ import MCP
 /// Each widget is an HTML file in the app's resources. Its address carries a digest of the file,
 /// because clients keep a widget by its address; an older address still gets the current file.
 enum AppWidget: String, CaseIterable, Sendable {
-    /// Results drawn like the Apple apps: a note, calendar events, contacts, weather, and so on.
+    /// Results drawn like the Apple apps: a note, calendar events, reminders, contacts, weather, and so on.
     /// The result's `_meta[viewKey]` names the kind; the view reads the same JSON text that the model gets.
     case view = "imcp-view"
 
@@ -55,9 +55,15 @@ enum AppWidget: String, CaseIterable, Sendable {
         if binary.contains(where: { name.hasPrefix($0) || name.hasSuffix($0) }) { return nil }
         switch name {
         case "notes_read": return "note"
-        case "events_fetch": return "events"
-        case "contacts_me", "contacts_search", "contacts_list": return "contacts"
+        case "events_fetch", "events_create", "events_update": return "events"
+        case "calendars_list": return "calendars"
+        case "contacts_me", "contacts_search", "contacts_list", "contacts_create", "contacts_update": return "contacts"
+        case "reminders_today", "reminders_overdue", "reminders_upcoming", "reminders_fetch", "reminders_search",
+            "reminders_get", "reminders_create", "reminders_update", "reminders_complete", "reminders_delete_batch":
+            return "reminders"
+        case "reminders_lists", "reminders_lists_get": return "reminder-lists"
         case "weather_current": return "weather-current"
+        case "weather_minute": return "weather-minute"
         case "weather_hourly": return "weather-hourly"
         case "weather_daily": return "weather-daily"
         case "mail_messages_search": return "mail-list"
@@ -73,20 +79,48 @@ enum AppWidget: String, CaseIterable, Sendable {
         case "voicemails_fetch": return "voicemails"
         case "voice_memos_fetch": return "voice-memos"
         case "shortcuts_list": return "shortcuts"
+        case "files_list", "files_search": return "files"
+        case "homes_list": return "home-homes"
+        case "rooms_list": return "home-rooms"
+        case "scenes_list": return "home-scenes"
+        case "accessories_list": return "home-accessories"
         default: return "auto"
         }
     }
 
-    /// The view's `_meta` for `tool` in `tools/list`, or none for a tool whose result the view can't show.
-    static func toolMeta(for tool: Tool) -> [String: Value] {
-        guard let kind = kind(forTool: tool.name) else { return [:] }
+    /// The setting that shows result cards only for changes, such as a new reminder or an updated event.
+    /// Lookups, which a model often makes for itself while it researches, come back as text alone,
+    /// and so do changes that the card could only show as a list of fields. Off unless the person turns it on.
+    static let changesOnlyKey = "resultCardsChangesOnly"
+
+    /// The kind of a result that gets no card. The view draws nothing for it,
+    /// for a client that still has the tool list from before the setting changed.
+    static let hiddenKind = "none"
+
+    /// Whether clients get a card for `tool`'s results. With cards for changes only,
+    /// a tool gets one when it makes changes and has a view of its own; the generic view (`auto`) doesn't count.
+    static func showsCard(for tool: Tool, defaults: UserDefaults = .standard) -> Bool {
+        guard let kind = kind(forTool: tool.name) else { return false }
+        guard defaults.bool(forKey: changesOnlyKey) else { return true }
+        return tool.isWrite && kind != "auto"
+    }
+
+    /// The view's `_meta` for `tool` in `tools/list`, or none for a tool whose results get no card.
+    static func toolMeta(for tool: Tool, defaults: UserDefaults = .standard) -> [String: Value] {
+        guard showsCard(for: tool, defaults: defaults), let kind = kind(forTool: tool.name) else { return [:] }
         return view.toolMeta(kind: kind)
     }
 
-    /// The `_meta` of a result of the tool named `name`:
-    /// what kind of result it is, and any data the tool left for the view.
-    static func resultMeta(forTool name: String, viewData: [String: Value] = [:]) -> Metadata? {
-        guard let kind = kind(forTool: name) else { return nil }
+    /// The `_meta` of a result of `tool`: what kind of result it is, and any data the tool left for the view.
+    static func resultMeta(
+        for tool: Tool,
+        viewData: [String: Value] = [:],
+        defaults: UserDefaults = .standard
+    ) -> Metadata? {
+        guard let kind = kind(forTool: tool.name) else { return nil }
+        guard showsCard(for: tool, defaults: defaults) else {
+            return Metadata(additionalFields: [viewKey: .string(hiddenKind)])
+        }
         var fields: [String: Value] = [viewKey: .string(kind)]
         if !viewData.isEmpty { fields[viewDataKey] = .object(viewData) }
         return Metadata(additionalFields: fields)

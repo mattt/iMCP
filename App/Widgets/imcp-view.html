@@ -276,6 +276,33 @@ body {
   .note .foot { padding: 10px 18px 14px; }
   .note .title { font-size: 23px; }
 }
+:root[data-hidden], :root[data-hidden] body { display: none; height: 0; }
+.wx .minutes { display: flex; align-items: flex-end; gap: 1px; height: 56px; padding-top: 6px; }
+.wx .minutes .bar { flex: 1; min-height: 2px; border-radius: 1px; background: rgba(255,255,255,.85); }
+.wx .mticks { display: flex; justify-content: space-between; font-size: 11px; opacity: .75; padding-top: 4px; }
+.reminders .ahead { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.reminders .atitle { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.reminders .asub { font-size: 12px; color: var(--text2); }
+.reminders .rrows { padding: 2px 0 8px; }
+.reminders .grouplabel { padding: 10px 16px 2px; font-size: 12px; font-weight: 600; color: var(--text2); }
+.reminders .rrow { display: flex; gap: 10px; align-items: flex-start; padding: 8px 16px; position: relative; }
+.reminders .rrow + .rrow::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 0.5px solid var(--line); }
+.reminders .rrow.lead + .rrow.lead::before { left: 46px; }
+.reminders .rcircle { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--text2); display: flex; align-items: center; justify-content: center; }
+.reminders .rcircle.done { background: #ff9500; border-color: #ff9500; }
+.reminders .rcircle.done svg { width: 11px; height: 11px; }
+.reminders .rmain { min-width: 0; flex: 1; }
+.reminders .rtitle { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+.reminders .rtitle.done { color: var(--text2); }
+.reminders .rbang { color: #ff9500; font-weight: 700; }
+.reminders .rflag { color: #ff9500; }
+.reminders .rnotes { font-size: 12.5px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.reminders .rmeta { font-size: 12.5px; color: var(--text2); margin-top: 1px; }
+.reminders .rlistdot { flex: none; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #fff; }
+.reminders .rcaldot { flex: none; width: 12px; height: 12px; margin: 4px 8px 0; border-radius: 50%; }
+.reminders .rtitle.strong { font-weight: 600; }
+.reminders .rfile { flex: none; width: 22px; font-size: 16px; line-height: 1.2; }
+.reminders .rcount { margin-left: auto; font-size: 14px; color: var(--text2); align-self: center; }
 </style>
 </head>
 <body>
@@ -1229,6 +1256,260 @@ body {
     return card;
   }
 
+  /* ════════ Reminders and calendars ════════ */
+  const PALETTE = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#30b0c7", "#007aff", "#5856d6", "#af52de", "#ff2d55", "#a2845e", "#8e8e93"];
+  const hashColor = (text) => { let h = 0; for (const ch of String(text || "")) h = (h * 31 + ch.codePointAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
+  const NAMED_COLORS = {
+    red: "#ff3b30", crimson: "#d70015", orange: "#ff9500", yellow: "#ffcc00", "vibrant amber": "#ffcc00",
+    green: "#34c759", teal: "#30b0c7", "bright teal": "#00c7be", azure: "#007aff", blue: "#007aff",
+    indigo: "#5856d6", purple: "#af52de", "dark purple": "#8944ab", magenta: "#ff2d55", pink: "#ff2d55",
+    brown: "#a2845e", gray: "#8e8e93", grey: "#8e8e93",
+  };
+  function colorOf(item) {
+    const hex = item && typeof item.colorHex === "string" && /^#[0-9a-f]{6}$/i.test(item.colorHex) ? item.colorHex : null;
+    return hex || NAMED_COLORS[String((item && item.color) || "").toLowerCase()] || hashColor(item && (item.title || item.name));
+  }
+  // A due date as Reminders shows it: Today, Tomorrow, Yesterday, a weekday, or a date, with the time unless all-day.
+  function dueText(value, allDay) {
+    if (typeof value !== "string") return { text: "", overdue: false };
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const d = dateOnly ? new Date(value + "T00:00:00") : new Date(value);
+    if (isNaN(d)) return { text: "", overdue: false };
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const day = new Date(d); day.setHours(0, 0, 0, 0);
+    const days = Math.round((day - today) / 864e5);
+    const name = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday"
+      : days > 1 && days < 7 ? d.toLocaleDateString(locale, { weekday: "long" })
+      : d.toLocaleDateString(locale, { month: "numeric", day: "numeric", year: day.getFullYear() === today.getFullYear() ? undefined : "2-digit" });
+    const timed = !(allDay === true || dateOnly);
+    const overdue = timed ? d < new Date() : days < 0;
+    return { text: timed ? name + ", " + timeText(d) : name, overdue };
+  }
+  function reminderItems(data) {
+    if (Array.isArray(data)) return data;
+    if (!data || typeof data !== "object") return [];
+    for (const key of ["items", "reminders", "results"]) if (Array.isArray(data[key])) return data[key];
+    if (data.reminder && typeof data.reminder === "object") return [data.reminder];
+    return typeof data.title === "string" ? [data] : [];
+  }
+  function reminderRow(r) {
+    const done = r.completed === true;
+    const circle = el("div", "rcircle" + (done ? " done" : ""));
+    if (done) circle.append(okIcon());
+    const due = dueText(r.dueDate, r.allDay);
+    const bang = r.priority === "high" ? "!!! " : r.priority === "medium" ? "!! " : r.priority === "low" ? "! " : "";
+    const title = el("div", "rtitle" + (done ? " done" : ""), bang ? el("span", "rbang", bang) : null, str(r.title, 300) || "New Reminder");
+    if (r.flagged === true) title.append(el("span", "rflag", " ⚑"));
+    const notes = str(r.notes, 400).split("\n")[0];
+    const meta = [];
+    if (due.text) meta.push(el("span", due.overdue && !done ? "missed" : null, due.text));
+    if (r.recurrence) meta.push(el("span", null, "↻"));
+    if (r.list) meta.push(el("span", null, str(r.list, 80)));
+    const metaLine = meta.length ? el("div", "rmeta") : null;
+    meta.forEach((m, i) => { if (i) metaLine.append(" · "); metaLine.append(m); });
+    return el("div", "rrow lead", circle, el("div", "rmain", title, notes ? el("div", "rnotes", notes) : null, metaLine));
+  }
+  function renderReminders(data) {
+    const card = el("article", "card mac reminders");
+    // A change to several reminders: how many, and which failed.
+    if (data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.succeeded) && Array.isArray(data.results)) {
+      const n = data.succeeded.length, bad = (data.failed || []).length + (data.uncertain || []).length;
+      const op = String(data.operation || "");
+      const verb = { complete: "Completed", delete: "Deleted" }[op] || humanize(op || "Updated");
+      card.append(el("div", "ahead", el("div", "ok", okIcon()),
+        el("div", null, el("div", "atitle", op === "uncomplete" ? "Marked " + count(n, "reminder", "reminders") + " as not completed" : verb + " " + count(n, "reminder", "reminders")),
+          bad ? el("div", "asub missed", count(bad, "reminder", "reminders") + " not changed") : null)));
+      return card;
+    }
+    const items = reminderItems(data).filter((r) => r && typeof r === "object").slice(0, 200);
+    if (!items.length) { card.append(el("div", "empty", "No reminders")); return card; }
+    const single = !Array.isArray(data) && items.length === 1 && items[0] === data;
+    const status = data && !Array.isArray(data) ? scalarText(data.status || "") : "";
+    const heading = single ? (DONE.test(status) ? humanize(status) : "Reminder") : count(items.length, "Reminder", "Reminders");
+    card.append(header(heading, single ? "" : (typeof data.count === "number" && data.count > items.length ? "First " + items.length + " of " + data.count : "")));
+    const rows = el("div", "rrows"), nodes = [];
+    for (const r of items) { const row = reminderRow(r); nodes.push(row); rows.append(row); }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function renderReminderLists(data) {
+    const lists = (Array.isArray(data) ? data : reminderItems(data)).filter((l) => l && typeof l === "object");
+    const card = el("article", "card mac reminders");
+    card.append(header("My Lists", count(lists.length, "list", "lists")));
+    const rows = el("div", "rrows");
+    for (const l of lists.slice(0, 200)) {
+      const dot = el("div", "rlistdot", "≡");
+      dot.style.background = colorOf(l);
+      const sub = [str(l.source, 60), l.isSubscribed ? "Subscribed" : ""].filter(Boolean).join(" · ");
+      rows.append(el("div", "rrow lead", dot, el("div", "rmain", el("div", "rtitle", str(l.title, 200) || "List"), sub ? el("div", "rmeta", sub) : null)));
+    }
+    card.append(rows);
+    return card;
+  }
+  function renderCalendars(data) {
+    const calendars = (Array.isArray(data) ? data : listOf(data) || []).filter((c) => c && typeof c === "object");
+    const card = el("article", "card mac reminders");
+    card.append(header("Calendars", count(calendars.length, "calendar", "calendars")));
+    const groups = new Map();
+    for (const c of calendars) {
+      const source = str(c.source, 80) || "Other";
+      if (!groups.has(source)) groups.set(source, []);
+      groups.get(source).push(c);
+    }
+    for (const [source, items] of groups) {
+      card.append(el("div", "grouplabel", source));
+      const rows = el("div", "rrows");
+      for (const c of items) {
+        const dot = el("div", "rcaldot");
+        dot.style.background = colorOf(c);
+        const sub = [c.isSubscribed ? "Subscribed" : "", c.isEditable === false ? "Read only" : ""].filter(Boolean).join(" · ");
+        rows.append(el("div", "rrow lead", dot, el("div", "rmain", el("div", "rtitle", str(c.title, 200) || "Calendar"), sub ? el("div", "rmeta", sub) : null)));
+      }
+      card.append(rows);
+    }
+    return card;
+  }
+
+  /* ════════ Files, Home and the minute forecast ════════ */
+  function fileSize(n) {
+    const v = Number(n);
+    if (!isFinite(v) || v < 0) return "";
+    const units = ["bytes", "KB", "MB", "GB", "TB"]; let i = 0, x = v;
+    while (x >= 1000 && i < units.length - 1) { x /= 1000; i++; }
+    return (i ? x.toFixed(x < 10 ? 1 : 0) : String(x)) + " " + units[i];
+  }
+  function renderFiles(data) {
+    const entries = (data && Array.isArray(data.entries) ? data.entries : itemsOf(data)).filter((e) => e && typeof e === "object");
+    const card = el("article", "card mac reminders");
+    const total = data && typeof data.total === "number" ? data.total : entries.length;
+    card.append(header(str(data && data.path, 200).split("/").pop() || "Files",
+      total > entries.length ? "First " + entries.length + " of " + total : count(entries.length, "item", "items")));
+    if (!entries.length) { card.append(el("div", "empty", "No files")); return card; }
+    const rows = el("div", "rrows"), nodes = [];
+    for (const e of entries.slice(0, 300)) {
+      const dir = e.type === "directory" || e.isDirectory === true;
+      const d = new Date(e.modified || "");
+      const meta = [isNaN(d) ? "" : d.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" }), dir ? "" : fileSize(e.size)].filter(Boolean).join(" · ");
+      const row = el("div", "rrow lead", el("div", "rfile", dir ? "📁" : "📄"),
+        el("div", "rmain", el("div", "rtitle", str(e.name, 200) || str(e.path, 200)), meta ? el("div", "rmeta", meta) : null));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function renderAccessories(data) {
+    const items = itemsOf(data).filter((a) => a && typeof a === "object");
+    const card = el("article", "card mac reminders");
+    card.append(header("Accessories", count(items.length, "accessory", "accessories")));
+    if (!items.length) { card.append(el("div", "empty", "No accessories")); return card; }
+    const rows = el("div", "rrows"), nodes = [];
+    for (const a of items.slice(0, 300)) {
+      // The service that isn't the information service says what it is: Lightbulb, Outlet, Thermostat.
+      const service = (Array.isArray(a.services) ? a.services : []).map((s) => s && s.description)
+        .find((d) => typeof d === "string" && !/information/i.test(d));
+      const meta = [str(service, 60) || (a.categoryDescription !== "Other" ? str(a.categoryDescription, 60) : ""), str(a.roomName || "", 60),
+        [str(a.manufacturer, 60), str(a.model, 40)].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+      const off = a.isReachable === false;
+      const row = el("div", "rrow", el("div", "rmain", el("div", "rtitle", str(a.name, 120) || "Accessory"),
+        el("div", "rmeta", off ? el("span", "missed", "Not responding") : null, off && meta ? " · " : null, meta)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+  function renderWeatherMinute(data) {
+    const minutes = graph(data).filter((m) => m && m.dateTime);
+    if (!minutes.length) return null;
+    const chance = (m) => { const v = num(m.precipitationChance); return isFinite(v) ? v : 0; };
+    const intensity = (m) => { const v = num(m.precipitationIntensity); return isFinite(v) ? v : 0; };
+    const wet = minutes.filter((m) => chance(m) >= 30 || intensity(m) > 0);
+    const kind = str((wet[0] || {}).precipitation, 30).toLowerCase() || "precipitation";
+    const first = new Date(minutes[0].dateTime), n = minutes.length;
+    let line;
+    if (!wet.length) line = "No " + (kind === "precipitation" ? "precipitation" : kind) + " for the next " + count(n, "minute", "minutes");
+    else {
+      const startIndex = minutes.indexOf(wet[0]);
+      line = startIndex === 0 ? humanize(kind) + " now" : humanize(kind) + " starting in " + count(startIndex, "minute", "minutes");
+    }
+    const card = el("article", "card wx");
+    card.style.setProperty("--sky", sky(wet.length ? "Rain" : "Clear", isNight(first)));
+    card.append(el("div", "now", el("div", "cond", line)));
+    const peak = Math.max(...minutes.map(intensity), 0);
+    const bars = el("div", "minutes");
+    for (const m of minutes) {
+      const bar = el("div", "bar");
+      const level = peak > 0 ? intensity(m) / peak : 0;
+      bar.style.height = Math.max(2, Math.round(Math.max(level, chance(m) / 100 * .5) * 50)) + "px";
+      if (!level && chance(m) < 30) bar.style.opacity = ".35";
+      bars.append(bar);
+    }
+    const last = new Date(minutes[n - 1].dateTime);
+    card.append(el("div", "panel", el("div", "ptitle", "Next " + count(n, "Minute", "Minutes")), bars,
+      el("div", "mticks", el("span", null, "Now"), el("span", null, timeText(last)))));
+    if (attribution(data)) card.append(el("div", "attrib", attribution(data)));
+    return card;
+  }
+  function renderHomes(data) {
+    const homes = (data && Array.isArray(data.homes) ? data.homes : itemsOf(data)).filter((h) => h && typeof h === "object");
+    const card = el("article", "card mac reminders");
+    card.append(header("Homes", count(homes.length, "home", "homes")));
+    if (!homes.length) { card.append(el("div", "empty", "No homes")); return card; }
+    const rows = el("div", "rrows");
+    for (const h of homes) {
+      const parts = [["accessories", "accessory", "accessories"], ["rooms", "room", "rooms"], ["scenes", "scene", "scenes"],
+        ["automations", "automation", "automations"], ["zones", "zone", "zones"]]
+        .filter(([k]) => typeof h[k] === "number").map(([k, one, many]) => count(h[k], one, many));
+      rows.append(el("div", "rrow", el("div", "rmain", el("div", "rtitle strong", str(h.name, 120) || "Home"),
+        el("div", "rmeta", [h.isPrimary ? "Primary" : "", parts.join(" · ")].filter(Boolean).join(" · ")))));
+    }
+    card.append(rows);
+    return card;
+  }
+  function renderRooms(data) {
+    const rooms = itemsOf(data).filter((r) => r && typeof r === "object");
+    const card = el("article", "card mac reminders");
+    card.append(header("Rooms", count(rooms.length, "room", "rooms")));
+    if (!rooms.length) { card.append(el("div", "empty", "No rooms")); return card; }
+    const rows = el("div", "rrows"), nodes = [];
+    // Home lists the Default Room last.
+    rooms.sort((a, b) => (a.isDefaultRoom === true) - (b.isDefaultRoom === true));
+    for (const r of rooms) {
+      const n = typeof r.accessoryCount === "number" ? r.accessoryCount : null;
+      const row = el("div", "rrow", el("div", "rmain", el("div", "rtitle", str(r.name, 120) || "Room"),
+        r.isDefaultRoom ? el("div", "rmeta", "Accessories without a room") : null), n == null ? null : el("div", "rcount", String(n)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 20);
+    return card;
+  }
+  const SCENE_KINDS = { HMActionSetTypeHomeArrival: "Arrive Home", HMActionSetTypeHomeDeparture: "Leave Home",
+    HMActionSetTypeWakeUp: "Good Morning", HMActionSetTypeSleep: "Good Night" };
+  function renderScenes(data) {
+    // Automations own unnamed action sets; Home doesn't show them as scenes.
+    const scenes = itemsOf(data).filter((s) => s && typeof s === "object" && s.type !== "HMActionSetTypeTriggerOwned");
+    const card = el("article", "card mac reminders");
+    card.append(header("Scenes", count(scenes.length, "scene", "scenes")));
+    if (!scenes.length) { card.append(el("div", "empty", "No scenes")); return card; }
+    const rows = el("div", "rrows"), nodes = [];
+    for (const s of scenes) {
+      const actions = Array.isArray(s.actions) ? s.actions : [];
+      const names = [...new Set(actions.map((a) => a && a.accessoryName).filter((x) => typeof x === "string" && x))];
+      const meta = names.length ? count(names.length, "accessory", "accessories") + " · " + names.slice(0, 4).join(", ") + (names.length > 4 ? ", …" : "")
+        : "No accessories";
+      const suggested = SCENE_KINDS[s.type];
+      const row = el("div", "rrow", el("div", "rmain", el("div", "rtitle", str(s.name, 120) || suggested || "Scene"),
+        el("div", "rmeta", suggested && suggested !== s.name ? suggested + " · " + meta : meta)));
+      nodes.push(row); rows.append(row);
+    }
+    card.append(rows);
+    limitRows(card, nodes, 15);
+    return card;
+  }
+
   /* ════════ Result ════════ */
   const RENDERERS = {
     note: renderNote,
@@ -1250,6 +1531,15 @@ body {
     voicemails: renderVoicemails,
     "voice-memos": renderMemos,
     shortcuts: renderShortcuts,
+    reminders: renderReminders,
+    "reminder-lists": renderReminderLists,
+    calendars: renderCalendars,
+    files: renderFiles,
+    "home-accessories": renderAccessories,
+    "home-homes": renderHomes,
+    "home-rooms": renderRooms,
+    "home-scenes": renderScenes,
+    "weather-minute": renderWeatherMinute,
     auto: renderAuto
   };
 
@@ -1262,6 +1552,9 @@ body {
 
   function show(kind, data) {
     root.textContent = "";
+    // A result that gets no card, for a host that still has the tools from before cards were limited.
+    if (kind === "none") { document.documentElement.dataset.hidden = ""; return; }
+    delete document.documentElement.dataset.hidden;
     let node = null;
     try { node = data != null ? (RENDERERS[kind] || renderAuto)(data) : null; } catch (_) { node = null; }
     if (!node && data != null) { try { node = renderAuto(data); } catch (_) { node = null; } }
@@ -1284,8 +1577,9 @@ body {
   function reportSize() {
     if (!ready) return;
     const rect = document.documentElement.getBoundingClientRect();
-    const width = Math.ceil(rect.width), height = Math.ceil(rect.height);
-    if (!(width > 0 && height > 0)) return;
+    const hidden = document.documentElement.hasAttribute("data-hidden");
+    const width = Math.ceil(rect.width) || (hidden ? Math.ceil(window.innerWidth) || 1 : 0), height = hidden ? 0 : Math.ceil(rect.height);
+    if (!(width > 0 && (height > 0 || hidden))) return;
     const size = width + "x" + height;
     if (size === lastSize) return;
     lastSize = size;
