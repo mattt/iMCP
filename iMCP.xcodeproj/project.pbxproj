@@ -49,14 +49,26 @@
 		A40000000000000000000024 /* ../../Shared/Models/Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000014 /* ../../Shared/Models/Service.swift */; };
 		D2E1A00000000000000000A2 /* RemindersQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000A1 /* RemindersQueryTests.swift */; };
 		50F7ED0000000000000000A2 /* LocalizedNameOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */; };
+		150DA70000000000000000A2 /* ISO8601DateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150DA70000000000000000A1 /* ISO8601DateTests.swift */; };
 		D2E1A00000000000000000A4 /* ../../App/Services/RemindersQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */; };
 		D2E1A00000000000000000C4 /* ../../App/Services/Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */; };
 		D2E1A00000000000000000D4 /* ../../App/Extensions/AppKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */; };
 		D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */; };
+		544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000010 /* ToolArgumentsTests.swift */; };
+		544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */; };
+		544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000012 /* ../../App/Services/Calendar.swift */; };
+		544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000013 /* ../../App/Services/Contacts.swift */; };
+		544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */; };
 		A50000000000000000000020 /* MailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000010 /* MailTests.swift */; };
 		A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* ../../App/Services/Mail.swift */; };
 		A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */; };
 		A50000000000000000000030 /* Envelope in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000040 /* Envelope */; };
+		4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000013 /* MessagesFetchTests.swift */; };
+		4D5347000000000000000021 /* ../../App/Services/Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000011 /* ../../App/Services/Messages.swift */; };
+		504E45000000000000000023 /* PhoneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000013 /* PhoneTests.swift */; };
+		504E45000000000000000021 /* ../../App/Services/Phone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000011 /* ../../App/Services/Phone.swift */; };
+		504E45000000000000000022 /* ../../App/Shared/PhoneNumberMatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */; };
+		4D5347000000000000000030 /* iMessage in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5347000000000000000040 /* iMessage */; };
 		B0D1DEADBEEF000000000002 /* BonjourDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D1DEADBEEF000000000001 /* BonjourDiscovery.swift */; };
 		5EC5A1E70000000000000002 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
 		5EC5A1E70000000000000003 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
@@ -195,13 +207,24 @@
 		A40000000000000000000014 /* ../../Shared/Models/Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/Service.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000A1 /* RemindersQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemindersQueryTests.swift; sourceTree = "<group>"; };
 		50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizedNameOrderTests.swift; sourceTree = "<group>"; };
+		150DA70000000000000000A1 /* ISO8601DateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO8601DateTests.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/RemindersQuery.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Reminders.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/AppKit+Extensions.swift"; sourceTree = "<group>"; };
 		D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/EventKit+Extensions.swift"; sourceTree = "<group>"; };
+		544F4F000000000000000010 /* ToolArgumentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolArgumentsTests.swift; sourceTree = "<group>"; };
+		544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ToolArguments.swift; sourceTree = "<group>"; };
+		544F4F000000000000000012 /* ../../App/Services/Calendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Calendar.swift; sourceTree = "<group>"; };
+		544F4F000000000000000013 /* ../../App/Services/Contacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Contacts.swift; sourceTree = "<group>"; };
+		544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
 		A50000000000000000000010 /* MailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailTests.swift; sourceTree = "<group>"; };
 		A50000000000000000000011 /* ../../App/Services/Mail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Mail.swift; sourceTree = "<group>"; };
 		A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Foundation+Extensions.swift"; sourceTree = "<group>"; };
+		4D5347000000000000000013 /* MessagesFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFetchTests.swift; sourceTree = "<group>"; };
+		4D5347000000000000000011 /* ../../App/Services/Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Messages.swift; sourceTree = "<group>"; };
+		504E45000000000000000013 /* PhoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTests.swift; sourceTree = "<group>"; };
+		504E45000000000000000011 /* ../../App/Services/Phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Phone.swift; sourceTree = "<group>"; };
+		504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/PhoneNumberMatch.swift; sourceTree = "<group>"; };
 		B0D1DEADBEEF000000000001 /* BonjourDiscovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BonjourDiscovery.swift; path = ../../CLI/BonjourDiscovery.swift; sourceTree = "<group>"; };
 		5EC5A1E70000000000000001 /* LocalSocket.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LocalSocket.swift; path = ../../CLI/LocalSocket.swift; sourceTree = "<group>"; };
 		C1E5161A0000000000000001 /* ClientSignature.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClientSignature.swift; path = ../../CLI/ClientSignature.swift; sourceTree = "<group>"; };
@@ -314,6 +337,7 @@
 				A30000000000000000000032 /* Ontology in Frameworks */,
 				A50000000000000000000030 /* Envelope in Frameworks */,
 				D1E000000000000000000030 /* TopoText in Frameworks */,
+				4D5347000000000000000030 /* iMessage in Frameworks */,
 				76F80A6E3EDBFB02048A6ED8 /* Cocoa.framework in Frameworks */,
 				826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */,
 				8DFCE9E4CBCBEB93A32E8560 /* ServiceLifecycleTestKit in Frameworks */,
@@ -414,10 +438,16 @@
 				A40000000000000000000014 /* ../../Shared/Models/Service.swift */,
 				D2E1A00000000000000000A1 /* RemindersQueryTests.swift */,
 				50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */,
+				150DA70000000000000000A1 /* ISO8601DateTests.swift */,
 				D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */,
 				D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */,
 				D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */,
 				D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */,
+				544F4F000000000000000010 /* ToolArgumentsTests.swift */,
+				544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */,
+				544F4F000000000000000012 /* ../../App/Services/Calendar.swift */,
+				544F4F000000000000000013 /* ../../App/Services/Contacts.swift */,
+				544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */,
 				A50000000000000000000010 /* MailTests.swift */,
 				A50000000000000000000011 /* ../../App/Services/Mail.swift */,
 				D2E000000000000000000010 /* NotesInlineTests.swift */,
@@ -425,6 +455,11 @@
 				D1E000000000000000000010 /* NotesTests.swift */,
 				D1E000000000000000000011 /* ../../App/Services/NotesQuery.swift */,
 				A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */,
+				4D5347000000000000000013 /* MessagesFetchTests.swift */,
+				4D5347000000000000000011 /* ../../App/Services/Messages.swift */,
+				504E45000000000000000013 /* PhoneTests.swift */,
+				504E45000000000000000011 /* ../../App/Services/Phone.swift */,
+				504E45000000000000000012 /* ../../App/Shared/PhoneNumberMatch.swift */,
 				B13400000000000000000010 /* AppleScriptTests.swift */,
 				C0A7E00000000000000000B1 /* ConnectionApprovalGateTests.swift */,
 				C0A7E00000000000000000A1 /* ../../App/Controllers/ConnectionApprovalGate.swift */,
@@ -524,6 +559,7 @@
 				DCE061F8A68D0CD546D919E2 /* ServiceLifecycle */,
 				A50000000000000000000040 /* Envelope */,
 				D1E000000000000000000040 /* TopoText */,
+				4D5347000000000000000040 /* iMessage */,
 				1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */,
 				48ABEE9E6903427DD79096A1 /* Logging */,
 			);
@@ -802,10 +838,16 @@
 				A40000000000000000000024 /* ../../Shared/Models/Service.swift in Sources */,
 				D2E1A00000000000000000A2 /* RemindersQueryTests.swift in Sources */,
 				50F7ED0000000000000000A2 /* LocalizedNameOrderTests.swift in Sources */,
+				150DA70000000000000000A2 /* ISO8601DateTests.swift in Sources */,
 				D2E1A00000000000000000A4 /* ../../App/Services/RemindersQuery.swift in Sources */,
 				D2E1A00000000000000000C4 /* ../../App/Services/Reminders.swift in Sources */,
 				D2E1A00000000000000000D4 /* ../../App/Extensions/AppKit+Extensions.swift in Sources */,
 				D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */,
+				544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */,
+				544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */,
+				544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */,
+				544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */,
+				544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
 				A50000000000000000000020 /* MailTests.swift in Sources */,
 				A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */,
 				D2E000000000000000000020 /* NotesInlineTests.swift in Sources */,
@@ -813,6 +855,11 @@
 				D1E000000000000000000020 /* NotesTests.swift in Sources */,
 				D1E000000000000000000021 /* ../../App/Services/NotesQuery.swift in Sources */,
 				A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */,
+				4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */,
+				4D5347000000000000000021 /* ../../App/Services/Messages.swift in Sources */,
+				504E45000000000000000023 /* PhoneTests.swift in Sources */,
+				504E45000000000000000021 /* ../../App/Services/Phone.swift in Sources */,
+				504E45000000000000000022 /* ../../App/Shared/PhoneNumberMatch.swift in Sources */,
 				B13400000000000000000020 /* AppleScriptTests.swift in Sources */,
 				A30000000000000000000020 /* HomeToolsTests.swift in Sources */,
 				A30000000000000000000021 /* ../../Shared/Home/HomeBackend.swift in Sources */,
@@ -924,7 +971,7 @@
 				CODE_SIGN_ENTITLEMENTS = Helper/Helper.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				ENABLE_APP_SANDBOX = YES;
@@ -942,7 +989,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(HELPER_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -963,7 +1010,7 @@
 				CODE_SIGN_ENTITLEMENTS = Helper/Helper.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				ENABLE_APP_SANDBOX = YES;
@@ -981,7 +1028,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(HELPER_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1129,7 +1176,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				EMBED_HOME_HELPER = YES;
@@ -1176,7 +1223,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1198,7 +1245,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				EMBED_HOME_HELPER = NO;
@@ -1248,7 +1295,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1301,13 +1348,13 @@
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SignatureService/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1322,13 +1369,13 @@
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SignatureService/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.0;
+				MARKETING_VERSION = 1.9.1;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1412,8 +1459,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.6.0;
+				kind = exactVersion;
+				version = "2.11.0-beta.2";
 			};
 		};
 		F809556C2D7888920055B911 /* XCRemoteSwiftPackageReference "Madrid" */ = {
@@ -1421,7 +1468,7 @@
 			repositoryURL = "https://github.com/mattt/Madrid";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.0;
+				minimumVersion = 0.6.0;
 			};
 		};
 		C0FFEE0000000000000000A3 /* XCRemoteSwiftPackageReference "TopoText" */ = {
@@ -1529,6 +1576,11 @@
 			productName = TypedStream;
 		};
 		F809556F2D7888920055B911 /* iMessage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F809556C2D7888920055B911 /* XCRemoteSwiftPackageReference "Madrid" */;
+			productName = iMessage;
+		};
+		4D5347000000000000000040 /* iMessage */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F809556C2D7888920055B911 /* XCRemoteSwiftPackageReference "Madrid" */;
 			productName = iMessage;

@@ -91,6 +91,20 @@ final class ContactsService: Service {
         }
     }
 
+    /// The filters of `contacts_search`, without a name or an email address that is blank.
+    static func searchFilters(
+        from arguments: [String: Value]
+    ) throws -> (name: String?, phone: String?, email: String?) {
+        let name = try arguments.string("name")?.trimmingCharacters(in: .whitespaces)
+        let phone = try arguments.string("phone")
+        let email = try arguments.string("email")?.trimmingCharacters(in: .whitespaces).lowercased()
+        return (
+            name: name?.isEmpty == true ? nil : name,
+            phone: phone,
+            email: email?.isEmpty == true ? nil : email
+        )
+    }
+
     var isActivated: Bool {
         get async {
             let status = CNContactStore.authorizationStatus(for: .contacts)
@@ -181,27 +195,20 @@ final class ContactsService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            let filters = try Self.searchFilters(from: arguments)
             var predicates: [NSPredicate] = []
 
-            if case let .string(name) = arguments["name"] {
-                let normalizedName = name.trimmingCharacters(in: .whitespaces)
-                if !normalizedName.isEmpty {
-                    predicates.append(CNContact.predicateForContacts(matchingName: normalizedName))
-                }
+            if let name = filters.name {
+                predicates.append(CNContact.predicateForContacts(matchingName: name))
             }
 
-            if case let .string(phone) = arguments["phone"] {
+            if let phone = filters.phone {
                 let phoneNumber = CNPhoneNumber(stringValue: phone)
                 predicates.append(CNContact.predicateForContacts(matching: phoneNumber))
             }
 
-            if case let .string(email) = arguments["email"] {
-                let normalizedEmail = email.trimmingCharacters(in: .whitespaces).lowercased()
-                if !normalizedEmail.isEmpty {
-                    predicates.append(
-                        CNContact.predicateForContacts(matchingEmailAddress: normalizedEmail)
-                    )
-                }
+            if let email = filters.email {
+                predicates.append(CNContact.predicateForContacts(matchingEmailAddress: email))
             }
 
             guard !predicates.isEmpty else {

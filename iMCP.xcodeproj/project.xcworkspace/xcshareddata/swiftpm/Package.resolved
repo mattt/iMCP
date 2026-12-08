@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/Madrid",
       "state" : {
-        "revision" : "11ec80cb67700e47948f90cef6de38bce4dbfb12",
-        "version" : "0.5.0"
+        "revision" : "84e9fed77edfe997ea8fa88ccd15bc74d0d97fe1",
+        "version" : "0.6.0"
       }
     },
     {
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",
       "state" : {
-        "revision" : "ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a",
-        "version" : "2.9.6"
+        "revision" : "fe39eb7ab115306b3e543b9035fd521f3dc71112",
+        "version" : "2.11.0-beta.2"
       }
     },
     {

@@ -308,7 +308,15 @@ A client that updated on disk but hasn't restarted
 gets the credential flow until it restarts.
 If iMCP can't verify a client's signature,
 the dialog asks about an unverified app and offers a credential instead.
-The reason is in iMCP's log.
+The reason is in iMCP's log,
+with the signing identifier, team, and publisher that iMCP compared,
+but no paths, arguments, or credentials.
+To read it, run this command in Terminal:
+
+```console
+log show --last 1h --style compact --predicate 'subsystem == "co.dododo.iMCP" AND category == "server" AND (eventMessage CONTAINS "signature check" OR eventMessage CONTAINS "identify its client")'
+```
+
 The dialog gives the name that the app reports,
 or, if the app presents a credential that you haven't approved yet,
 the name of the client that iMCP created the credential for;

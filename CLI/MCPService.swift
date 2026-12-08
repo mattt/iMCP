@@ -82,7 +82,7 @@ actor MCPService: Service {
     private static func makeHello() async -> LocalSocketHello {
         let clock = ContinuousClock()
         let start = clock.now
-        let (hello, result) = LocalSocketHello.forConnection(
+        let (hello, result) = await LocalSocketHello.forConnection(
             environment: ProcessInfo.processInfo.environment,
             inspector: SystemProcessInspector()
         )

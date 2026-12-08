@@ -189,10 +189,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             log.debug("Starting message fetch with arguments: \(arguments)")
             try await self.activate(offeringUpgrade: false)
 
-            let participants =
-                arguments["participants"]?.arrayValue?.compactMap({
-                    $0.stringValue
-                }) ?? []
+            let participants = try Self.participants(from: arguments["participants"])
 
             var requestedChatID: Chat.ID?
             if let value = arguments["chatId"], !value.isNull {
@@ -229,10 +226,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 dateRange = lowerBound ..< max(lowerBound, upperBound)
             }
 
-            let searchTerm = arguments["query"]?.stringValue
-            let isReadFilter = arguments["isRead"]?.boolValue
-            let limit = arguments["limit"]?.intValue
-            let includeAttachments = arguments["attachments"]?.boolValue ?? false
+            let (searchTerm, isReadFilter, limit, includeAttachments) = try Self.filters(from: arguments)
 
             // The grant must stay open until the last read: SQLite opens the write-ahead log lazily.
             let access = try self.openDatabase()
@@ -246,11 +240,9 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             log.debug(
                 "Fetching messages with date range: \(String(describing: dateRange)), limit: \(limit ?? -1)"
             )
-            // Match the old fetchMessages(with:in:limit:) semantics:
-            // no participant filter when no handles matched.
             var predicates: [MessagePredicate] = []
-            if !handles.isEmpty {
-                predicates.append(.participantHandles(Set(handles)))
+            if let predicate = Self.participantPredicate(for: participants, matching: handles) {
+                predicates.append(predicate)
             }
             if let requestedChatID {
                 predicates.append(.chatID(requestedChatID))
@@ -277,24 +269,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             for message in fetched {
                 guard messages.count < (limit ?? defaultLimit) else { break }
                 let attachments = attachmentsByMessage[message.id.rawValue] ?? []
-                // An attachment-only message has no text, or just the U+FFFC placeholder
-                // Messages stores where the attachment sits in the body.
-                // Madrid also renders an attachment placeholder as its guid (`at_0_<UUID>`) on its
-                // own line, alone or after the real text: those lines are dropped too.
-                let attachmentIDs = Set(attachments.compactMap { $0["@id"]?.stringValue })
-                let text =
-                    includeAttachments
-                    ? message.text.replacingOccurrences(of: "\u{FFFC}", with: "")
-                        .split(separator: "\n", omittingEmptySubsequences: false)
-                        .map { String($0) }
-                        .filter { line in
-                            let t = line.trimmingCharacters(in: .whitespaces)
-                            return !(attachmentIDs.contains(t) || Self.isAttachmentGUID(t))
-                        }
-                        .joined(separator: "\n")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    : message.text
-                guard !text.isEmpty || !attachments.isEmpty else { continue }
+                guard let text = Self.text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
 
                 if let isReadFilter {
                     if isReadFilter {
@@ -407,11 +382,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     /// The attachments of the given messages (by guid), keyed by message guid, in chat.db
     /// order. Hidden attachments (Messages' own plug-in payloads) are left out.
-    /// `at_<n>_<UUID>`: the attachment guid Madrid leaves in place of a placeholder.
-    private static func isAttachmentGUID(_ s: String) -> Bool {
-        s.range(of: #"^at_\d+_[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"#, options: .regularExpression) != nil
-    }
-
     private func attachments(
         ofMessages guids: [String],
         in access: DatabaseAccess
@@ -730,6 +700,80 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
+    /// The text of a message without the U+FFFC characters that mark its attachments,
+    /// or `nil` when the message has neither text nor attachments to list.
+    ///
+    /// Attachments between two pieces of text, and the whitespace around them,
+    /// become a line break or a space. The rest of the text is unchanged.
+    static func text(_ text: String, hasAttachments: Bool) -> String? {
+        var result = String.UnicodeScalarView()
+        var gap = String.UnicodeScalarView()
+        var gapHasAttachment = false
+
+        for scalar in text.unicodeScalars {
+            if scalar == "\u{FFFC}" {
+                gapHasAttachment = true
+            } else if scalar.properties.isWhitespace {
+                gap.append(scalar)
+            } else {
+                if !gapHasAttachment {
+                    result.append(contentsOf: gap)
+                } else if !result.isEmpty {
+                    result.append(gap.contains(where: CharacterSet.newlines.contains) ? "\n" : " ")
+                }
+                gap.removeAll()
+                gapHasAttachment = false
+                result.append(scalar)
+            }
+        }
+        if !gapHasAttachment {
+            result.append(contentsOf: gap)
+        }
+
+        return result.isEmpty && !hasAttachments ? nil : String(result)
+    }
+
+    /// The participants to filter by, or an empty array when the caller gave none.
+    static func participants(from value: Value?) throws -> [String] {
+        guard let value, !value.isNull else { return [] }
+        guard let values = value.arrayValue else {
+            throw ArgumentError.invalid("participants must be an array of strings")
+        }
+        return try values.map { value in
+            guard let participant = value.stringValue else {
+                throw ArgumentError.invalid("participants must be an array of strings")
+            }
+            // Madrid ignores these characters, so a participant with nothing left can't name anyone.
+            let stripped = participant.replacing(#/[\s\(\)\-]/#, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !stripped.isEmpty else {
+                throw ArgumentError.invalid("participants must not contain a blank value")
+            }
+            return participant
+        }
+    }
+
+    /// The other filters and options of `messages_fetch` that don't need parsing.
+    static func filters(
+        from arguments: [String: Value]
+    ) throws -> (query: String?, isRead: Bool?, limit: Int?, attachments: Bool) {
+        (
+            query: try arguments.string("query"),
+            isRead: try arguments.bool("isRead"),
+            limit: try arguments.integer("limit"),
+            attachments: try arguments.bool("attachments") ?? false
+        )
+    }
+
+    /// The filter for the requested participants, or `nil` when the caller gave none.
+    /// If no handle matches a requested participant, the filter matches no messages.
+    static func participantPredicate(
+        for participants: [String],
+        matching handles: [Account.Handle]
+    ) -> MessagePredicate? {
+        participants.isEmpty ? nil : .participantHandles(Set(handles))
+    }
+
     /// Describes the chat a message belongs to:
     /// its identifier, its display name (group chats) and its participants.
     private func conversation(
@@ -755,17 +799,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     private var canAccessDatabaseAtDefaultPath: Bool {
         return FileManager.default.isReadableFile(atPath: messagesDatabasePath)
-    }
-
-    private enum ArgumentError: LocalizedError {
-        case invalid(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .invalid(let message):
-                return "Invalid argument: \(message)"
-            }
-        }
     }
 
     private enum DatabaseAccessError: LocalizedError {

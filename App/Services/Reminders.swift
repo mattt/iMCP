@@ -401,6 +401,8 @@ final class RemindersService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            let filters = try FetchFilters(arguments)
+
             guard try await self.eventStore.requestFullAccessToReminders() else {
                 log.error("Reminders access not authorized")
                 throw NSError(
@@ -410,92 +412,53 @@ final class RemindersService: Service {
                 )
             }
 
-            // Filter reminder lists based on provided names
-            var reminderLists = self.eventStore.calendars(for: .reminder)
-            if case .array(let listNames) = arguments["lists"],
-                !listNames.isEmpty
-            {
-                let requestedNames = Set(
-                    listNames.compactMap { $0.stringValue?.lowercased() }
-                )
-                reminderLists = reminderLists.filter {
-                    requestedNames.contains($0.title.lowercased())
-                }
-            }
-
-            // Parse dates if provided
-            var startDate: Date? = nil
-            var endDate: Date? = nil
-            var startIsDateOnly = false
-            var endIsDateOnly = false
-
-            if case .string(let start) = arguments["start"],
-                let parsedStart = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: start
-                )
-            {
-                startDate = parsedStart.date
-                startIsDateOnly = parsedStart.isDateOnly
-            }
-            if case .string(let end) = arguments["end"],
-                let parsedEnd = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: end
-                )
-            {
-                endDate = parsedEnd.date
-                endIsDateOnly = parsedEnd.isDateOnly
-            }
-
             let calendar = Calendar.current
-            if let startDateValue = startDate {
-                startDate = calendar.normalizedStartDate(
-                    from: startDateValue,
-                    isDateOnly: startIsDateOnly
+            let startDate = filters.start.map {
+                calendar.normalizedStartDate(from: $0.date, isDateOnly: $0.isDateOnly)
+            }
+            let endDate = filters.end.map {
+                calendar.normalizedEndDate(from: $0.date, isDateOnly: $0.isDateOnly)
+            }
+
+            let reminders = try await RemindersQuery.fetch(
+                fromListsNamed: filters.lists,
+                in: self.eventStore.calendars(for: .reminder),
+                title: \.title
+            ) { reminderLists -> [EKReminder] in
+                // Choose predicates based on completion status: completed reminders match by
+                // completion date and incomplete ones by due date.
+                let completedPredicate = self.eventStore.predicateForCompletedReminders(
+                    withCompletionDateStarting: startDate,
+                    ending: endDate,
+                    calendars: reminderLists
                 )
-            }
-            if let endDateValue = endDate {
-                endDate = calendar.normalizedEndDate(from: endDateValue, isDateOnly: endIsDateOnly)
-            }
-
-            // Choose predicates based on completion status: completed reminders match by
-            // completion date and incomplete ones by due date.
-            let completedPredicate = self.eventStore.predicateForCompletedReminders(
-                withCompletionDateStarting: startDate,
-                ending: endDate,
-                calendars: reminderLists
-            )
-            let incompletePredicate = self.eventStore.predicateForIncompleteReminders(
-                withDueDateStarting: startDate,
-                ending: endDate,
-                calendars: reminderLists
-            )
-            let predicates: [NSPredicate]
-            if case .bool(let completed) = arguments["completed"] {
-                predicates = [completed ? completedPredicate : incompletePredicate]
-            } else if startDate != nil || endDate != nil {
-                // Without a completion status, a date range applies to both kinds.
-                predicates = [incompletePredicate, completedPredicate]
-            } else {
-                predicates = [self.eventStore.predicateForReminders(in: reminderLists)]
-            }
-
-            // Fetch reminders
-            var reminders: [EKReminder] = []
-            for predicate in predicates {
-                reminders += try await withCheckedThrowingContinuation { continuation in
-                    self.eventStore.fetchReminders(matching: predicate) { fetchedReminders in
-                        continuation.resume(returning: fetchedReminders ?? [])
-                    }
+                let incompletePredicate = self.eventStore.predicateForIncompleteReminders(
+                    withDueDateStarting: startDate,
+                    ending: endDate,
+                    calendars: reminderLists
+                )
+                let predicates: [NSPredicate]
+                if let completed = filters.completed {
+                    predicates = [completed ? completedPredicate : incompletePredicate]
+                } else if startDate != nil || endDate != nil {
+                    // Without a completion status, a date range applies to both kinds.
+                    predicates = [incompletePredicate, completedPredicate]
+                } else {
+                    predicates = [self.eventStore.predicateForReminders(in: reminderLists)]
                 }
+
+                var reminders: [EKReminder] = []
+                for predicate in predicates {
+                    reminders += try await self.fetch(predicate)
+                }
+                return reminders
             }
 
             // Apply additional filters
             var filteredReminders = reminders
 
             // Filter by search text if provided
-            if case .string(let searchText) = arguments["query"],
-                !searchText.isEmpty
-            {
+            if let searchText = filters.query, !searchText.isEmpty {
                 filteredReminders = filteredReminders.filter {
                     $0.title?.localizedCaseInsensitiveContains(searchText) == true
                 }
@@ -1541,6 +1504,24 @@ final class RemindersService: Service {
                 "color": .string(list.color.accessibilityName),
                 "colorHex": Self.hex(of: list).map { .string($0) } ?? .null,
             ])
+        }
+    }
+
+    /// The arguments of `reminders_fetch`.
+    struct FetchFilters {
+        let completed: Bool?
+        let start: (date: Date, isDateOnly: Bool)?
+        let end: (date: Date, isDateOnly: Bool)?
+        /// The names of the lists to fetch from, or an empty array for every list.
+        let lists: [String]
+        let query: String?
+
+        init(_ arguments: [String: Value]) throws {
+            completed = try arguments.bool("completed")
+            start = try arguments.date("start")
+            end = try arguments.date("end")
+            lists = try arguments.strings("lists") ?? []
+            query = try arguments.string("query")
         }
     }
 

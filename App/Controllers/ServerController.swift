@@ -1188,7 +1188,7 @@ actor ServerNetworkManager {
         log.debug(
             "Connection \(connectionID) sent hello version \(hello.version), credential: \(hello.credential != nil)"
         )
-        Self.logVerification(verification, evidence: hello.evidence, connectionID: connectionID)
+        Self.logVerification(verification, hello: hello, connectionID: connectionID)
 
         // The server can stop while the hello is read.
         guard isRunningState else {
@@ -1304,24 +1304,22 @@ actor ServerNetworkManager {
     }
 
     /// Logs the signing facts of a connection's client, without paths, arguments, or environment.
+    ///
+    /// A client that isn't verified gets the approval dialog for an unverified app,
+    /// so the log names the failed check at a level that `log show` includes by default.
     private nonisolated static func logVerification(
         _ verification: ClientVerification,
-        evidence: ClientEvidence?,
+        hello: LocalSocketHello,
         connectionID: UUID
     ) {
-        let client = evidence.map { "\($0.client.identifier ?? "unsigned") (team \($0.client.team ?? "none"))" }
-        let launcher = evidence?.launcher.map { " through \($0.identifier ?? "unsigned")" } ?? ""
-        switch verification {
-        case .verified:
-            log.info(
-                "Connection \(connectionID) is from \(client ?? "", privacy: .public)\(launcher, privacy: .public), verified"
-            )
-        case .failed(let failure):
-            log.notice(
-                "Connection \(connectionID) is from \(client ?? "", privacy: .public)\(launcher, privacy: .public), which fails the signature check: \(failure.logDescription, privacy: .public)"
-            )
-        case .unidentified:
-            log.info("Connection \(connectionID) didn't identify its client")
+        let description = verification.logDescription(
+            evidence: hello.evidence,
+            unidentifiedReason: hello.unidentifiedReason
+        )
+        if verification.verifiedClient != nil {
+            log.info("Connection \(connectionID) \(description, privacy: .public)")
+        } else {
+            log.notice("Connection \(connectionID) \(description, privacy: .public)")
         }
     }
 

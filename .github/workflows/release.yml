@@ -34,8 +34,8 @@ env:
     DEVELOPER_DIR: "/Applications/Xcode_27.0.app/Contents/Developer"
     TEAM_ID: TTY35UM57S
     SIGNING_CERTIFICATE: "Developer ID Application: dododo, LLC (TTY35UM57S)"
-    SPARKLE_VERSION: "2.9.6"
-    SPARKLE_SHA256: "52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192"
+    SPARKLE_VERSION: "2.11.0-beta.2"
+    SPARKLE_SHA256: "e3a3ba5ef2fce05757284b3fe16233e9c55959ea1dd6c3609837545211d8202b"
 
 jobs:
     release:

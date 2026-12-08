@@ -59,7 +59,9 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
                 throw ArgumentError.invalid("limit must be a positive integer")
             }
             var request = CallRecord.FetchRequest(limit: limit)
-            request.participant = try self.argument("participant", in: arguments, as: \.stringValue)
+            request.participant = try Self.participant(
+                from: self.argument("participant", in: arguments, as: \.stringValue)
+            )
             if let callType = try self.argument("call_type", in: arguments, as: \.stringValue) {
                 guard let type = CallRecord.CallType(rawValue: callType.lowercased()) else {
                     throw ArgumentError.invalid(
@@ -226,6 +228,15 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
             throw ArgumentError.invalid("\(name) has the wrong type")
         }
         return result
+    }
+
+    /// The participant to filter by, or `nil` when the caller gave none.
+    static func participant(from string: String?) throws -> String? {
+        guard let string else { return nil }
+        guard !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ArgumentError.invalid("participant must not be blank")
+        }
+        return string
     }
 
     private var canAccessDatabaseAtDefaultPath: Bool {
@@ -468,7 +479,7 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
 // MARK: -
 
 /// A read-only connection to the Call History database.
-private final class CallHistoryDatabase {
+final class CallHistoryDatabase {
     private let connection: OpaquePointer
 
     /// Opens the store read-only.
@@ -544,7 +555,8 @@ private enum SQLiteValue {
     func bind(to statement: OpaquePointer?, at index: Int32) {
         switch self {
         case .text(let string):
-            sqlite3_bind_text(statement, index, string, -1, SQLITE_TRANSIENT)
+            // A length of -1 would end the text at its first NUL character.
+            sqlite3_bind_text(statement, index, string, Int32(string.utf8.count), SQLITE_TRANSIENT)
         case .double(let double):
             sqlite3_bind_double(statement, index, double)
         case .int(let int):
@@ -556,7 +568,7 @@ private enum SQLiteValue {
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 /// A row of the `ZCALLRECORD` table.
-private struct CallRecord {
+struct CallRecord {
     enum CallType: String {
         case incoming
         case outgoing
@@ -614,6 +626,7 @@ private struct CallRecord {
 extension CallRecord {
     struct FetchRequest {
         /// Phone number or contact name to match (partial, case-insensitive).
+        /// A phone number also matches by its digits alone, whatever its formatting.
         var participant: String?
         /// Start of the date range (inclusive).
         var startDate: Date?
@@ -628,8 +641,15 @@ extension CallRecord {
             var bindings: [SQLiteValue] = []
 
             if let participant {
-                conditions.append("(ZADDRESS LIKE ? OR ZNAME LIKE ?)")
-                bindings += [.text("%\(participant)%"), .text("%\(participant)%")]
+                // Unlike LIKE, INSTR has no wildcards and doesn't stop at a NUL character.
+                // Like LIKE, LOWER ignores the case of ASCII letters only.
+                var matches = ["ZADDRESS", "ZNAME"].map { "INSTR(LOWER(\($0)), LOWER(?)) > 0" }
+                bindings += [.text(participant), .text(participant)]
+                if let digits = PhoneNumberMatch.digits(of: participant) {
+                    matches.append("INSTR(\(PhoneNumberMatch.digitsExpression(for: "ZADDRESS")), ?) > 0")
+                    bindings.append(.text(digits))
+                }
+                conditions.append("(" + matches.joined(separator: " OR ") + ")")
             }
             if let startDate {
                 conditions.append("ZDATE >= ?")
