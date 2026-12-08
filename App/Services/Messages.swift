@@ -272,24 +272,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             for message in fetched {
                 guard messages.count < (limit ?? defaultLimit) else { break }
                 let attachments = attachmentsByMessage[message.id.rawValue] ?? []
-                // An attachment-only message has no text, or just the U+FFFC placeholder
-                // Messages stores where the attachment sits in the body.
-                // Madrid also renders an attachment placeholder as its guid (`at_0_<UUID>`) on its
-                // own line, alone or after the real text: those lines are dropped too.
-                let attachmentIDs = Set(attachments.compactMap { $0["@id"]?.stringValue })
-                let text =
-                    includeAttachments
-                    ? message.text.replacingOccurrences(of: "\u{FFFC}", with: "")
-                        .split(separator: "\n", omittingEmptySubsequences: false)
-                        .map { String($0) }
-                        .filter { line in
-                            let t = line.trimmingCharacters(in: .whitespaces)
-                            return !(attachmentIDs.contains(t) || Self.isAttachmentGUID(t))
-                        }
-                        .joined(separator: "\n")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    : message.text
-                guard !text.isEmpty || !attachments.isEmpty else { continue }
+                guard let text = Self.text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
 
                 if let isReadFilter {
                     if isReadFilter {
@@ -402,11 +385,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     /// The attachments of the given messages (by guid), keyed by message guid, in chat.db
     /// order. Hidden attachments (Messages' own plug-in payloads) are left out.
-    /// `at_<n>_<UUID>`: the attachment guid Madrid leaves in place of a placeholder.
-    private static func isAttachmentGUID(_ s: String) -> Bool {
-        s.range(of: #"^at_\d+_[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"#, options: .regularExpression) != nil
-    }
-
     private func attachments(
         ofMessages guids: [String],
         in access: DatabaseAccess
@@ -725,6 +703,39 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
+    /// The text of a message without the U+FFFC characters that mark its attachments,
+    /// or `nil` when the message has neither text nor attachments to list.
+    ///
+    /// Attachments between two pieces of text, and the whitespace around them,
+    /// become a line break or a space. The rest of the text is unchanged.
+    static func text(_ text: String, hasAttachments: Bool) -> String? {
+        var result = String.UnicodeScalarView()
+        var gap = String.UnicodeScalarView()
+        var gapHasAttachment = false
+
+        for scalar in text.unicodeScalars {
+            if scalar == "\u{FFFC}" {
+                gapHasAttachment = true
+            } else if scalar.properties.isWhitespace {
+                gap.append(scalar)
+            } else {
+                if !gapHasAttachment {
+                    result.append(contentsOf: gap)
+                } else if !result.isEmpty {
+                    result.append(gap.contains(where: CharacterSet.newlines.contains) ? "\n" : " ")
+                }
+                gap.removeAll()
+                gapHasAttachment = false
+                result.append(scalar)
+            }
+        }
+        if !gapHasAttachment {
+            result.append(contentsOf: gap)
+        }
+
+        return result.isEmpty && !hasAttachments ? nil : String(result)
+    }
+
     /// The participants to filter by, or an empty array when the caller gave none.
     static func participants(from value: Value?) throws -> [String] {
         guard let value, !value.isNull else { return [] }
@@ -735,8 +746,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             guard let participant = value.stringValue else {
                 throw ArgumentError.invalid("participants must be an array of strings")
             }
-            // Madrid strips these characters and then matches handles by suffix,
-            // so a participant with nothing left would match every handle.
+            // Madrid ignores these characters, so a participant with nothing left can't name anyone.
             let stripped = participant.replacing(#/[\s\(\)\-]/#, with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !stripped.isEmpty else {

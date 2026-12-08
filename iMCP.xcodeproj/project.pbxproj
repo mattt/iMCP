@@ -1440,7 +1440,7 @@
 			repositoryURL = "https://github.com/mattt/Madrid";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.0;
+				minimumVersion = 0.6.0;
 			};
 		};
 		C0FFEE0000000000000000A3 /* XCRemoteSwiftPackageReference "TopoText" */ = {
