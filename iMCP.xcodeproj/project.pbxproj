@@ -47,6 +47,7 @@
 		A40000000000000000000024 /* ../../Shared/Models/Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000014 /* ../../Shared/Models/Service.swift */; };
 		D2E1A00000000000000000A2 /* RemindersQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000A1 /* RemindersQueryTests.swift */; };
 		50F7ED0000000000000000A2 /* LocalizedNameOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */; };
+		150DA70000000000000000A2 /* ISO8601DateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150DA70000000000000000A1 /* ISO8601DateTests.swift */; };
 		D2E1A00000000000000000A4 /* ../../App/Services/RemindersQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */; };
 		D2E1A00000000000000000C4 /* ../../App/Services/Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */; };
 		D2E1A00000000000000000D4 /* ../../App/Extensions/AppKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */; };
@@ -197,6 +198,7 @@
 		A40000000000000000000014 /* ../../Shared/Models/Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/Service.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000A1 /* RemindersQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemindersQueryTests.swift; sourceTree = "<group>"; };
 		50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizedNameOrderTests.swift; sourceTree = "<group>"; };
+		150DA70000000000000000A1 /* ISO8601DateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO8601DateTests.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/RemindersQuery.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Reminders.swift; sourceTree = "<group>"; };
 		D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/AppKit+Extensions.swift"; sourceTree = "<group>"; };
@@ -420,6 +422,7 @@
 				A40000000000000000000014 /* ../../Shared/Models/Service.swift */,
 				D2E1A00000000000000000A1 /* RemindersQueryTests.swift */,
 				50F7ED0000000000000000A1 /* LocalizedNameOrderTests.swift */,
+				150DA70000000000000000A1 /* ISO8601DateTests.swift */,
 				D2E1A00000000000000000A3 /* ../../App/Services/RemindersQuery.swift */,
 				D2E1A00000000000000000C3 /* ../../App/Services/Reminders.swift */,
 				D2E1A00000000000000000D3 /* ../../App/Extensions/AppKit+Extensions.swift */,
@@ -812,6 +815,7 @@
 				A40000000000000000000024 /* ../../Shared/Models/Service.swift in Sources */,
 				D2E1A00000000000000000A2 /* RemindersQueryTests.swift in Sources */,
 				50F7ED0000000000000000A2 /* LocalizedNameOrderTests.swift in Sources */,
+				150DA70000000000000000A2 /* ISO8601DateTests.swift in Sources */,
 				D2E1A00000000000000000A4 /* ../../App/Services/RemindersQuery.swift in Sources */,
 				D2E1A00000000000000000C4 /* ../../App/Services/Reminders.swift in Sources */,
 				D2E1A00000000000000000D4 /* ../../App/Extensions/AppKit+Extensions.swift in Sources */,
