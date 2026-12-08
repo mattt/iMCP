@@ -410,19 +410,6 @@ final class RemindersService: Service {
                 )
             }
 
-            // Filter reminder lists based on provided names
-            var reminderLists = self.eventStore.calendars(for: .reminder)
-            if case .array(let listNames) = arguments["lists"],
-                !listNames.isEmpty
-            {
-                let requestedNames = Set(
-                    listNames.compactMap { $0.stringValue?.lowercased() }
-                )
-                reminderLists = reminderLists.filter {
-                    requestedNames.contains($0.title.lowercased())
-                }
-            }
-
             // Parse dates if provided
             var startDate: Date? = nil
             var endDate: Date? = nil
@@ -457,36 +444,39 @@ final class RemindersService: Service {
                 endDate = calendar.normalizedEndDate(from: endDateValue, isDateOnly: endIsDateOnly)
             }
 
-            // Choose predicates based on completion status: completed reminders match by
-            // completion date and incomplete ones by due date.
-            let completedPredicate = self.eventStore.predicateForCompletedReminders(
-                withCompletionDateStarting: startDate,
-                ending: endDate,
-                calendars: reminderLists
-            )
-            let incompletePredicate = self.eventStore.predicateForIncompleteReminders(
-                withDueDateStarting: startDate,
-                ending: endDate,
-                calendars: reminderLists
-            )
-            let predicates: [NSPredicate]
-            if case .bool(let completed) = arguments["completed"] {
-                predicates = [completed ? completedPredicate : incompletePredicate]
-            } else if startDate != nil || endDate != nil {
-                // Without a completion status, a date range applies to both kinds.
-                predicates = [incompletePredicate, completedPredicate]
-            } else {
-                predicates = [self.eventStore.predicateForReminders(in: reminderLists)]
-            }
-
-            // Fetch reminders
-            var reminders: [EKReminder] = []
-            for predicate in predicates {
-                reminders += try await withCheckedThrowingContinuation { continuation in
-                    self.eventStore.fetchReminders(matching: predicate) { fetchedReminders in
-                        continuation.resume(returning: fetchedReminders ?? [])
-                    }
+            let reminders = try await RemindersQuery.fetch(
+                // A value that isn't a string names no list.
+                fromListsNamed: (arguments["lists"]?.arrayValue ?? []).map { $0.stringValue ?? "" },
+                in: self.eventStore.calendars(for: .reminder),
+                title: \.title
+            ) { reminderLists -> [EKReminder] in
+                // Choose predicates based on completion status: completed reminders match by
+                // completion date and incomplete ones by due date.
+                let completedPredicate = self.eventStore.predicateForCompletedReminders(
+                    withCompletionDateStarting: startDate,
+                    ending: endDate,
+                    calendars: reminderLists
+                )
+                let incompletePredicate = self.eventStore.predicateForIncompleteReminders(
+                    withDueDateStarting: startDate,
+                    ending: endDate,
+                    calendars: reminderLists
+                )
+                let predicates: [NSPredicate]
+                if case .bool(let completed) = arguments["completed"] {
+                    predicates = [completed ? completedPredicate : incompletePredicate]
+                } else if startDate != nil || endDate != nil {
+                    // Without a completion status, a date range applies to both kinds.
+                    predicates = [incompletePredicate, completedPredicate]
+                } else {
+                    predicates = [self.eventStore.predicateForReminders(in: reminderLists)]
                 }
+
+                var reminders: [EKReminder] = []
+                for predicate in predicates {
+                    reminders += try await self.fetch(predicate)
+                }
+                return reminders
             }
 
             // Apply additional filters

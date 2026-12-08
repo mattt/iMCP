@@ -8,6 +8,39 @@ final class RemindersQueryTests: XCTestCase {
         return calendar
     }
 
+    // MARK: - Lists
+
+    func testFetchSearchesEveryListWhenNoneIsNamed() async {
+        let reminders = await fetch(fromListsNamed: [])
+        XCTAssertEqual(reminders, ["Groceries", "Work", "work"])
+    }
+
+    func testFetchSearchesOnlyTheNamedLists() async {
+        for (names, expected) in [
+            (["groceries"], ["Groceries"]),
+            (["WORK"], ["Work", "work"]),
+            (["Missing", "Groceries"], ["Groceries"]),
+        ] {
+            let reminders = await fetch(fromListsNamed: names)
+            XCTAssertEqual(reminders, expected, "\(names)")
+        }
+    }
+
+    func testFetchFindsNothingWhenNoListHasARequestedName() async {
+        for names in [["Missing"], [""], ["Grocer"], ["Missing", "Absent"]] {
+            let reminders = await fetch(fromListsNamed: names)
+            XCTAssertEqual(reminders, [], "\(names)")
+        }
+    }
+
+    /// The lists searched, with a search that treats an empty array as every list, like EventKit.
+    private func fetch(fromListsNamed names: [String]) async -> [String] {
+        let lists = ["Groceries", "Work", "work"]
+        return await RemindersQuery.fetch(fromListsNamed: names, in: lists, title: \.self) {
+            $0.isEmpty ? lists : $0
+        }
+    }
+
     // MARK: - Due dates
 
     func testDateOnlyIsAllDay() throws {

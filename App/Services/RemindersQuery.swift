@@ -426,6 +426,24 @@ enum RemindersQuery {
         }
     }
 
+    /// Searches the lists that `reminders_fetch` reads, matched by title without regard to case:
+    /// every list when the caller names none.
+    ///
+    /// When no list has a requested name, the result is empty, and `search` isn't called,
+    /// because EventKit treats an empty array like nil and searches every list.
+    static func fetch<List, Reminder>(
+        fromListsNamed names: [String],
+        in lists: [List],
+        title: (List) -> String,
+        search: ([List]) async throws -> [Reminder]
+    ) async rethrows -> [Reminder] {
+        guard !names.isEmpty else { return try await search(lists) }
+        let requestedNames = Set(names.map { $0.lowercased() })
+        let matches = lists.filter { requestedNames.contains(title($0).lowercased()) }
+        guard !matches.isEmpty else { return [] }
+        return try await search(matches)
+    }
+
     struct Page<Element> {
         var items: [Element]
         var total: Int
