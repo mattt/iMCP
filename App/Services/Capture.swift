@@ -16,8 +16,11 @@ final class CaptureService: NSObject, Service {
     private var audioRecorder: AVAudioRecorder?
     private var photoOutput: AVCapturePhotoOutput?
     private var currentPhotoDelegate: PhotoCaptureDelegate?
+    /// Asks the person before each capture.
+    private let confirmer: any OutboundConfirming
 
-    override init() {
+    init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
+        self.confirmer = confirmer
         super.init()
         log.debug("Initializing capture service")
     }
@@ -27,6 +30,10 @@ final class CaptureService: NSObject, Service {
         captureSession?.stopRunning()
         audioRecorder?.stop()
     }
+
+    /// The capture tools were read-only until they asked before each capture,
+    /// so they stay available after an update.
+    var writesEnabledByDefault: Bool { true }
 
     var isActivated: Bool {
         get async {
@@ -150,11 +157,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Take Picture",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Take Picture")
         ) { arguments in
             try await self.requestPermission(for: .video)
 
@@ -203,6 +206,14 @@ final class CaptureService: NSObject, Service {
                     userInfo: [NSLocalizedDescriptionKey: "No camera device found"]
                 )
             }
+
+            try await self.confirmer.approve(
+                CaptureConfirmation.picture(
+                    camera: camera.localizedName,
+                    delay: delay,
+                    clientName: ToolCallContext.clientName
+                )
+            ) {}
 
             try camera.lockForConfiguration()
             defer { camera.unlockForConfiguration() }
@@ -330,11 +341,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Record Audio",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Record Audio")
         ) { arguments in
             try await self.requestPermission(for: .audio)
 
@@ -345,6 +352,14 @@ final class CaptureService: NSObject, Service {
                 ?? .mp4
             let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
             let quality = arguments["quality"]?.stringValue ?? "medium"
+
+            try await self.confirmer.approve(
+                CaptureConfirmation.audio(
+                    microphone: AVCaptureDevice.default(for: .audio)?.localizedName ?? "The default input",
+                    duration: duration,
+                    clientName: ToolCallContext.clientName
+                )
+            ) {}
 
             let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
                 .appendingPathComponent(UUID().uuidString)
@@ -433,11 +448,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Take Screenshot",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Take Screenshot")
         ) { arguments in
             try await self.requestScreenRecordingPermission()
 
@@ -466,6 +477,7 @@ final class CaptureService: NSObject, Service {
 
             // Create content filter based on content type
             let contentFilter: SCContentFilter
+            let target: String
             switch contentType {
             case .display:
                 let display: SCDisplay
@@ -493,6 +505,7 @@ final class CaptureService: NSObject, Service {
                     display = mainDisplay
                 }
                 contentFilter = SCContentFilter(display: display, excludingWindows: [])
+                target = "The whole screen of display \(display.displayID)"
 
             case .window:
                 guard let windowId = windowId else {
@@ -514,6 +527,12 @@ final class CaptureService: NSObject, Service {
                     )
                 }
                 contentFilter = SCContentFilter(desktopIndependentWindow: window)
+                let owner = window.owningApplication?.applicationName ?? "an unknown app"
+                if let title = window.title, !title.isEmpty {
+                    target = "The window \"\(title)\" of \(owner)"
+                } else {
+                    target = "A window of \(owner)"
+                }
 
             case .application:
                 guard let bundleId = bundleId else {
@@ -553,7 +572,12 @@ final class CaptureService: NSObject, Service {
                     display: firstDisplay,
                     including: appWindows
                 )
+                target = "Every window of \(application.applicationName) (\(bundleId))"
             }
+
+            try await self.confirmer.approve(
+                CaptureConfirmation.screenshot(target: target, clientName: ToolCallContext.clientName)
+            ) {}
 
             // Create stream configuration
             let streamConfiguration = SCStreamConfiguration()

@@ -258,6 +258,11 @@ and has no "always allow",
 so each send needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
+Capture asks in the same window before each picture, recording, or screenshot,
+and names the camera and delay, the microphone and length,
+or the screen, window, or app that it will capture.
+Capture's tools count as tools that make changes,
+and its switch starts on, so they stay available after an update.
 
 ### Approve connections
 
