@@ -100,7 +100,7 @@ extension ISO8601DateFormatter {
                 options: .regularExpression
             ) != nil
         guard !hasTimeZoneInfo else {
-            return nil
+            return dateWithoutSeconds(from: dateString)
         }
 
         // Fall back to local-time parsing for timezone-less inputs.
@@ -123,7 +123,33 @@ extension ISO8601DateFormatter {
             }
         }
 
-        return nil
+        return dateWithoutSeconds(from: dateString)
+    }
+
+    /// Parses `yyyy-MM-dd'T'HH:mm` or `yyyy-MM-dd HH:mm`,
+    /// in local time or with `Z` or a numeric offset.
+    ///
+    /// `ISO8601DateFormatter` can't parse these strings with a `:00` added,
+    /// because with a time zone it reads February 30 as March 2,
+    /// and an offset that's out of range as local time.
+    private static func dateWithoutSeconds(from dateString: String) -> Date? {
+        let pattern =
+            #/([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(?:\x20?(?:([Zz])|([+-])([0-9]{2})(?::?([0-9]{2}))?))?/#
+        guard let match = dateString.wholeMatch(of: pattern) else { return nil }
+        let (_, day, time, utc, sign, hours, minutes) = match.output
+
+        var offset: TimeInterval = 0
+        if let sign, let hours = hours.flatMap({ Int($0) }) {
+            let minutes = minutes.flatMap { Int($0) } ?? 0
+            guard hours < 24, minutes < 60 else { return nil }
+            offset = TimeInterval((sign == "-" ? -1 : 1) * (hours * 60 + minutes) * 60)
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = utc == nil && sign == nil ? .current : .gmt
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: "\(day) \(time)")?.addingTimeInterval(-offset)
     }
 
     /// Attempts to parse a date string using common ISO 8601 variants,
