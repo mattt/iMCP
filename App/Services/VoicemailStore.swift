@@ -238,8 +238,8 @@ extension VoicemailMessage {
             if let sender {
                 var matches = ["ZFROM LIKE ? ESCAPE '\\'"]
                 bindings.append(.text("%" + escapingLikeWildcards(sender) + "%"))
-                if let digits = phoneNumberDigits(sender) {
-                    matches.append("\(digitsOnly("ZFROM")) LIKE ?")
+                if let digits = PhoneNumberMatch.digits(of: sender) {
+                    matches.append("\(PhoneNumberMatch.digitsExpression(for: "ZFROM")) LIKE ?")
                     bindings.append(.text("%" + digits + "%"))
                 }
                 conditions.append("(" + matches.joined(separator: " OR ") + ")")
@@ -290,24 +290,6 @@ extension VoicemailMessage {
                 }
             }
             return escaped
-        }
-
-        /// The digits of a sender filter that reads as a phone number:
-        /// at least three digits, and nothing but digits and phone formatting.
-        private func phoneNumberDigits(_ text: String) -> String? {
-            let digits = text.filter { $0.isASCII && $0.isNumber }
-            let formatting: Set<Character> = ["+", "-", " ", "(", ")", "."]
-            guard digits.count >= 3,
-                text.allSatisfy({ ($0.isASCII && $0.isNumber) || formatting.contains($0) })
-            else { return nil }
-            return digits
-        }
-
-        /// A SQL expression for a column's value with phone formatting removed.
-        private func digitsOnly(_ column: String) -> String {
-            ["+", "-", " ", "(", ")", "."].reduce(column) { expression, character in
-                "REPLACE(\(expression), '\(character)', '')"
-            }
         }
     }
 }
