@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/Madrid",
       "state" : {
-        "revision" : "11ec80cb67700e47948f90cef6de38bce4dbfb12",
-        "version" : "0.5.0"
+        "revision" : "84e9fed77edfe997ea8fa88ccd15bc74d0d97fe1",
+        "version" : "0.6.0"
       }
     },
     {
