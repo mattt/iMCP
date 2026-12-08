@@ -189,10 +189,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             log.debug("Starting message fetch with arguments: \(arguments)")
             try await self.activate(offeringUpgrade: false)
 
-            let participants =
-                arguments["participants"]?.arrayValue?.compactMap({
-                    $0.stringValue
-                }) ?? []
+            let participants = try Self.participants(from: arguments["participants"])
 
             var requestedChatID: Chat.ID?
             if let value = arguments["chatId"], !value.isNull {
@@ -246,11 +243,9 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             log.debug(
                 "Fetching messages with date range: \(String(describing: dateRange)), limit: \(limit ?? -1)"
             )
-            // Match the old fetchMessages(with:in:limit:) semantics:
-            // no participant filter when no handles matched.
             var predicates: [MessagePredicate] = []
-            if !handles.isEmpty {
-                predicates.append(.participantHandles(Set(handles)))
+            if let predicate = Self.participantPredicate(for: participants, matching: handles) {
+                predicates.append(predicate)
             }
             if let requestedChatID {
                 predicates.append(.chatID(requestedChatID))
@@ -728,6 +723,36 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         static func text(_ stmt: OpaquePointer, _ column: Int32) -> String? {
             sqlite3_column_text(stmt, column).map { String(cString: $0) }
         }
+    }
+
+    /// The participants to filter by, or an empty array when the caller gave none.
+    static func participants(from value: Value?) throws -> [String] {
+        guard let value, !value.isNull else { return [] }
+        guard let values = value.arrayValue else {
+            throw ArgumentError.invalid("participants must be an array of strings")
+        }
+        return try values.map { value in
+            guard let participant = value.stringValue else {
+                throw ArgumentError.invalid("participants must be an array of strings")
+            }
+            // Madrid strips these characters and then matches handles by suffix,
+            // so a participant with nothing left would match every handle.
+            let stripped = participant.replacing(#/[\s\(\)\-]/#, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !stripped.isEmpty else {
+                throw ArgumentError.invalid("participants must not contain a blank value")
+            }
+            return participant
+        }
+    }
+
+    /// The filter for the requested participants, or `nil` when the caller gave none.
+    /// If no handle matches a requested participant, the filter matches no messages.
+    static func participantPredicate(
+        for participants: [String],
+        matching handles: [Account.Handle]
+    ) -> MessagePredicate? {
+        participants.isEmpty ? nil : .participantHandles(Set(handles))
     }
 
     /// Describes the chat a message belongs to:
