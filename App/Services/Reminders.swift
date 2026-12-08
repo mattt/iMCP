@@ -401,6 +401,8 @@ final class RemindersService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            let filters = try FetchFilters(arguments)
+
             guard try await self.eventStore.requestFullAccessToReminders() else {
                 log.error("Reminders access not authorized")
                 throw NSError(
@@ -410,43 +412,16 @@ final class RemindersService: Service {
                 )
             }
 
-            // Parse dates if provided
-            var startDate: Date? = nil
-            var endDate: Date? = nil
-            var startIsDateOnly = false
-            var endIsDateOnly = false
-
-            if case .string(let start) = arguments["start"],
-                let parsedStart = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: start
-                )
-            {
-                startDate = parsedStart.date
-                startIsDateOnly = parsedStart.isDateOnly
-            }
-            if case .string(let end) = arguments["end"],
-                let parsedEnd = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: end
-                )
-            {
-                endDate = parsedEnd.date
-                endIsDateOnly = parsedEnd.isDateOnly
-            }
-
             let calendar = Calendar.current
-            if let startDateValue = startDate {
-                startDate = calendar.normalizedStartDate(
-                    from: startDateValue,
-                    isDateOnly: startIsDateOnly
-                )
+            let startDate = filters.start.map {
+                calendar.normalizedStartDate(from: $0.date, isDateOnly: $0.isDateOnly)
             }
-            if let endDateValue = endDate {
-                endDate = calendar.normalizedEndDate(from: endDateValue, isDateOnly: endIsDateOnly)
+            let endDate = filters.end.map {
+                calendar.normalizedEndDate(from: $0.date, isDateOnly: $0.isDateOnly)
             }
 
             let reminders = try await RemindersQuery.fetch(
-                // A value that isn't a string names no list.
-                fromListsNamed: (arguments["lists"]?.arrayValue ?? []).map { $0.stringValue ?? "" },
+                fromListsNamed: filters.lists,
                 in: self.eventStore.calendars(for: .reminder),
                 title: \.title
             ) { reminderLists -> [EKReminder] in
@@ -463,7 +438,7 @@ final class RemindersService: Service {
                     calendars: reminderLists
                 )
                 let predicates: [NSPredicate]
-                if case .bool(let completed) = arguments["completed"] {
+                if let completed = filters.completed {
                     predicates = [completed ? completedPredicate : incompletePredicate]
                 } else if startDate != nil || endDate != nil {
                     // Without a completion status, a date range applies to both kinds.
@@ -483,9 +458,7 @@ final class RemindersService: Service {
             var filteredReminders = reminders
 
             // Filter by search text if provided
-            if case .string(let searchText) = arguments["query"],
-                !searchText.isEmpty
-            {
+            if let searchText = filters.query, !searchText.isEmpty {
                 filteredReminders = filteredReminders.filter {
                     $0.title?.localizedCaseInsensitiveContains(searchText) == true
                 }
@@ -1531,6 +1504,24 @@ final class RemindersService: Service {
                 "color": .string(list.color.accessibilityName),
                 "colorHex": Self.hex(of: list).map { .string($0) } ?? .null,
             ])
+        }
+    }
+
+    /// The arguments of `reminders_fetch`.
+    struct FetchFilters {
+        let completed: Bool?
+        let start: (date: Date, isDateOnly: Bool)?
+        let end: (date: Date, isDateOnly: Bool)?
+        /// The names of the lists to fetch from, or an empty array for every list.
+        let lists: [String]
+        let query: String?
+
+        init(_ arguments: [String: Value]) throws {
+            completed = try arguments.bool("completed")
+            start = try arguments.date("start")
+            end = try arguments.date("end")
+            lists = try arguments.strings("lists") ?? []
+            query = try arguments.string("query")
         }
     }
 

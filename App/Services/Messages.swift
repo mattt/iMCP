@@ -226,10 +226,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 dateRange = lowerBound ..< max(lowerBound, upperBound)
             }
 
-            let searchTerm = arguments["query"]?.stringValue
-            let isReadFilter = arguments["isRead"]?.boolValue
-            let limit = arguments["limit"]?.intValue
-            let includeAttachments = arguments["attachments"]?.boolValue ?? false
+            let (searchTerm, isReadFilter, limit, includeAttachments) = try Self.filters(from: arguments)
 
             // The grant must stay open until the last read: SQLite opens the write-ahead log lazily.
             let access = try self.openDatabase()
@@ -756,6 +753,18 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
+    /// The other filters and options of `messages_fetch` that don't need parsing.
+    static func filters(
+        from arguments: [String: Value]
+    ) throws -> (query: String?, isRead: Bool?, limit: Int?, attachments: Bool) {
+        (
+            query: try arguments.string("query"),
+            isRead: try arguments.bool("isRead"),
+            limit: try arguments.integer("limit"),
+            attachments: try arguments.bool("attachments") ?? false
+        )
+    }
+
     /// The filter for the requested participants, or `nil` when the caller gave none.
     /// If no handle matches a requested participant, the filter matches no messages.
     static func participantPredicate(
@@ -790,17 +799,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     private var canAccessDatabaseAtDefaultPath: Bool {
         return FileManager.default.isReadableFile(atPath: messagesDatabasePath)
-    }
-
-    private enum ArgumentError: LocalizedError {
-        case invalid(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .invalid(let message):
-                return "Invalid argument: \(message)"
-            }
-        }
     }
 
     private enum DatabaseAccessError: LocalizedError {
