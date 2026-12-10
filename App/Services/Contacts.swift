@@ -150,7 +150,7 @@ final class ContactsService: Service {
         Tool(
             name: "contacts_me",
             description:
-                "Get the user's contact card as a Person or Organization, including any available name, phone number, email, birthday, relations, address, online presence, and occupation. Always run this tool when the user asks a question that requires personal information about themselves.",
+                "Get the user's contact card. A Person can include name, phone number, email, birthday, relations, address, online presence, and occupation. An Organization can include only name, phone number, email, and address. Always run this tool when the user asks a question that requires personal information about themselves.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
