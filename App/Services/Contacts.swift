@@ -150,7 +150,7 @@ final class ContactsService: Service {
         Tool(
             name: "contacts_me",
             description:
-                "Get contact information about the user, including name, phone number, email, birthday, relations, address, online presence, and occupation. Always run this tool when the user asks a question that requires personal information about themselves.",
+                "Get the user's contact card as a Person or Organization, including any available name, phone number, email, birthday, relations, address, online presence, and occupation. Always run this tool when the user asks a question that requires personal information about themselves.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -164,13 +164,13 @@ final class ContactsService: Service {
             let contact = try await self.runContactStore {
                 try self.contactStore.unifiedMeContactWithKeys(toFetch: contactKeys)
             }
-            return listedPerson(from: contact)
+            return ContactCard(contact)
         }
 
         Tool(
             name: "contacts_search",
             description:
-                "Search contacts by name, phone number, and/or email",
+                "Search contacts by name, phone number, and/or email. Returns Person and Organization cards.",
             inputSchema: .object(
                 properties: [
                     "name": .string(
@@ -234,14 +234,13 @@ final class ContactsService: Service {
             }
 
             let limit = arguments["limit"]?.intValue.map { max($0, 1) } ?? Int.max
-            let people = contacts.compactMap { listedPerson(from: $0) }
-            return JSONLDGraph(Array(people.prefix(limit)))
+            return ContactCard.graph(from: contacts, limit: limit)
         }
 
         Tool(
             name: "contacts_list",
             description:
-                "List contacts in a stable order. Returns every contact by default; use limit and offset to page through large address books.",
+                "List Person and Organization contact cards in a stable order. Returns every contact by default. Use limit and offset to page through large address books.",
             inputSchema: .object(
                 properties: [
                     "limit": .integer(
@@ -282,15 +281,13 @@ final class ContactsService: Service {
                 return results
             }
 
-            // Filter before paging so skipped organizations do not shorten pages.
-            let people = contacts.compactMap { listedPerson(from: $0) }
-            return JSONLDGraph(Array(people.dropFirst(offset).prefix(limit)))
+            return ContactCard.graph(from: contacts, offset: offset, limit: limit)
         }
 
         Tool(
             name: "contacts_update",
             description:
-                "Update an existing contact's information. Only provide values for properties that need to be changed; omit any properties that should remain unchanged. Reading or changing contact notes is not supported.",
+                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. Reading or changing contact notes is not supported.",
             inputSchema: .object(
                 properties: ([
                     "identifier": .string(
@@ -349,7 +346,7 @@ final class ContactsService: Service {
                 saveRequest.update(updatedContact)
 
                 try self.contactStore.execute(saveRequest)
-                return Person(updatedContact)
+                return ContactCard(updatedContact)
             }
         }
 
@@ -389,17 +386,68 @@ final class ContactsService: Service {
     }
 }
 
-/// Includes people marked as companies in Contacts.
-/// Excludes organization cards without a given or family name.
-private func listedPerson(from contact: CNContact) -> Person? {
-    if let person = Person(contact) {
-        return person
-    }
-    guard contact.contactType == .organization,
-        !contact.givenName.isEmpty || !contact.familyName.isEmpty,
-        let copy = contact.mutableCopy() as? CNMutableContact
-    else { return nil }
+/// A Contacts card represented as a Schema.org person or organization.
+enum ContactCard: Encodable {
+    case person(Person)
+    case organization(Organization)
 
-    copy.contactType = .person
-    return Person(copy)
+    /// Company cards with a given or family name represent people.
+    init?(_ contact: CNContact) {
+        if let person = Person(contact) {
+            self = .person(person)
+        } else if contact.contactType == .organization,
+            !contact.givenName.isEmpty || !contact.familyName.isEmpty
+        {
+            guard let copy = contact.mutableCopy() as? CNMutableContact else { return nil }
+            copy.contactType = .person
+            guard let person = Person(copy) else { return nil }
+            self = .person(person)
+        } else {
+            guard var organization = Organization(contact) else { return nil }
+            organization.identifier = contact.identifier
+            self = .organization(organization)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .person(let person):
+            try person.encode(to: encoder)
+        case .organization(let organization):
+            try organization.encode(to: encoder)
+        }
+    }
+
+    /// Maps cards before paging, preserving the order from Contacts.
+    static func graph(from contacts: [CNContact], offset: Int = 0, limit: Int) -> some Encodable {
+        let page = contacts.compactMap(ContactCard.init).dropFirst(offset).prefix(limit)
+        let includesTypes = page.contains {
+            if case .organization = $0 { return true }
+            return false
+        }
+        return JSONLDGraph(page.map { GraphEntry(card: $0, includesType: includesTypes) })
+    }
+
+    private struct GraphEntry: Encodable {
+        let card: ContactCard
+        let includesType: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case type = "@type"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            try card.encode(to: encoder)
+            // Tool results omit nested types by default. Identify each node on pages with organizations.
+            if includesType {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                switch card {
+                case .person:
+                    try container.encode("Person", forKey: .type)
+                case .organization:
+                    try container.encode("Organization", forKey: .type)
+                }
+            }
+        }
+    }
 }
