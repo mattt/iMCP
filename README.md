@@ -110,7 +110,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/shortcuts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Shortcuts</strong></td>
-    <td>List and run shortcuts on your Mac, with optional text input.</td>
+    <td>List and run shortcuts on your Mac, with optional text input. iMCP asks you before each run.</td>
   </tr>
   <tr>
     <th width="48">
