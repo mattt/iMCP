@@ -214,14 +214,6 @@ func noteURL(for id: TopoText.Note.ID) -> String {
     "notes://showNote?identifier=\(id.description)"
 }
 
-/// The attachments of a note, as objects of the note's `hasPart` property,
-/// with what Notes records about each attachment but not the file's contents.
-///
-/// Tags, mentions, links to notes, and calculation results are text within a line
-/// and are left out; a tag is in the note's `keywords`.
-/// - Parameters:
-///   - content: The contents of the note.
-///   - fileSize: Returns the size in bytes of the file that holds an attachment, or `nil` if it has none.
 /// Attachments of a note for `notes_attachments`, together with whether recognized or handwriting text
 /// hit the whole-result limit.
 struct AttachmentList: Sendable {
@@ -230,7 +222,14 @@ struct AttachmentList: Sendable {
     var recognizedTextTruncated: Bool
 }
 
-/// Non-inline attachments of a note, in the order they appear, with file sizes from `fileSize`.
+/// The attachments of a note, as objects of the note's `hasPart` property,
+/// with what Notes records about each attachment but not the file's contents.
+///
+/// Tags, mentions, links to notes, and calculation results are text within a line
+/// and are left out; a tag is in the note's `keywords`.
+/// - Parameters:
+///   - content: The contents of the note.
+///   - fileSize: Returns the size in bytes of the file that holds an attachment, or `nil` if it has none.
 func attachmentValues(
     in content: TopoText.Note.Content,
     recognizedTextLimit: Int = recognizedTextLimit,
@@ -321,7 +320,7 @@ private func labeledReadings(_ stored: String?, key: String, limit: Int) -> [Str
 /// where each recognized line is followed by one or more tab-indented alternate OCR readings.
 /// TopoText does not document this format; lines without a leading tab are left untouched.
 func firstReadings(of recognized: String) -> String {
-    recognized.split(separator: "\n", omittingEmptySubsequences: false)
+    recognized.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         .filter { !$0.hasPrefix("\t") }
         .joined(separator: "\n")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -333,14 +332,18 @@ private struct RecognizedTextBudget {
     var perAttachmentLimit: Int
     var truncated = false
 
+    var isExhausted: Bool { remaining <= 0 && truncated }
+
     mutating func properties(of attachment: TopoText.Note.Attachment) -> [String: Value] {
+        guard !isExhausted else { return [:] }
         var properties = take(attachment.recognizedText, key: "recognizedText")
+        guard !isExhausted else { return properties }
         properties.merge(take(attachment.handwritingText, key: "handwritingText")) { current, _ in current }
         return properties
     }
 
     private mutating func take(_ stored: String?, key: String) -> [String: Value] {
-        guard let stored else { return [:] }
+        guard let stored, !isExhausted else { return [:] }
         let text = firstReadings(of: stored)
         guard !text.isEmpty else { return [:] }
         guard remaining > 0 else {
@@ -385,6 +388,7 @@ func imageTextValues(
     var budget = RecognizedTextBudget(remaining: totalLimit, perAttachmentLimit: limit)
     for paragraph in content.paragraphs {
         for attachment in paragraph.runs.compactMap(\.attachment) {
+            if budget.isExhausted { break }
             guard !attachment.kind.isInline, seen.insert(attachment.id).inserted else { continue }
             let text = budget.properties(of: attachment)
             guard !text.isEmpty else { continue }
@@ -395,6 +399,7 @@ func imageTextValues(
             object.merge(text) { current, _ in current }
             values.append(.object(object))
         }
+        if budget.isExhausted { break }
     }
     return ImageTextList(values: values, truncated: budget.truncated)
 }
