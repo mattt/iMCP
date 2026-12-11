@@ -77,11 +77,23 @@ enum ServiceRegistry {
         if VoicemailService.isSupported {
             services.append(VoicemailService.shared)
         }
-        #if WEATHERKIT_AVAILABLE
+        if includesWeather {
             services.append(WeatherService.shared)
-        #endif
+        }
         return services
     }()
+
+    /// Whether the build includes the Weather service.
+    ///
+    /// Only Release builds define `WEATHERKIT_AVAILABLE`,
+    /// because WeatherKit needs an entitlement that a Debug build without a provisioning profile lacks.
+    static var includesWeather: Bool {
+        #if WEATHERKIT_AVAILABLE
+            true
+        #else
+            false
+        #endif
+    }
 
     static func configureServices(
         calendarEnabled: Binding<Bool>,
@@ -102,7 +114,8 @@ enum ServiceRegistry {
         utilitiesEnabled: Binding<Bool>,
         voiceMemosEnabled: Binding<Bool>,
         voicemailEnabled: Binding<Bool>,
-        weatherEnabled: Binding<Bool>
+        weatherEnabled: Binding<Bool>,
+        includesWeather: Bool = includesWeather
     ) -> [ServiceConfig] {
         var configs: [ServiceConfig] = [
             ServiceConfig(
@@ -246,7 +259,7 @@ enum ServiceRegistry {
                 )
             )
         }
-        #if WEATHERKIT_AVAILABLE
+        if includesWeather {
             configs.append(
                 ServiceConfig(
                     name: "Weather",
@@ -257,7 +270,7 @@ enum ServiceRegistry {
                     binding: weatherEnabled
                 )
             )
-        #endif
+        }
         return configs
     }
 }
