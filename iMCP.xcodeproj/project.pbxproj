@@ -60,6 +60,10 @@
 		544F4F000000000000000025 /* ContactsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000015 /* ContactsTests.swift */; };
 		A50000000000000000000020 /* MailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000010 /* MailTests.swift */; };
 		A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* ../../App/Services/Mail.swift */; };
+		A70000000000000000000020 /* MailAccountSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000000000000000000010 /* MailAccountSelectionTests.swift */; };
+		A70000000000000000000021 /* ../../App/Services/MailAccountSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000000000000000000011 /* ../../App/Services/MailAccountSelection.swift */; };
+		A70000000000000000000022 /* MailAccountDetailsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000000000000000000012 /* MailAccountDetailsTests.swift */; };
+		A70000000000000000000023 /* ../../App/Services/MailAccountDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000000000000000000013 /* ../../App/Services/MailAccountDetails.swift */; };
 		A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */; };
 		A50000000000000000000030 /* Envelope in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000040 /* Envelope */; };
 		4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000013 /* MessagesFetchTests.swift */; };
@@ -217,6 +221,10 @@
 		544F4F000000000000000015 /* ContactsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsTests.swift; sourceTree = "<group>"; };
 		A50000000000000000000010 /* MailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailTests.swift; sourceTree = "<group>"; };
 		A50000000000000000000011 /* ../../App/Services/Mail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Mail.swift; sourceTree = "<group>"; };
+		A70000000000000000000010 /* MailAccountSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailAccountSelectionTests.swift; sourceTree = "<group>"; };
+		A70000000000000000000011 /* ../../App/Services/MailAccountSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MailAccountSelection.swift; sourceTree = "<group>"; };
+		A70000000000000000000012 /* MailAccountDetailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailAccountDetailsTests.swift; sourceTree = "<group>"; };
+		A70000000000000000000013 /* ../../App/Services/MailAccountDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MailAccountDetails.swift; sourceTree = "<group>"; };
 		A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Foundation+Extensions.swift"; sourceTree = "<group>"; };
 		4D5347000000000000000013 /* MessagesFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFetchTests.swift; sourceTree = "<group>"; };
 		4D5347000000000000000011 /* ../../App/Services/Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Messages.swift; sourceTree = "<group>"; };
@@ -447,6 +455,10 @@
 				544F4F000000000000000015 /* ContactsTests.swift */,
 				A50000000000000000000010 /* MailTests.swift */,
 				A50000000000000000000011 /* ../../App/Services/Mail.swift */,
+				A70000000000000000000010 /* MailAccountSelectionTests.swift */,
+				A70000000000000000000011 /* ../../App/Services/MailAccountSelection.swift */,
+				A70000000000000000000012 /* MailAccountDetailsTests.swift */,
+				A70000000000000000000013 /* ../../App/Services/MailAccountDetails.swift */,
 				D2E000000000000000000010 /* NotesInlineTests.swift */,
 				D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */,
 				D1E000000000000000000010 /* NotesTests.swift */,
@@ -846,6 +858,10 @@
 				544F4F000000000000000025 /* ContactsTests.swift in Sources */,
 				A50000000000000000000020 /* MailTests.swift in Sources */,
 				A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */,
+				A70000000000000000000020 /* MailAccountSelectionTests.swift in Sources */,
+				A70000000000000000000021 /* ../../App/Services/MailAccountSelection.swift in Sources */,
+				A70000000000000000000022 /* MailAccountDetailsTests.swift in Sources */,
+				A70000000000000000000023 /* ../../App/Services/MailAccountDetails.swift in Sources */,
 				D2E000000000000000000020 /* NotesInlineTests.swift in Sources */,
 				D2E000000000000000000021 /* ../../App/Services/NotesInline.swift in Sources */,
 				D1E000000000000000000020 /* NotesTests.swift in Sources */,
@@ -1445,10 +1461,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		AA0011000000000000000003 /* XCRemoteSwiftPackageReference "Envelope" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mattt/Envelope";
+			repositoryURL = "https://github.com/mishagray/Envelope";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.0;
+				kind = revision;
+				revision = 9c442fc0295077242d765712208045bb2a792680;
 			};
 		};
 		26120478122FBFCB2B073DE5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {

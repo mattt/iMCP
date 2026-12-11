@@ -44,6 +44,10 @@ struct ServiceSettingsView<Model: SettingsModel>: View {
                 CalendarSelectionSection(model: model, isCalendarOn: isOn)
             }
 
+            if config.service is MailService {
+                MailAccountsSection(isMailOn: isOn)
+            }
+
             let sections = ServiceToolSections(tools: config.service.tools)
 
             if !sections.readTools.isEmpty {
@@ -578,5 +582,197 @@ private struct AccountRow: View {
         .accessibilityValue(
             "\(selectedCount) of \(totalCount) selected, \(isExpanded ? "expanded" : "collapsed")"
         )
+    }
+}
+
+/// The Mail accounts that clients can read, and the switch that lets iMCP use the account info in ~/Library/Accounts.
+private struct MailAccountsSection: View {
+    var isMailOn: Bool
+
+    private let store = MailService.shared.accountSelectionStore
+    private let detailsAccess = MailService.shared.accountDetailsAccess
+
+    @State private var selection = MailAccountSelection()
+    @State private var accounts: [MailAccountSummary] = []
+    @State private var details: MailAccountDetails = .notAllowed
+    @State private var areDetailsAllowed = false
+    @State private var reloadToken = 0
+    @State private var isTurningOnAccountDetails = false
+    @State private var loadFailed = false
+    @State private var showsOffer = false
+
+    private struct ReloadKey: Hashable {
+        var isMailOn: Bool
+        var token: Int
+    }
+
+    var body: some View {
+        Group {
+            Section {
+                Toggle("Fetch additional account info from ~/Library/Accounts", isOn: allowsDetails)
+            } footer: {
+                if details == .unreadable {
+                    Text("iMCP can't read the accounts database in ~/Library/Accounts.")
+                } else if showsOffer {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("NEW")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.accentColor))
+                            .accessibilityLabel("New")
+                        Text(
+                            "Shows each account's description and email address in Settings and to MCP clients. Turning this on asks for ~/Library/Accounts."
+                        )
+                        Spacer(minLength: 8)
+                        Button("Dismiss") { detailsAccess.markOffered() }
+                            .buttonStyle(.link)
+                    }
+                } else if !detailsAccess.isGranted {
+                    Text(
+                        "Turning this on asks for ~/Library/Accounts, where macOS keeps the descriptions and email addresses of your accounts."
+                    )
+                }
+            }
+
+            Section {
+                if loadFailed {
+                    Text("iMCP can't read the Mail folder. Turn Mail off and on to choose it again.")
+                        .foregroundStyle(.secondary)
+                } else if accounts.isEmpty {
+                    // There are no accounts to show before iMCP can read the Mail folder.
+                    Text("No accounts")
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(accounts) { account in
+                    Toggle(isOn: binding(for: account)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let description = account.description {
+                                Text(description)
+                            }
+                            if let email = account.email {
+                                Text(email)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            Text(account.id)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            } header: {
+                Text("Accounts")
+            } footer: {
+                Text("Clients can only see mail in the accounts that you choose.")
+            }
+
+            Section {
+                Toggle("Show new accounts automatically", isOn: showsNewAccounts)
+                    // With no accounts loaded, turning this off would leave every existing account unshared.
+                    .disabled(accounts.isEmpty)
+            }
+        }
+        .disabled(!isMailOn)
+        .opacity(isMailOn ? 1 : 0.5)
+        .task(id: ReloadKey(isMailOn: isMailOn, token: reloadToken)) { await reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .mailFolderAccessGranted)) { _ in
+            reloadToken += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mailAccountDetailsOfferChanged)) { _ in
+            reloadToken += 1
+        }
+    }
+
+    private var showsNewAccounts: Binding<Bool> {
+        Binding(
+            get: { selection.showsNewAccounts },
+            set: { newValue in
+                selection.setShowsNewAccounts(newValue, existing: accounts.map(\.id))
+                store.selection = selection
+            }
+        )
+    }
+
+    private var allowsDetails: Binding<Bool> {
+        Binding(
+            get: { areDetailsAllowed },
+            set: { newValue in
+                if newValue {
+                    // A second click while the first is still asking must not start another flow.
+                    guard !isTurningOnAccountDetails else { return }
+                    // The switch shows on only after the person has confirmed and the list has reloaded.
+                    Task { @MainActor in await turnOnAccountDetails() }
+                } else {
+                    detailsAccess.setDetailsAllowed(false)
+                    reloadToken += 1
+                }
+            }
+        )
+    }
+
+    /// Turns the switch on, asking for the folder if needed,
+    /// and warning first when `account.email` would change for an account.
+    @MainActor
+    private func turnOnAccountDetails() async {
+        // Turning the switch on counts as the offer made, even when it's already granted or canceled.
+        detailsAccess.markOffered()
+        isTurningOnAccountDetails = true
+        defer {
+            isTurningOnAccountDetails = false
+            reloadToken += 1
+        }
+        guard detailsAccess.requestGrantIfNeeded() else { return }
+        do {
+            let changes = try await MailService.shared.emailChangesFromAccountDetails()
+            if !changes.isEmpty, !MailAccountEmailChangeAlert.confirm(changes) { return }
+            detailsAccess.setDetailsAllowed(true)
+        } catch {
+            // Without the comparison, turning the switch on could change addresses with no warning.
+            let alert = NSAlert()
+            alert.messageText = "iMCP couldn't check whether email addresses would change."
+            alert.informativeText = error.localizedDescription + " The switch stays off. Try again later."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+    }
+
+    private func binding(for account: MailAccountSummary) -> Binding<Bool> {
+        Binding(
+            get: { selection.isSelected(account.id) },
+            set: { newValue in
+                selection.setSelected(newValue, for: account.id)
+                store.selection = selection
+            }
+        )
+    }
+
+    private func reload() async {
+        selection = store.selection
+        areDetailsAllowed = detailsAccess.areDetailsAllowed
+        guard isMailOn else {
+            showsOffer = false
+            accounts = []
+            details = .notAllowed
+            loadFailed = false
+            return
+        }
+        do {
+            let list = try await MailService.shared.accountSummaries()
+            guard !Task.isCancelled else { return }
+            accounts = list.accounts
+            details = list.details
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            accounts = []
+            details = .notAllowed
+            loadFailed = true
+        }
+        showsOffer = detailsAccess.shouldOffer(isMailOn: isMailOn, isMailReadable: !loadFailed && !accounts.isEmpty)
     }
 }

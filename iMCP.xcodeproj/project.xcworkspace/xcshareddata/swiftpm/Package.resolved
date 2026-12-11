@@ -1,13 +1,12 @@
 {
-  "originHash" : "450ac4d8543f84390d057b51a87a83fcb32680354677e9c533e5baec6743b22b",
+  "originHash" : "94ef6408101c83c948fd9559988bd6e86c778769c19b226103a000cbde3935e1",
   "pins" : [
     {
       "identity" : "envelope",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mattt/Envelope",
+      "location" : "https://github.com/mishagray/Envelope",
       "state" : {
-        "revision" : "edccf6c528e94ffcadf678faff50f1e8b96c76e3",
-        "version" : "0.5.0"
+        "revision" : "9c442fc0295077242d765712208045bb2a792680"
       }
     },
     {
