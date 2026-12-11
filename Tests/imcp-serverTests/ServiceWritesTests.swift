@@ -76,6 +76,20 @@ final class ServiceWritesTests: XCTestCase {
         XCTAssertEqual(MailService.shared.writeToolNames, ["mail_compose"])
     }
 
+    /// The camera, microphone, and screen tools need "Allow tools that make changes", like any write.
+    func testCaptureToolsAreWrites() {
+        let annotations = CaptureConfirmation.annotations(title: "Take Picture")
+        XCTAssertEqual(annotations.readOnlyHint, false)
+        XCTAssertEqual(annotations.destructiveHint, false)
+        let tool = Tool(
+            name: "capture_take_picture",
+            description: "Takes a picture.",
+            inputSchema: .object(properties: [:], additionalProperties: false),
+            annotations: annotations
+        ) { _ in "captured" }
+        XCTAssertTrue(tool.isWrite)
+    }
+
     // MARK: - Defaults
 
     func testServicesThatAlreadyHadWritesStartWithThemOn() {
@@ -269,6 +283,29 @@ final class ServiceWritesTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - Capture confirmations
+
+    func testCaptureConfirmationsNameWhatWillBeCaptured() {
+        let picture = CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 2.5, clientName: "Claude")
+        XCTAssertEqual(picture.action, "Take Picture")
+        XCTAssertEqual(picture.clientName, "Claude")
+        XCTAssertEqual(picture.details.map(\.label), ["Camera", "Delay"])
+        XCTAssertEqual(picture.details.map(\.value), ["FaceTime HD Camera", "2.5 seconds"])
+
+        let audio = CaptureConfirmation.audio(microphone: "Studio Display Microphone", duration: 300, clientName: nil)
+        XCTAssertEqual(audio.action, "Record Audio")
+        XCTAssertNil(audio.clientName)
+        XCTAssertEqual(audio.details.map(\.value), ["Studio Display Microphone", "300 seconds"])
+
+        let screenshot = CaptureConfirmation.screenshot(target: "The window \"Inbox\" of Mail", clientName: nil)
+        XCTAssertEqual(screenshot.action, "Take Screenshot")
+        XCTAssertEqual(screenshot.details.map(\.value), ["The window \"Inbox\" of Mail"])
+
+        XCTAssertEqual(CaptureConfirmation.seconds(1), "1 second")
+        XCTAssertEqual(CaptureConfirmation.seconds(0), "0 seconds")
+        XCTAssertEqual(CaptureConfirmation.seconds(0.25), "0.3 seconds")
     }
 }
 
