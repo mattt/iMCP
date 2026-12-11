@@ -229,6 +229,7 @@ enum SettingsPane: Hashable, RawRepresentable {
 
 struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+    @AppStorage(AppWidget.changesOnlyKey) private var cardsForChangesOnly = false
     let model: Model
     var isMenuBarExtraInserted: Bool
     @State private var launchAtLogin: Bool
@@ -265,6 +266,23 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
                         launchAtLogin = model.launchesAtLogin
                     }
                 }
+            }
+
+            Section {
+                Toggle(isOn: $cardsForChangesOnly) {
+                    Text("Show Cards Only for Changes")
+                    Text(
+                        cardsForChangesOnly
+                            ? "New and changed items get a card. Lookups come back as text."
+                            : "Every result iMCP can draw gets a card in apps that show them."
+                    )
+                }
+                .onChange(of: cardsForChangesOnly) { _, _ in
+                    // Clients learn which tools show a card from the tool list.
+                    model.toolListChanged()
+                }
+            } header: {
+                Text("Result Cards")
             }
         }
         .formStyle(.grouped)

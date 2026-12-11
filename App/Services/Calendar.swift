@@ -217,6 +217,22 @@ final class CalendarService: Service {
                 events = events.filter { ($0.hasRecurrenceRules) == isRecurring }
             }
 
+            // The view draws each event in its calendar's color, as Calendar does.
+            var colors: [String: Value] = [:]
+            for calendar in Set(events.compactMap(\.calendar)) {
+                guard let color = calendar.color.usingColorSpace(.sRGB) else { continue }
+                let channel = { (value: CGFloat) in Int((value * 255).rounded()) }
+                colors[calendar.title] = .string(
+                    String(
+                        format: "#%02x%02x%02x",
+                        channel(color.redComponent),
+                        channel(color.greenComponent),
+                        channel(color.blueComponent)
+                    )
+                )
+            }
+            ToolCallContext.viewData?.set("calendarColors", .object(colors))
+
             return JSONLDGraph(
                 events.map { event -> Event in
                     var e = Event(event)

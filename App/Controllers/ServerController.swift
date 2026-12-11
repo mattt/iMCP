@@ -818,6 +818,7 @@ actor MCPConnectionManager {
                 Only the services that the user turns on in iMCP have tools.
                 """,
             capabilities: MCP.Server.Capabilities(
+                resources: .init(),
                 tools: .init(listChanged: true)
             )
         )
@@ -1358,7 +1359,16 @@ actor ServerNetworkManager {
 
         await server.withApprovedMethodHandler(ListResources.self, gate: gate) { _ in
             log.debug("Handling ListResources request for \(connectionID)")
-            return ListResources.Result(resources: [])
+            // The widgets hold none of the user's data, so every client may read them.
+            return ListResources.Result(resources: AppWidget.allCases.filter { $0.html != nil }.map(\.resource))
+        }
+
+        await server.withApprovedMethodHandler(ReadResource.self, gate: gate) { params in
+            log.debug("Handling ReadResource request for \(connectionID): \(params.uri)")
+            guard let widget = AppWidget(uri: params.uri), let contents = widget.contents(for: params.uri) else {
+                throw MCPError.invalidParams("Unknown resource: \(params.uri)")
+            }
+            return contents
         }
 
         await server.withApprovedMethodHandler(ListTools.self, gate: gate) { [weak self] _ in
@@ -1383,7 +1393,7 @@ actor ServerNetworkManager {
                                 continue
                             }
                             log.debug("Adding tool: \(tool.name)")
-                            tools.append(try tool.listing())
+                            tools.append(try tool.listing(meta: AppWidget.toolMeta(for: tool)))
                         }
                     }
                 }
@@ -1439,15 +1449,18 @@ actor ServerNetworkManager {
                     isServiceEnabled
                 {
                     do {
+                        let viewData = ToolViewDataBox()
                         guard
                             let value = try await ToolCallContext.withCall(
                                 connectionID: connectionID,
                                 client: client,
                                 operation: {
-                                    try await service.call(
-                                        tool: params.name,
-                                        with: params.arguments ?? [:]
-                                    )
+                                    try await ToolCallContext.$viewData.withValue(viewData) {
+                                        try await service.call(
+                                            tool: params.name,
+                                            with: params.arguments ?? [:]
+                                        )
+                                    }
                                 }
                             )
                         else {
@@ -1492,7 +1505,10 @@ actor ServerNetworkManager {
 
                             return CallTool.Result(
                                 content: [.text(text: text, annotations: nil, _meta: nil)],
-                                isError: false
+                                isError: false,
+                                _meta: service.tools.first(where: { $0.name == params.name }).flatMap {
+                                    AppWidget.resultMeta(for: $0, viewData: viewData.data)
+                                }
                             )
                         }
                     } catch {
