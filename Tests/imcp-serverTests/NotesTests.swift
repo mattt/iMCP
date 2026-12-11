@@ -90,7 +90,7 @@ final class NotesTests: XCTestCase {
     }
 
     func testAttachmentValuesLeaveOutInlineTextAndReportSizes() {
-        let values = attachmentValues(in: sample) { $0.fileName == nil ? nil : 2_048 }
+        let values = attachmentValues(in: sample) { $0.fileName == nil ? nil : 2_048 }.values
         XCTAssertEqual(values.count, 3)
         let image = values.compactMap(\.objectValue).first { $0["kind"] == "image" }
         XCTAssertEqual(image?["name"], "I1.jpg")
@@ -146,12 +146,16 @@ final class NotesTests: XCTestCase {
             Paragraph(runs: [scan("I2", type: "public.png", recognized: nil)]),
             Paragraph(runs: [attachment("T1", type: "com.apple.notes.inlinetextattachment.hashtag", text: "#bills")]),
         ])
-        let listed = attachmentValues(in: content) { _ in nil }.compactMap(\.objectValue)
+        let listedResult = attachmentValues(in: content) { _ in nil }
+        let listed = listedResult.values.compactMap(\.objectValue)
+        XCTAssertFalse(listedResult.recognizedTextTruncated)
         XCTAssertEqual(listed.count, 2)
         XCTAssertEqual(listed[0]["recognizedText"], "Invoice total")
         XCTAssertNil(listed[1]["recognizedText"])
 
-        let imageText = imageTextValues(in: content).compactMap(\.objectValue)
+        let imageTextResult = imageTextValues(in: content)
+        let imageText = imageTextResult.values.compactMap(\.objectValue)
+        XCTAssertFalse(imageTextResult.truncated)
         XCTAssertEqual(imageText.count, 1)
         XCTAssertEqual(imageText[0]["@id"], .string("I1"))
         XCTAssertEqual(imageText[0]["kind"], "image")
@@ -185,13 +189,80 @@ final class NotesTests: XCTestCase {
             )
         )
         let content = Content(paragraphs: [Paragraph(runs: [drawing])])
-        let listed = attachmentValues(in: content) { _ in nil }.compactMap(\.objectValue)
+        let listed = attachmentValues(in: content) { _ in nil }.values.compactMap(\.objectValue)
         XCTAssertEqual(listed[0]["handwritingText"], "buy milk")
         XCTAssertNil(listed[0]["recognizedText"])
-        let imageText = imageTextValues(in: content).compactMap(\.objectValue)
+        let imageText = imageTextValues(in: content).values.compactMap(\.objectValue)
         XCTAssertEqual(imageText.count, 1)
         XCTAssertEqual(imageText[0]["@id"], .string("D1"))
         XCTAssertEqual(imageText[0]["handwritingText"], "buy milk")
+    }
+
+    func testWholeResultLimitCapsRecognizedTextAcrossAttachments() {
+        let content = Content(paragraphs: [
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: String(repeating: "a", count: 8))]),
+            Paragraph(runs: [scan("I2", type: "public.jpeg", recognized: String(repeating: "b", count: 8))]),
+            Paragraph(runs: [scan("I3", type: "public.jpeg", recognized: String(repeating: "c", count: 8))]),
+        ])
+
+        let imageText = imageTextValues(in: content, limit: 10, totalLimit: 12)
+        XCTAssertTrue(imageText.truncated)
+        let imageObjects = imageText.values.compactMap(\.objectValue)
+        XCTAssertEqual(imageObjects.count, 2)
+        XCTAssertEqual(imageObjects[0]["recognizedText"], .string(String(repeating: "a", count: 8)))
+        XCTAssertNil(imageObjects[0]["recognizedTextTruncated"])
+        XCTAssertEqual(imageObjects[1]["recognizedText"], .string(String(repeating: "b", count: 4)))
+        XCTAssertEqual(imageObjects[1]["recognizedTextTruncated"], true)
+
+        let attachments = attachmentValues(in: content, recognizedTextLimit: 10, recognizedTextTotalLimit: 12) { _ in
+            nil
+        }
+        XCTAssertTrue(attachments.recognizedTextTruncated)
+        let attachmentObjects = attachments.values.compactMap(\.objectValue)
+        // Every attachment stays in the list; only the text past the total limit is left out.
+        XCTAssertEqual(attachmentObjects.count, 3)
+        XCTAssertEqual(attachmentObjects[0]["recognizedText"], .string(String(repeating: "a", count: 8)))
+        XCTAssertEqual(attachmentObjects[1]["recognizedText"], .string(String(repeating: "b", count: 4)))
+        XCTAssertEqual(attachmentObjects[1]["recognizedTextTruncated"], true)
+        XCTAssertNil(attachmentObjects[2]["recognizedText"])
+    }
+
+    func testWholeResultLimitFlagsOnlyWhenTextIsLeftOut() {
+        let exact = Content(paragraphs: [
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: String(repeating: "a", count: 6))]),
+            Paragraph(runs: [scan("I2", type: "public.jpeg", recognized: String(repeating: "b", count: 6))]),
+            Paragraph(runs: [scan("I3", type: "public.png", recognized: nil)]),
+        ])
+        XCTAssertFalse(imageTextValues(in: exact, limit: 10, totalLimit: 12).truncated)
+        XCTAssertFalse(
+            attachmentValues(in: exact, recognizedTextLimit: 10, recognizedTextTotalLimit: 12) { _ in nil }
+                .recognizedTextTruncated
+        )
+
+        let overflow = Content(paragraphs: [
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: String(repeating: "a", count: 6))]),
+            Paragraph(runs: [scan("I2", type: "public.jpeg", recognized: String(repeating: "b", count: 6))]),
+            Paragraph(runs: [scan("I3", type: "public.png", recognized: "left out")]),
+        ])
+        let imageOverflow = imageTextValues(in: overflow, limit: 10, totalLimit: 12)
+        XCTAssertTrue(imageOverflow.truncated)
+        XCTAssertEqual(imageOverflow.values.count, 2)
+        let attachmentOverflow = attachmentValues(
+            in: overflow,
+            recognizedTextLimit: 10,
+            recognizedTextTotalLimit: 12
+        ) { _ in nil }
+        XCTAssertTrue(attachmentOverflow.recognizedTextTruncated)
+        XCTAssertEqual(attachmentOverflow.values.count, 3)
+        XCTAssertNil(attachmentOverflow.values[2].objectValue?["recognizedText"])
+
+        // Cutting one attachment at the per-attachment limit does not flag the whole-result limit.
+        let singleLong = Content(paragraphs: [
+            Paragraph(runs: [scan("I1", type: "public.jpeg", recognized: String(repeating: "a", count: 15))])
+        ])
+        let singleResult = imageTextValues(in: singleLong, limit: 10, totalLimit: 20)
+        XCTAssertFalse(singleResult.truncated)
+        XCTAssertEqual(singleResult.values[0].objectValue?["recognizedTextTruncated"], true)
     }
 
     func testFolderPathStopsAtUnknownParentsAndLoops() {
