@@ -431,6 +431,31 @@ If folder access is unavailable, `mail_compose` can still open a compose window
 in the default email app.
 It does not save or send a message.
 
+**Allow Apple Mail automation** in Mail settings starts off.
+Turning it on adds `mail_senders_list` and, with **Allow tools that make changes**,
+`mail_messages_move`, `mail_messages_update`, and the Apple Mail options of `mail_compose`.
+macOS asks for Automation permission the first time.
+The index stays read-only. Changes made in Mail may sync to other devices.
+
+Pass the search result's `@id` as `id` and its RFC Message-ID as `messageID` (with or without angle brackets).
+The latter is in the headers returned by `mail_messages_read`.
+Both must match in the original account and mailbox.
+Move to `archive`, `inbox`, `junk` or `trash` and search again for the new identifier.
+Mail's account-specific special mailboxes are used where available.
+An archive must have a recognizable, unambiguous name. Mail's own trash retention rules still apply.
+Set `isRead`, `isFlagged`, or `flagColor` to update a message.
+Check Mail before retrying an unconfirmed change.
+
+Pass a configured email address as `sender` to open a draft in Apple Mail.
+For a native reply pass the original `@id` as `replyTo` together with `messageID`.
+Mail supplies the subject and recipients. iMCP matches To and Cc only against addresses belonging to the original mailbox account.
+Mail must be configured to include all original text in replies.
+Only the leading blank line is edited to leave Mail's native quotation intact.
+If Mail does not supply or accept that insertion point, finish the reply in the open window.
+For ambiguous or hidden recipients, specify a sender explicitly.
+Only identities exposed by Mail are supported. Verify the draft in Mail, especially the text above the quote.
+These tools never send.
+
 Mail reads use a read-only SQLite connection and require WAL journal mode.
 iMCP does not change the index's journal mode or run checkpoints.
 It permits one Mail database connection at a time;

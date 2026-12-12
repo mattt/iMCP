@@ -11,6 +11,9 @@ private let maximumLimit = 100
 
 final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     static let shared = MailService()
+    static let automationKey = "mailAutomationEnabled"
+    let automationEnabled: @Sendable () -> Bool
+    let runMailScript: @Sendable (NSAppleScript.Subroutine) async throws -> [String]
 
     /// The Mail folder to read when no folder is bookmarked.
     private let mailDirectoryURL: URL
@@ -22,7 +25,17 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     /// Creates a service for a Mail folder.
     /// - Parameter mailDirectoryURL: The Mail folder to read when no folder is bookmarked.
     ///   The default is `~/Library/Mail`.
-    init(mailDirectoryURL: URL? = nil) {
+    init(
+        mailDirectoryURL: URL? = nil,
+        automationEnabled: @escaping @Sendable () -> Bool = {
+            UserDefaults.standard.bool(forKey: MailService.automationKey)
+        },
+        runMailScript: @escaping @Sendable (NSAppleScript.Subroutine) async throws -> [String] = {
+            try await MailAutomation.run($0)
+        }
+    ) {
+        self.automationEnabled = automationEnabled
+        self.runMailScript = runMailScript
         self.mailDirectoryURL = mailDirectoryURL ?? defaultMailDirectoryURL
     }
 
@@ -69,6 +82,11 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     }
 
     var tools: [Tool] {
+        let enabled = automationEnabled()
+        return standardTools(automation: enabled) + (enabled ? [sendersTool, moveTool, updateTool] : [])
+    }
+
+    @ToolBuilder private func standardTools(automation: Bool) -> [Tool] {
         Tool(
             name: "mail_mailboxes_list",
             description:
@@ -215,25 +233,43 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
 
         Tool(
             name: "mail_compose",
-            description: "Open a compose URL in the default email app. Does not save or send a message.",
-            inputSchema: .object(
-                properties: [
-                    "to": .string(
-                        description: "Comma-separated recipient addresses"
-                    ),
-                    "cc": .string(
-                        description: "Comma-separated CC addresses"
-                    ),
-                    "bcc": .string(
-                        description: "Comma-separated BCC addresses"
-                    ),
-                    "subject": .string(),
-                    "body": .string(
-                        description: "Plain-text body"
-                    ),
-                ],
-                additionalProperties: false
-            ),
+            description: automation
+                ? "Open a draft for review. sender or replyTo uses Apple Mail. Never sends. Check the draft before sending."
+                : "Open a compose URL in the default email app. Does not save or send a message.",
+            inputSchema: automation
+                ? .object(
+                    properties: [
+                        "to": .string(description: "Comma-separated addresses for a new draft"),
+                        "cc": .string(description: "Comma-separated addresses for a new draft"),
+                        "bcc": .string(description: "Comma-separated addresses for a new draft"),
+                        "subject": .string(description: "For new drafts only"),
+                        "body": .string(description: "Plain text to insert above the original for replies"),
+                        "sender": .string(description: "A configured sender email address in Apple Mail"),
+                        "replyTo": .string(
+                            description: "Original @id from mail_messages_search. Mail sets subject and recipients."
+                        ),
+                        "messageID": .string(description: "Original RFC Message-ID, required with replyTo"),
+                    ],
+                    additionalProperties: false
+                )
+                : .object(
+                    properties: [
+                        "to": .string(
+                            description: "Comma-separated recipient addresses"
+                        ),
+                        "cc": .string(
+                            description: "Comma-separated CC addresses"
+                        ),
+                        "bcc": .string(
+                            description: "Comma-separated BCC addresses"
+                        ),
+                        "subject": .string(),
+                        "body": .string(
+                            description: "Plain-text body"
+                        ),
+                    ],
+                    additionalProperties: false
+                ),
             annotations: .init(
                 title: "Compose Mail",
                 readOnlyHint: false,
@@ -248,6 +284,11 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
                 subject: try self.argument("subject", in: arguments, as: \.stringValue),
                 body: try self.argument("body", in: arguments, as: \.stringValue)
             )
+
+            if ["sender", "replyTo", "messageID"].contains(where: { arguments[$0] != nil }) {
+                guard automation, self.automationEnabled() else { throw MailActionError.disabled }
+                return try await self.openDraft(composition, arguments: arguments)
+            }
 
             log.debug("Opening a compose URL in the default email app")
             try composition.open(using: NSWorkspace.shared.open)
@@ -316,7 +357,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
 
     /// Runs an operation on the store inside the grant for the bookmarked folder,
     /// or at the default path when nothing is bookmarked.
-    private func withStore<T>(_ operation: (Envelope.Store) async throws -> T) async throws -> T {
+    func withStore<T>(_ operation: (Envelope.Store) async throws -> T) async throws -> T {
         do {
             let root = try resolveBookmarkURL() ?? mailDirectoryURL
 
