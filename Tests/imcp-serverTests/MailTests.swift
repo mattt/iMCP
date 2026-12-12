@@ -200,6 +200,51 @@ final class MailIndexTests: XCTestCase {
         }
     }
 
+    func testIndexedMetadataAndRecipientFilters() async throws {
+        try fixture.execute(
+            """
+            ALTER TABLE messages ADD COLUMN flags INTEGER;
+            ALTER TABLE addresses ADD COLUMN comment TEXT;
+            UPDATE addresses SET comment = 'Pat Example' WHERE ROWID=1;
+            CREATE TABLE recipients(message INTEGER, address INTEGER, type INTEGER);
+            INSERT INTO recipients VALUES (1,2,0),(1,3,1),(1,4,2);
+            UPDATE messages SET flags = (3 << 39) | 16 | 4 WHERE ROWID = 1;
+            """
+        )
+        let page = try await call(
+            "mail_messages_search",
+            [
+                "sender": "Pat", "recipient": "bob", "flagColor": "green", "isReplied": true, "isJunk": false,
+            ]
+        )
+        XCTAssertEqual(rowIDs(page), [1])
+        let first = try XCTUnwrap(page.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
+        XCTAssertEqual(first["messageID"], "message-1@example.com")
+        XCTAssertEqual(first["sender"]?.objectValue?["name"], "Pat Example")
+        XCTAssertEqual(first["isFlagged"], true)
+        XCTAssertEqual(first["flagColor"], "green")
+        XCTAssertEqual(first["to"]?.arrayValue?.count, 1)
+        XCTAssertEqual(first["cc"]?.arrayValue?.count, 1)
+        try fixture.writeMessage(rowID: 1, mime: "Message-ID: <message-1@example.com>\n\nBody")
+        let read = try await call("mail_messages_read", ["id": "V10:1:1"])
+        for field in [
+            "messageID", "sender", "to", "cc", "isFlagged", "flagColor", "isReplied", "isForwarded", "isJunk",
+        ] {
+            XCTAssertEqual(read.objectValue?[field], first[field])
+        }
+    }
+
+    func testUnsupportedMetadataFiltersDoNotReportAnEmptyMailbox() async throws {
+        for filter in [["isFlagged": Value.bool(false)], ["recipient": Value.string("a@example.test")]] {
+            do {
+                _ = try await call("mail_messages_search", filter)
+                XCTFail("Missing metadata should produce an explicit error")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("does not support"), error.localizedDescription)
+            }
+        }
+    }
+
     func testReadReturnsTheMessageContent() async throws {
         try fixture.writeMessage(
             rowID: 1,
@@ -454,7 +499,7 @@ private final class MailFixture {
         try data.write(to: inbox.appendingPathComponent("Data/Messages/\(name)"))
     }
 
-    private func execute(_ sql: String) throws {
+    func execute(_ sql: String) throws {
         guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
             throw Failure(message: String(cString: sqlite3_errmsg(writer)))
         }
