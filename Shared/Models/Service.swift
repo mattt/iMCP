@@ -43,7 +43,12 @@ extension Service {
 
 @resultBuilder
 struct ToolBuilder {
-    static func buildBlock(_ tools: Tool...) -> [Tool] {
-        tools
+    static func buildExpression(_ tool: Tool) -> [Tool] { [tool] }
+
+    /// A service can list a group of tools that another file builds.
+    static func buildExpression(_ tools: [Tool]) -> [Tool] { tools }
+
+    static func buildBlock(_ groups: [Tool]...) -> [Tool] {
+        groups.flatMap { $0 }
     }
 }
