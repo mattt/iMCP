@@ -115,7 +115,7 @@ final class MusicService: Service {
                         description: "Maximum results per type",
                         default: .int(defaultSearchLimit),
                         minimum: 1,
-                        maximum: 50
+                        maximum: 25
                     ),
                     "offset": .integer(
                         description: "Offset into the results",
