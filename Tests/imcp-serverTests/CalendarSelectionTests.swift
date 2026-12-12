@@ -12,6 +12,74 @@ final class CalendarSelectionTests: XCTestCase {
     private let birthdays = Fake(selectionIdentifier: "id-birthdays", selectionTitle: "Birthdays")
     private var all: [Fake] { [work, home, birthdays] }
 
+    func testWriteAccessDoesNotChangeVisibility() throws {
+        var selection = CalendarSelection()
+        selection.defaultWriteAccess = .readOnly
+        selection.writeAccess[work.selectionIdentifier] = .createdByIMCP
+        selection.writeAccess[home.selectionIdentifier] = .all
+
+        XCTAssertEqual(selection.filter(all), all)
+        XCTAssertEqual(selection.access(for: "new"), .readOnly)
+        XCTAssertThrowsError(try selection.requireWrite(birthdays, editable: true, creating: true))
+        XCTAssertThrowsError(try selection.requireWrite(birthdays, editable: true, owned: true))
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true))
+        try selection.requireWrite(work, editable: true, creating: true)
+        try selection.requireWrite(work, editable: true, owned: true)
+        try selection.requireWrite(home, editable: true)
+        XCTAssertThrowsError(try selection.requireWrite(home, editable: false, owned: true))
+        XCTAssertThrowsError(try selection.requireWrite(nil as Fake?, editable: true))
+        selection.setSelected(false, for: home.selectionIdentifier)
+        XCTAssertThrowsError(try selection.requireWrite(home, editable: true, owned: true))
+        XCTAssertEqual(selection.access(for: home.selectionIdentifier), .readOnly)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CalendarSelection.self, from: JSONEncoder().encode(selection)),
+            selection
+        )
+    }
+
+    func testLegacyAndDamagedWriteSettings() throws {
+        let legacy = try JSONDecoder().decode(CalendarSelection.self, from: Data(#"{"selected":[]}"#.utf8))
+        try legacy.requireWrite(work, editable: true)
+        for json in [
+            #"{"selected":[],"writeAccess":{}}"#, #"{"selected":[],"defaultWriteAccess":"all"}"#,
+            #"{"defaultWriteAccess":"readOnly","writeAccess":{}}"#,
+            #"{"selected":[],"defaultWriteAccess":"unknown","writeAccess":{}}"#,
+        ] {
+            XCTAssertThrowsError(try JSONDecoder().decode(CalendarSelection.self, from: Data(json.utf8)))
+        }
+    }
+
+    func testDestinationNeverFallsBackToAnotherAccount() throws {
+        var selection = CalendarSelection()
+        let other = Fake(selectionIdentifier: "another", selectionTitle: "WORK")
+        XCTAssertThrowsError(try selection.destination(named: "Missing", in: all))
+        XCTAssertThrowsError(try selection.destination(named: "work", in: all + [other]))
+        selection.setSelected(false, for: other.selectionIdentifier)
+        XCTAssertEqual(try selection.destination(named: "WORK", in: all + [other]), work)
+    }
+
+    func testOwnershipFollowsSuccessfulMovesOnlyForKnownEvents() throws {
+        let suite = "CreatedEvents-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CreatedEvents(defaults: defaults)
+        let old = try XCTUnwrap(CreatedEvents.Key(calendar: "home", item: "one", recurring: false))
+        let moved = try XCTUnwrap(CreatedEvents.Key(calendar: "work", item: "one", recurring: false))
+
+        store.record(moved, replacing: old)
+        XCTAssertFalse(store.contains(moved))
+        store.record(old)
+        XCTAssertFalse(store.contains(moved))
+        XCTAssertTrue(CreatedEvents(defaults: defaults).contains(old))
+        XCTAssertFalse(store.contains(.init(calendar: "home", item: "one", recurring: true)))
+        XCTAssertFalse(store.contains(.init(calendar: "home", item: nil, recurring: false)))
+        store.record(moved, replacing: old)
+        XCTAssertFalse(store.contains(old))
+        XCTAssertTrue(store.contains(moved))
+        store.record(nil, replacing: moved)
+        XCTAssertFalse(store.contains(moved))
+    }
+
     func testEveryCalendarIsSelectedByDefault() {
         let selection = CalendarSelection()
         XCTAssertEqual(selection.filter(all), all)
