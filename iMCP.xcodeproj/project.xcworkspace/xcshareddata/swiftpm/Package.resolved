@@ -4,10 +4,9 @@
     {
       "identity" : "envelope",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mattt/Envelope",
+      "location" : "https://github.com/Matlockhole/Envelope",
       "state" : {
-        "revision" : "edccf6c528e94ffcadf678faff50f1e8b96c76e3",
-        "version" : "0.5.0"
+        "revision" : "abed0a4660baf6b864cccf31005a3d096fc9a477"
       }
     },
     {
