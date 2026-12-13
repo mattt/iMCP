@@ -51,7 +51,8 @@ final class CalendarService: Service {
     var tools: [Tool] {
         Tool(
             name: "calendars_list",
-            description: "List available calendars",
+            description:
+                "List available calendars. isEditable indicates whether events can be created. Check writeAccess before updating or deleting events. createdByIMCP limits changes to events created by iMCP on this Mac.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -698,7 +699,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Only provide values for properties that need to be changed; omit any properties that should remain unchanged. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -1055,6 +1056,7 @@ final class CalendarService: Service {
             let effectiveEnd = newEndDate ?? event.endDate
             if let effectiveStart, let effectiveEnd, effectiveEnd < effectiveStart {
                 let formatter = ISO8601DateFormatter()
+                formatter.timeZone = .current
                 throw NSError(
                     domain: "CalendarError",
                     code: 2,

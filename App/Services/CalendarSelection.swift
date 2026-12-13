@@ -159,8 +159,11 @@ struct CalendarSelection: Codable, Equatable {
         guard let calendar else { throw CalendarSelectionError.noCalendar }
         try require(calendar)
         let access = access(for: calendar.selectionIdentifier)
-        guard editable, access == .all || (access == .createdByIMCP && (creating || owned)) else {
+        guard editable, access != .readOnly else {
             throw CalendarSelectionError.restricted(calendar.selectionTitle)
+        }
+        if access == .createdByIMCP && !creating && !owned {
+            throw CalendarSelectionError.ownershipRequired(calendar.selectionTitle)
         }
     }
 
@@ -176,6 +179,7 @@ enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible 
     case noCalendar
     case unknownOrAmbiguous(String)
     case restricted(String)
+    case ownershipRequired(String)
     case notShared(String)
 
     var description: String { localizedDescription }
@@ -188,6 +192,10 @@ enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible 
             return "Expected exactly one shared calendar named \"\(name)\"."
         case .restricted(let title):
             return "This change isn't allowed in \"\(title)\". Check the calendar's write access in Settings."
+        case .ownershipRequired(let title):
+            return
+                "Only events created by iMCP on this Mac can be changed in \"\(title)\" (writeAccess: createdByIMCP). "
+                + "iMCP could not verify ownership of this event."
         case .notShared(let title):
             return
                 "The calendar \"\(title)\" isn't shared with iMCP. "

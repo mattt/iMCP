@@ -12,6 +12,22 @@ final class CalendarSelectionTests: XCTestCase {
     private let birthdays = Fake(selectionIdentifier: "id-birthdays", selectionTitle: "Birthdays")
     private var all: [Fake] { [work, home, birthdays] }
 
+    func testOwnershipFailureIsDistinctFromReadOnlyAccess() {
+        var selection = CalendarSelection()
+        selection.defaultWriteAccess = .createdByIMCP
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ownershipRequired(work.selectionTitle))
+            XCTAssertTrue($0.localizedDescription.contains("createdByIMCP"))
+        }
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: false)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted(work.selectionTitle))
+        }
+        selection.defaultWriteAccess = .readOnly
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted(work.selectionTitle))
+        }
+    }
+
     func testWriteAccessDoesNotChangeVisibility() throws {
         var selection = CalendarSelection()
         selection.defaultWriteAccess = .readOnly
