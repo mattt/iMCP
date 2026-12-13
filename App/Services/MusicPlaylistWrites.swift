@@ -691,6 +691,25 @@ enum MusicCatalogAdd {
         }
     }
 
+    /// The track Music already has for each catalog ID, a library copy before one that is only in playlists.
+    /// Adding that track is immediate, while sending the song through Apple Music again can be dropped when
+    /// the playlist already holds an equivalent version.
+    static func existingTracks(
+        for catalogIDs: [String],
+        in tracks: [String: MusicLibrarySnapshot.Track]
+    ) -> [String: String] {
+        let wanted = Set(catalogIDs)
+        var found: [String: MusicLibrarySnapshot.Track] = [:]
+        for track in tracks.values {
+            guard let catalogID = track.catalogID, wanted.contains(catalogID) else { continue }
+            // A library copy wins, then the lowest ID, so the same track is picked every time.
+            let rank = { (candidate: MusicLibrarySnapshot.Track) in (candidate.inLibrary ? 0 : 1, candidate.id) }
+            if let current = found[catalogID], rank(current) <= rank(track) { continue }
+            found[catalogID] = track
+        }
+        return found.mapValues(\.id)
+    }
+
     /// Catalog songs sent to a playlist that Music hasn't shown yet. Apple Music takes a song at once, but Music
     /// can show it minutes later, so a caller who adds it again on seeing `pending` would end up with two copies.
     struct InFlight: Equatable, Sendable {
