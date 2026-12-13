@@ -349,6 +349,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             let reminderLists = self.eventStore.calendars(for: .reminder)
 
@@ -411,6 +412,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             let calendar = Calendar.current
             let startDate = filters.start.map {
@@ -501,6 +503,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             guard case .string(let title) = arguments["title"] else {
                 throw NSError(
@@ -612,6 +615,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             guard case .string(let identifier) = arguments["identifier"] else {
                 throw NSError(
@@ -723,6 +727,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             guard case .string(let identifier) = arguments["identifier"] else {
                 throw NSError(
@@ -765,10 +770,14 @@ final class RemindersService: Service {
                 )
             }
 
+            let title = reminder.title ?? ""
+            let listName = reminder.calendar?.title ?? ""
             try eventStore.remove(reminder, commit: true)
 
             return Value.object([
                 "deleted": .bool(true),
+                "title": .string(title),
+                "list": .string(listName),
                 "identifier": .string(identifier),
             ])
         }
@@ -801,6 +810,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             guard case .string(let title) = arguments["title"], !title.isEmpty else {
                 throw NSError(
@@ -882,6 +892,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name", "title"])
             let list = try self.list(arguments)
@@ -957,6 +968,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
                 )
             }
+            self.showListColors()
 
             try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name"])
             let list = try self.list(arguments)
@@ -972,10 +984,14 @@ final class RemindersService: Service {
                 )
             }
 
+            let title = list.title
+            let colorHex = Self.hex(of: list)
             try self.eventStore.removeCalendar(list, commit: true)
 
             return Value.object([
                 "deleted": .bool(true),
+                "title": .string(title),
+                "colorHex": colorHex.map { .string($0) } ?? .null,
                 "identifier": .string(list.calendarIdentifier),
             ])
         }
@@ -1536,6 +1552,20 @@ final class RemindersService: Service {
                 userInfo: [NSLocalizedDescriptionKey: "Reminders access not authorized"]
             )
         }
+        showListColors()
+    }
+
+    /// Gives the result card each list's color, so reminders look as they do in Reminders.
+    /// Only the view reads it.
+    private func showListColors() {
+        guard let viewData = ToolCallContext.viewData else { return }
+        var colors: [String: Value] = [:]
+        for list in eventStore.calendars(for: .reminder) {
+            guard let hex = Self.hex(of: list) else { continue }
+            colors[list.title] = .string(hex)
+            colors[list.calendarIdentifier] = .string(hex)
+        }
+        viewData.set("calendarColors", .object(colors))
     }
 
     private func fetch(_ predicate: NSPredicate) async throws -> [EKReminder] {

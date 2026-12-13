@@ -258,6 +258,9 @@ body {
 
 /* ——— Phone, Voicemail, Voice Memos ——— */
 .missed { color: var(--red) !important; }
+.ok.bad { background: #ff3b30; }
+.ok.warn { background: #ff9500; }
+.ok.bad, .ok.warn { color: #fff; font-weight: 700; }
 .callglyph { flex: none; width: 16px; padding-top: 2px; color: var(--text2); font-size: 11px; }
 .dur { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
 .badge { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--grouped); color: var(--text2); margin-left: 6px; }
@@ -289,12 +292,12 @@ body {
 .reminders .rrow + .rrow::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 0.5px solid var(--line); }
 .reminders .rrow.lead + .rrow.lead::before { left: 46px; }
 .reminders .rcircle { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--text2); display: flex; align-items: center; justify-content: center; }
-.reminders .rcircle.done { background: #ff9500; border-color: #ff9500; }
+.reminders .rcircle.done { background: #007aff; border-color: #007aff; }
 .reminders .rcircle.done svg { width: 11px; height: 11px; }
 .reminders .rmain { min-width: 0; flex: 1; }
 .reminders .rtitle { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
 .reminders .rtitle.done { color: var(--text2); }
-.reminders .rbang { color: #ff9500; font-weight: 700; }
+.reminders .rbang { color: #007aff; font-weight: 700; }
 .reminders .rflag { color: #ff9500; }
 .reminders .rnotes { font-size: 12.5px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 .reminders .rmeta { font-size: 12.5px; color: var(--text2); margin-top: 1px; }
@@ -1285,45 +1288,82 @@ body {
     const overdue = timed ? d < new Date() : days < 0;
     return { text: timed ? name + ", " + timeText(d) : name, overdue };
   }
-  function reminderItems(data) {
-    if (Array.isArray(data)) return data;
-    if (!data || typeof data !== "object") return [];
-    for (const key of ["items", "reminders", "results"]) if (Array.isArray(data[key])) return data[key];
-    if (data.reminder && typeof data.reminder === "object") return [data.reminder];
-    return typeof data.title === "string" ? [data] : [];
+  // A reminder as the tools that change one return it (a schema.org PlanAction: name, description,
+  // scheduledTime, and its list as object.name), in the fields the rows read.
+  function asReminder(r) {
+    if (!r || typeof r !== "object" || typeof r.title === "string" || typeof r.name !== "string") return r;
+    const list = r.object && typeof r.object === "object" ? r.object.name : undefined;
+    return { ...r, title: r.name, notes: r.notes ?? r.description, dueDate: r.dueDate ?? r.scheduledTime, list: r.list ?? list,
+      completed: r.completed ?? (/^CompletedAction/.test(String(r.actionStatus || "")) || !!(r.completedAt || r.completionDate)) };
   }
+  function reminderItems(data) {
+    if (Array.isArray(data)) return data.map(asReminder);
+    if (!data || typeof data !== "object") return [];
+    for (const key of ["items", "reminders", "results", "itemListElement"]) if (Array.isArray(data[key])) return data[key].map(asReminder);
+    if (data.reminder && typeof data.reminder === "object") return [asReminder(data.reminder)];
+    return typeof data.title === "string" || typeof data.name === "string" ? [asReminder(data)] : [];
+  }
+  // The color of the list a result is about: its own colorHex, or that of the list it names by name or identifier.
+  function listColorOf(o) {
+    if (!o || typeof o !== "object") return null;
+    const hex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+    if (hex(o.colorHex)) return o.colorHex;
+    for (const key of [o.list, o.listName, o.listId, o.listIdentifier, o.object && o.object.name]) {
+      if (typeof key === "string" && Object.hasOwn(calendarColors, key) && hex(calendarColors[key])) return calendarColors[key];
+    }
+    return null;
+  }
+  const tinted = (cls, text, color) => { const node = el("span", cls, text); node.style.color = color; return node; };
   function reminderRow(r) {
     const done = r.completed === true;
     const circle = el("div", "rcircle" + (done ? " done" : ""));
-    if (done) circle.append(okIcon());
+    const tint = listColorOf(r) || "#007aff"; // Reminders' default blue
+    const listName = typeof r.list === "string" ? r.list : r.listName;
+    if (done) { circle.append(okIcon()); circle.style.background = circle.style.borderColor = tint; }
     const due = dueText(r.dueDate, r.allDay);
     const bang = r.priority === "high" ? "!!! " : r.priority === "medium" ? "!! " : r.priority === "low" ? "! " : "";
-    const title = el("div", "rtitle" + (done ? " done" : ""), bang ? el("span", "rbang", bang) : null, str(r.title, 300) || "New Reminder");
+    const title = el("div", "rtitle" + (done ? " done" : ""), bang ? tinted("rbang", bang, tint) : null, str(r.title, 300) || "New Reminder");
     if (r.flagged === true) title.append(el("span", "rflag", " ⚑"));
     const notes = str(r.notes, 400).split("\n")[0];
     const meta = [];
     if (due.text) meta.push(el("span", due.overdue && !done ? "missed" : null, due.text));
     if (r.recurrence) meta.push(el("span", null, "↻"));
-    if (r.list) meta.push(el("span", null, str(r.list, 80)));
+    if (listName) meta.push(tinted(null, str(listName, 80), tint));
     const metaLine = meta.length ? el("div", "rmeta") : null;
     meta.forEach((m, i) => { if (i) metaLine.append(" · "); metaLine.append(m); });
     return el("div", "rrow lead", circle, el("div", "rmain", title, notes ? el("div", "rnotes", notes) : null, metaLine));
   }
   function renderReminders(data) {
     const card = el("article", "card mac reminders");
-    // A change to several reminders: how many, and which failed.
+    // A change to several reminders: how many, which ones, and which failed.
     if (data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.succeeded) && Array.isArray(data.results)) {
       const n = data.succeeded.length, bad = (data.failed || []).length + (data.uncertain || []).length;
       const op = String(data.operation || "");
       const verb = { complete: "Completed", delete: "Deleted" }[op] || humanize(op || "Updated");
-      card.append(el("div", "ahead", el("div", "ok", okIcon()),
-        el("div", null, el("div", "atitle", op === "uncomplete" ? "Marked " + count(n, "reminder", "reminders") + " as not completed" : verb + " " + count(n, "reminder", "reminders")),
+      const title = !n && bad ? "No reminders changed"
+        : op === "uncomplete" ? "Marked " + count(n, "reminder", "reminders") + " as not completed" : verb + " " + count(n, "reminder", "reminders");
+      card.append(el("div", "ahead", !bad ? el("div", "ok", okIcon()) : el("div", "ok " + (n ? "warn" : "bad"), "!"),
+        el("div", null, el("div", "atitle", title),
           bad ? el("div", "asub missed", count(bad, "reminder", "reminders") + " not changed") : null)));
+      const rows = el("div", "rrows"), nodes = [];
+      // The ones that didn't change come first, so "Show more" never hides them.
+      const ok = (r) => r.status === "succeeded" || r.status === "unchanged";
+      const results = data.results.filter((r) => r && typeof r === "object");
+      for (const r of results.filter((r) => !ok(r)).concat(results.filter(ok))) {
+        const row = reminderRow({ title: r.title || "Unknown reminder", list: r.list, completed: ok(r) && op === "complete" });
+        const why = !ok(r) ? oneLine(r.message, 200) || "Not changed"
+          : r.status === "unchanged" ? (op === "uncomplete" ? "Was not completed" : "Already completed") : "";
+        if (why) row.lastChild.append(el("div", ok(r) ? "rmeta" : "rmeta missed", why));
+        nodes.push(row);
+        rows.append(row);
+      }
+      if (nodes.length) card.append(rows);
+      limitRows(card, nodes, 15);
       return card;
     }
     const items = reminderItems(data).filter((r) => r && typeof r === "object").slice(0, 200);
     if (!items.length) { card.append(el("div", "empty", "No reminders")); return card; }
-    const single = !Array.isArray(data) && items.length === 1 && items[0] === data;
+    const single = !Array.isArray(data) && items.length === 1 && (typeof data.title === "string" || typeof data.name === "string");
     const status = data && !Array.isArray(data) ? scalarText(data.status || "") : "";
     const heading = single ? (DONE.test(status) ? humanize(status) : "Reminder") : count(items.length, "Reminder", "Reminders");
     card.append(header(heading, single ? "" : (typeof data.count === "number" && data.count > items.length ? "First " + items.length + " of " + data.count : "")));
