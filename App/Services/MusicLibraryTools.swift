@@ -1,9 +1,11 @@
 import Foundation
 import MCP
+import OSLog
 
 // The Music tools for playlists, folders and the library.
 // Playlist and library membership stay independent; see `MusicPlaylistWrites.swift`.
 
+private let log = Logger.service("music")
 private let writesNote =
     "Allowed only while \"Allow tools that make changes\" is on in iMCP's Music settings."
 private let defaultLibraryLimit = 100
@@ -289,7 +291,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_add_tracks",
             description:
-                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A track already in the playlist is added again. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
+                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A track already in the playlist is added again, but a catalog song sent in the last few minutes that Music hasn't shown yet isn't sent twice: it is reported as pending with notSentAgain. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's ID, from music_playlists_list"),
@@ -376,7 +378,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_replace_track",
             description:
-                "Replace one track of a playlist with another, in the same position: a catalog song by its exact catalog ID, or a track Music already has. Give the track to replace by trackID, and position (1-based) as well if it is in the playlist more than once. The library is left as it was. Music has no way to put a track at a position, so the tracks after it are copied back in order, and Music records them as added to the playlist now. The result has the new trackID, inLibrary, and the playlist's trackCount. \(writesNote)",
+                "Replace one track of a playlist with another, in the same position: a catalog song by its exact catalog ID, or a track Music already has. Give the track to replace by trackID, and position (1-based) as well if it is in the playlist more than once. The library is left as it was. Music has no way to put a track at a position, so the tracks after it are copied back in order, and Music records them as added to the playlist now. When Music is slow to show a catalog song, the result says pending and iMCP finishes the swap when the song arrives. The result has the new trackID, inLibrary, and the playlist's trackCount. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's ID"),
@@ -867,11 +869,30 @@ extension MusicService {
         guard !catalogIDs.isEmpty else { return changed }
         try await authorizeCatalogAccess()
 
+        // A song sent moments ago that Music hasn't shown yet isn't sent again.
+        let snapshot = try await MusicLibraryIndex.read()
+        var counts: [String: Int] = [:]
+        for trackID in snapshot.playlist(id)?.trackIDs ?? [] {
+            if let catalogID = snapshot.tracks[trackID]?.catalogID { counts[catalogID, default: 0] += 1 }
+        }
+        let (sending, waiting) = await MusicCatalogAdd.InFlightSongs.shared.split(
+            catalogIDs,
+            playlistID: id,
+            counts: counts
+        )
+        let notSentAgain = waiting.map { MusicCatalogAdd.InFlight.value(catalogID: $0.0, entry: $0.1) }
+        guard !sending.isEmpty else {
+            var object = changed.objectValue ?? [:]
+            object["catalog"] = .array(notSentAgain)
+            return .object(object)
+        }
+
         let job = await MusicCatalogAdd.Jobs.shared.start(
             playlistID: id,
-            songs: catalogIDs.map { MusicCatalogAdd.Song(catalogID: $0) }
+            songs: sending.map { MusicCatalogAdd.Song(catalogID: $0) }
         )
-        if background ?? (catalogIDs.count > MusicCatalogAdd.inlineLimit) {
+        await MusicCatalogAdd.InFlightSongs.shared.sent(sending, playlistID: id, counts: counts, jobID: job.id)
+        if background ?? (sending.count > MusicCatalogAdd.inlineLimit) {
             Task.detached(priority: .userInitiated) {
                 await self.runPlaylistAdd(job: job.id, wait: MusicCatalogAdd.jobWait)
             }
@@ -882,6 +903,7 @@ extension MusicService {
                 object["added"] = changed.objectValue?["added"]
                 object["notFound"] = changed.objectValue?["notFound"]
             }
+            if !notSentAgain.isEmpty { object["notSentAgain"] = .array(notSentAgain) }
             return Value.object(object)
         }
         await runPlaylistAdd(job: job.id, wait: MusicCatalogAdd.inlineWait)
@@ -894,7 +916,7 @@ extension MusicService {
             object["trackCountAfter"] = .int(count)
             object["trackCount"] = .int(count)
         }
-        object["catalog"] = .array(finished.songs.map { $0.value(finished: true) })
+        object["catalog"] = .array(finished.songs.map { $0.value(finished: true) } + notSentAgain)
         object["timing"] = .object(finished.timing.mapValues { .double(($0 * 10).rounded() / 10) })
         return Value.object(object)
     }
@@ -945,6 +967,10 @@ extension MusicService {
                         progress.songs[index].inLibrary = snapshot.tracks[trackID]?.inLibrary
                     }
                 }
+                await MusicCatalogAdd.InFlightSongs.shared.arrived(
+                    progress.songs.filter { $0.trackID != nil }.map(\.catalogID),
+                    playlistID: playlistID
+                )
                 progress.timing["waitSeconds"] = mark.seconds
                 await progress.save(after.count)
                 if final || !progress.songs.contains(where: \.isAwaited) { break }
@@ -1218,24 +1244,57 @@ extension MusicService {
             added["trackID"] = .string(newTrackID)
         } else if let catalogID {
             let answer = try await addToPlaylist(id, trackIDs: [], catalogIDs: [catalogID], background: false)
-            guard let song = answer.objectValue?["catalog"]?.arrayValue?.first?.objectValue,
-                song["trackID"] != nil
-            else {
-                throw MusicPlaylistWriteError.scriptFailed(
-                    "the new song didn't appear in the playlist in time, so nothing was replaced. It may still arrive at the end of the playlist: \(answer)"
-                )
+            guard let song = answer.objectValue?["catalog"]?.arrayValue?.first?.objectValue else {
+                throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer: \(answer)")
+            }
+            guard song["trackID"] != nil else {
+                // Apple Music took the song, but Music hasn't shown it. Finish the swap when it arrives, so it
+                // doesn't stay at the end next to the old track.
+                Task.detached(priority: .userInitiated) {
+                    await self.finishReplacement(id, position: position, before: current.ids)
+                }
+                return [
+                    "id": .string(id), "position": .int(position), "status": "pending",
+                    "added": .object(song), "trackCount": .int(current.ids.count),
+                    "note":
+                        "Music hasn't shown the new song yet. When it arrives, within about \(Int(MusicCatalogAdd.jobWait.components.seconds / 60)) minutes, iMCP puts it at position \(position) and removes \(replaced). Don't replace or add it again; check with music_playlist_tracks.",
+                ] as Value
             }
             added = song
         }
         let withNew = try await playlistOrder(id)
-        guard withNew.ids.count == current.ids.count + 1, Array(withNew.ids.prefix(current.ids.count)) == current.ids
-        else {
+        guard Self.newEntryArrived(before: current.ids, after: withNew.ids) else {
             throw MusicPlaylistWriteError.scriptFailed(
                 "the playlist changed while the track was being added, so the old track was left in place. The new one is at the end."
             )
         }
-        let count = withNew.ids.count
-        // The new entry (the last) takes the old one's place; the old entry is left out.
+        let (name, confirmed) = try await moveNewEntry(
+            id,
+            position: position,
+            before: current.ids,
+            withNew: withNew.ids
+        )
+        let after = try await playlistOrder(id)
+        return [
+            "id": .string(id), "name": .string(name), "position": .int(position),
+            "removedTrackID": .string(replaced), "added": .object(added),
+            "trackCount": .int(after.ids.count), "confirmed": .bool(confirmed),
+        ] as Value
+    }
+
+    /// Whether `after` is `before` with one entry added at the end.
+    static func newEntryArrived(before: [String], after: [String]) -> Bool {
+        after.count == before.count + 1 && Array(after.prefix(before.count)) == before
+    }
+
+    /// Puts the playlist's last entry in place of the one at `position`, which is left out.
+    private func moveNewEntry(
+        _ id: String,
+        position: Int,
+        before: [String],
+        withNew: [String]
+    ) async throws -> (name: String, confirmed: Bool) {
+        let count = withNew.count
         let tail = [count] + Array((position + 1) ..< count)
         let rebuilt = try MusicPlaylistResults.counts(
             from: try await runPlaylistScript(
@@ -1243,12 +1302,35 @@ extension MusicService {
             )
         )
         let after = try await playlistOrder(id)
-        return [
-            "id": .string(id), "name": .string(rebuilt.name), "position": .int(position),
-            "removedTrackID": .string(replaced), "added": .object(added),
-            "trackCount": .int(after.ids.count),
-            "confirmed": .bool(after.ids.count == current.ids.count && after.ids[position - 1] == withNew.ids.last),
-        ] as Value
+        return (rebuilt.name, after.ids.count == before.count && after.ids[position - 1] == withNew.last)
+    }
+
+    /// Waits for a replacement song that Music showed late, then moves it into place. If the playlist changes
+    /// in some other way meanwhile, the song is left at the end and the old track stays.
+    private func finishReplacement(_ id: String, position: Int, before: [String]) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + MusicCatalogAdd.jobWait
+        while clock.now < deadline {
+            try? await Task.sleep(for: .seconds(3))
+            guard let now = try? await playlistOrder(id).ids else { continue }
+            if now == before { continue }
+            guard Self.newEntryArrived(before: before, after: now) else {
+                log.notice("Music playlist \(id, privacy: .public) changed while a replacement was pending; left it")
+                return
+            }
+            do {
+                let (_, confirmed) = try await moveNewEntry(id, position: position, before: before, withNew: now)
+                log.notice(
+                    "Finished a pending replacement in \(id, privacy: .public): \(confirmed ? "confirmed" : "unconfirmed")"
+                )
+            } catch {
+                log.error(
+                    "Couldn't finish a pending replacement in \(id, privacy: .public): \(error.localizedDescription)"
+                )
+            }
+            return
+        }
+        log.notice("A pending replacement in \(id, privacy: .public) never arrived")
     }
 
     // MARK: Folders and deletes

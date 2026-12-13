@@ -379,6 +379,59 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(MusicCloudLibrary.match(local("Mix", added: "2026-06-01T00:00:00Z"), in: page.playlists))
     }
 
+    func testASongStillOnItsWayIsNotSentAgain() {
+        var ledger = MusicCatalogAdd.InFlight()
+        let start = Date()
+        let (playlist, song) = ("0123456789ABCDEF", "1440636694")
+        XCTAssertNil(ledger.pending(playlistID: playlist, catalogID: song, countNow: 0, now: start))
+
+        ledger.sent(playlistID: playlist, catalogID: song, countBefore: 0, jobID: "abcd1234", now: start)
+        // A retry before Music shows the song finds the first send.
+        XCTAssertEqual(
+            ledger.pending(playlistID: playlist, catalogID: song, countNow: 0, now: start + 30)?.jobID,
+            "abcd1234"
+        )
+        // Another playlist, or another song, is sent as usual.
+        XCTAssertNil(ledger.pending(playlistID: "FEDCBA9876543210", catalogID: song, countNow: 0, now: start + 30))
+        XCTAssertNil(ledger.pending(playlistID: playlist, catalogID: "1", countNow: 0, now: start + 30))
+        // Once the playlist has one more copy, the song arrived, and a new add is a real second copy.
+        XCTAssertNil(ledger.pending(playlistID: playlist, catalogID: song, countNow: 1, now: start + 60))
+        XCTAssertNil(ledger.pending(playlistID: playlist, catalogID: song, countNow: 0, now: start + 61))
+
+        // A send that never shows up is retried after its lifetime.
+        ledger.sent(playlistID: playlist, catalogID: song, countBefore: 1, jobID: "ef567890", now: start)
+        XCTAssertNotNil(ledger.pending(playlistID: playlist, catalogID: song, countNow: 1, now: start + 599))
+        XCTAssertNil(
+            ledger.pending(
+                playlistID: playlist,
+                catalogID: song,
+                countNow: 1,
+                now: start + MusicCatalogAdd.InFlight.lifetime + 1
+            )
+        )
+
+        // A song the job matched, possibly under an equivalent catalog ID, is forgotten at once.
+        ledger.sent(playlistID: playlist, catalogID: song, countBefore: 0, jobID: "11112222", now: start)
+        ledger.arrived(playlistID: playlist, catalogID: song)
+        XCTAssertNil(ledger.pending(playlistID: playlist, catalogID: song, countNow: 0, now: start + 1))
+
+        let value = MusicCatalogAdd.InFlight.value(
+            catalogID: song,
+            entry: .init(jobID: "abcd1234", countBefore: 0, sentAt: start)
+        )
+        XCTAssertEqual(value.objectValue?["status"], "pending")
+        XCTAssertEqual(value.objectValue?["notSentAgain"], true)
+        XCTAssertEqual(value.objectValue?["jobID"], "abcd1234")
+    }
+
+    func testAReplacementMovesOnlyWhenItsSongIsTheOneNewEntry() {
+        let before = ["A", "B", "C"]
+        XCTAssertTrue(MusicService.newEntryArrived(before: before, after: ["A", "B", "C", "N"]))
+        XCTAssertFalse(MusicService.newEntryArrived(before: before, after: before))
+        XCTAssertFalse(MusicService.newEntryArrived(before: before, after: ["A", "B", "C", "N", "M"]))
+        XCTAssertFalse(MusicService.newEntryArrived(before: before, after: ["A", "C", "B", "N"]))
+    }
+
     func testAJobReportsItsCountsAndOnlyTheSongsStillOutstanding() async throws {
         let jobs = MusicCatalogAdd.Jobs()
         let job = await jobs.start(

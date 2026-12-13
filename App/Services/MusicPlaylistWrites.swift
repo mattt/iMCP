@@ -691,6 +691,93 @@ enum MusicCatalogAdd {
         }
     }
 
+    /// Catalog songs sent to a playlist that Music hasn't shown yet. Apple Music takes a song at once, but Music
+    /// can show it minutes later, so a caller who adds it again on seeing `pending` would end up with two copies.
+    struct InFlight: Equatable, Sendable {
+        struct Entry: Equatable, Sendable {
+            let jobID: String
+            /// How many entries of the song the playlist had when it was sent.
+            let countBefore: Int
+            let sentAt: Date
+        }
+
+        /// How long a sent song is expected to arrive; after that a repeat add sends it again.
+        static let lifetime: TimeInterval = 600
+        private var entries: [String: Entry] = [:]
+
+        private static func key(_ playlistID: String, _ catalogID: String) -> String { "\(playlistID)/\(catalogID)" }
+
+        /// The earlier send of a song that still hasn't arrived, given how many entries of it the playlist
+        /// has now. A send that has arrived or expired is forgotten.
+        mutating func pending(playlistID: String, catalogID: String, countNow: Int, now: Date = Date()) -> Entry? {
+            let key = Self.key(playlistID, catalogID)
+            guard let entry = entries[key] else { return nil }
+            if countNow > entry.countBefore || now.timeIntervalSince(entry.sentAt) > Self.lifetime {
+                entries[key] = nil
+                return nil
+            }
+            return entry
+        }
+
+        mutating func sent(playlistID: String, catalogID: String, countBefore: Int, jobID: String, now: Date = Date()) {
+            entries[Self.key(playlistID, catalogID)] = Entry(jobID: jobID, countBefore: countBefore, sentAt: now)
+        }
+
+        mutating func arrived(playlistID: String, catalogID: String) {
+            entries[Self.key(playlistID, catalogID)] = nil
+        }
+
+        /// The value a call reports for a song it didn't send again.
+        static func value(catalogID: String, entry: Entry) -> Value {
+            [
+                "catalogID": .string(catalogID), "status": "pending", "pending": true, "notSentAgain": true,
+                "jobID": .string(entry.jobID),
+                "note":
+                    "This song was sent to the playlist moments ago and Music hasn't shown it yet, so it wasn't sent again. It will arrive on its own; check with music_playlist_tracks.",
+            ]
+        }
+    }
+
+    actor InFlightSongs {
+        static let shared = InFlightSongs()
+        private var ledger = InFlight()
+
+        /// Splits catalog IDs into those to send and the earlier sends still on their way.
+        func split(_ catalogIDs: [String], playlistID: String, counts: [String: Int]) -> (
+            send: [String], waiting: [(String, InFlight.Entry)]
+        ) {
+            var send: [String] = []
+            var waiting: [(String, InFlight.Entry)] = []
+            for catalogID in catalogIDs {
+                if let entry = ledger.pending(
+                    playlistID: playlistID,
+                    catalogID: catalogID,
+                    countNow: counts[catalogID] ?? 0
+                ) {
+                    waiting.append((catalogID, entry))
+                } else {
+                    send.append(catalogID)
+                }
+            }
+            return (send, waiting)
+        }
+
+        func sent(_ catalogIDs: [String], playlistID: String, counts: [String: Int], jobID: String) {
+            for catalogID in catalogIDs {
+                ledger.sent(
+                    playlistID: playlistID,
+                    catalogID: catalogID,
+                    countBefore: counts[catalogID] ?? 0,
+                    jobID: jobID
+                )
+            }
+        }
+
+        func arrived(_ catalogIDs: [String], playlistID: String) {
+            for catalogID in catalogIDs { ledger.arrived(playlistID: playlistID, catalogID: catalogID) }
+        }
+    }
+
     /// The jobs of this run of the app. A job is gone when iMCP quits; its songs stay where they were added.
     actor Jobs {
         static let shared = Jobs()
