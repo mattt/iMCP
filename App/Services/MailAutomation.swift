@@ -2,7 +2,7 @@ import Envelope
 import Foundation
 
 enum MailActionError: LocalizedError, CustomStringConvertible, Equatable {
-    case disabled, denied, stale, mailbox, sender, uncertain, incompleteDraft, quoteSettings
+    case disabled, denied, stale, mailbox, sender, replySender, uncertain, incompleteDraft, quoteSettings
 
     var description: String {
         switch self {
@@ -11,6 +11,9 @@ enum MailActionError: LocalizedError, CustomStringConvertible, Equatable {
         case .stale: return "Cannot verify the original message in this account and mailbox. Refresh the search."
         case .mailbox: return "No unique destination in the original account. Check Mail's mailbox settings."
         case .sender: return "Choose one enabled sender address from mail_senders_list. No default was substituted."
+        case .replySender:
+            return
+                "Choose a sender from the account that received the original. If To or Cc matches an address on that account, use a matching address."
         case .uncertain: return "Mail could not confirm the change. Check Mail before retrying."
         case .quoteSettings:
             return "Enable quoting all original text in Mail's Composing settings to create a threaded reply."
@@ -60,7 +63,7 @@ enum MailAutomation {
             case Int(errAEEventNotPermitted): throw MailActionError.denied
             case 12001: throw MailActionError.stale
             case 12002: throw MailActionError.mailbox
-            case 12003: throw MailActionError.sender
+            case 12003: throw call.name == "openReply" ? MailActionError.replySender : MailActionError.sender
             case 12004: throw MailActionError.incompleteDraft
             case 12008: throw MailActionError.quoteSettings
             default: throw MailActionError.uncertain
@@ -221,7 +224,11 @@ extension MailService {
             let target = try await mailTarget(arguments, key: "replyTo")
             let recipients = try await runMailScript(.init("originalRecipients", target))
             let identities = try await runMailScript(.init("originalSenders", target))
-            sender = try MailAutomation.sender(requested, recipients: recipients, configured: identities)
+            do {
+                sender = try MailAutomation.sender(requested, recipients: recipients, configured: identities)
+            } catch MailActionError.sender {
+                throw MailActionError.replySender
+            }
             call = .init("openReply", target + [.string(sender), .string(body)])
         } else {
             guard requested != nil, arguments["messageID"] == nil else { throw MailActionError.sender }
@@ -242,6 +249,13 @@ extension MailService {
             )
         }
         let result = try await runMailScript(call)
+        if arguments["replyTo"] != nil, result == ["reviewRequired"] {
+            return [
+                "status": "reviewRequired", "sender": .string(sender), "sent": false,
+                "bodyInserted": false,
+                "warning": "Reply opened without your text. Complete it in Mail. Do not retry.",
+            ]
+        }
         guard result == ["draft"] else { throw MailActionError.incompleteDraft }
         return ["status": "opened", "sender": .string(sender), "sent": false]
     }
@@ -401,23 +415,29 @@ extension MailAutomation {
                 -- Keep Mail's reply headers. Do not silently substitute a new conversation.
                 if fromAddress is not in (email addresses of account of mailbox of msg) then error number 12003
                 if not (quote original message and include all original message text) then error number 12008
-                set draftRef to reply msg without opening window
+                set draftRef to reply msg with opening window
+                set sender of draftRef to fromAddress
+                set actualSender to extract address from (sender of draftRef)
+                if actualSender is not fromAddress then error number 12004
                 set quoted to ""
                 repeat 10 times
-                    set quoted to content of draftRef as string
+                    try
+                        set quoted to content of draftRef as string
+                    on error
+                        return {"reviewRequired"}
+                    end try
                     if (count of words of quoted) > 0 then exit repeat
                     delay 0.1
                 end repeat
-                if (count of words of quoted) is 0 then
-                    set visible of draftRef to true
-                    error number 12004
-                end if
+                -- Some versions of Mail show a rich-text quote but return no scriptable content.
+                -- Do not overwrite that quote or invite the client to create another reply.
+                if (count of words of quoted) is 0 then return {"reviewRequired"}
                 -- Edit only the leading blank line provided by Mail. Replacing the whole
                 -- text storage flattens nested quotes and may extend the first quote.
                 if bodyText is not "" then
                     try
                         set initialBreak to character 1 of quoted
-                        if initialBreak is not linefeed and initialBreak is not return then error number 12004
+                        if initialBreak is not linefeed and initialBreak is not return then return {"reviewRequired"}
                         set character 1 of content of draftRef to bodyText & linefeed & initialBreak
                     on error
                         set visible of draftRef to true

@@ -234,7 +234,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_compose",
             description: automation
-                ? "Open a draft for review. sender or replyTo uses Apple Mail. Never sends. Check the draft before sending."
+                ? "Open a draft for review. sender or replyTo uses Apple Mail. Never sends. A reviewRequired reply needs manual completion in the existing Mail window."
                 : "Open a compose URL in the default email app. Does not save or send a message.",
             inputSchema: automation
                 ? .object(

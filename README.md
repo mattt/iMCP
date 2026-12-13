@@ -451,7 +451,8 @@ For a native reply pass the original `@id` as `replyTo` together with `messageID
 Mail supplies the subject and recipients. iMCP matches To and Cc only against addresses belonging to the original mailbox account.
 Mail must be configured to include all original text in replies.
 Only the leading blank line is edited to leave Mail's native quotation intact.
-If Mail does not supply or accept that insertion point, finish the reply in the open window.
+If Mail does not expose a safe insertion point, the result reports `reviewRequired` and `bodyInserted: false`.
+Finish that reply in the open window. Retrying creates a second draft.
 For ambiguous or hidden recipients, specify a sender explicitly.
 Only identities exposed by Mail are supported. Verify the draft in Mail, especially the text above the quote.
 These tools never send.

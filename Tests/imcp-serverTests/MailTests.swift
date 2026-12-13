@@ -351,6 +351,41 @@ final class MailIndexTests: XCTestCase {
         }
     }
 
+    func testReplyFromAnotherAccountIsRejectedBeforeOpeningMail() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            switch call.name {
+            case "originalSenders", "originalRecipients": return ["recipient@example.org"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        do {
+            _ = try await call(
+                "mail_compose",
+                ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "sender": "other@example.net"]
+            )
+            XCTFail("Expected a sender restriction")
+        } catch {
+            XCTAssertEqual(error as? MailActionError, .replySender)
+        }
+    }
+
+    func testUnreadableNativeQuoteRequiresManualCompletion() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            switch call.name {
+            case "originalSenders", "originalRecipients": return ["me@example.org"]
+            case "openReply": return ["reviewRequired"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        let result = try await call(
+            "mail_compose",
+            ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello"]
+        )
+        XCTAssertEqual(result.objectValue?["status"], "reviewRequired")
+        XCTAssertEqual(result.objectValue?["bodyInserted"], false)
+        XCTAssertEqual(result.objectValue?["sent"], false)
+    }
+
     func testReplyFromAnAliasUsesOnlyThatRecipient() async throws {
         service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
             switch call.name {
