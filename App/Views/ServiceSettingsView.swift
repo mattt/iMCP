@@ -51,10 +51,12 @@ struct ServiceSettingsView<Model: SettingsModel>: View {
                         .onChange(of: mailAutomation) { model.toolListChanged() }
                 } footer: {
                     Text(
-                        "List sender addresses. With changes allowed, also move messages, update flags and read status, and open drafts and replies in Mail. iMCP never sends email."
+                        "List sender addresses. With changes allowed, also move messages, update flags and read status, and open drafts and replies in Mail. Sending requires a separate Remote Mail grant."
                     )
                 }
                 .disabled(!isOn)
+                RemoteMailSettings(clients: model.trustedClients) { model.toolListChanged() }
+                    .disabled(!isOn || !mailAutomation)
             }
 
             let sections = ServiceToolSections(tools: config.service.tools)

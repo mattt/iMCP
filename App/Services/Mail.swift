@@ -12,6 +12,8 @@ private let maximumLimit = 100
 final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     static let shared = MailService()
     static let automationKey = "mailAutomationEnabled"
+    let confirmer: (any OutboundConfirming)?
+    let remote: RemoteMail
     let automationEnabled: @Sendable () -> Bool
     let runMailScript: @Sendable (NSAppleScript.Subroutine) async throws -> [String]
 
@@ -27,6 +29,8 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     ///   The default is `~/Library/Mail`.
     init(
         mailDirectoryURL: URL? = nil,
+        remote: RemoteMail = .shared,
+        confirmer: (any OutboundConfirming)? = nil,
         automationEnabled: @escaping @Sendable () -> Bool = {
             UserDefaults.standard.bool(forKey: MailService.automationKey)
         },
@@ -34,6 +38,8 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
             try await MailAutomation.run($0)
         }
     ) {
+        self.confirmer = confirmer
+        self.remote = remote
         self.automationEnabled = automationEnabled
         self.runMailScript = runMailScript
         self.mailDirectoryURL = mailDirectoryURL ?? defaultMailDirectoryURL
@@ -83,7 +89,40 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
 
     var tools: [Tool] {
         let enabled = automationEnabled()
-        return standardTools(automation: enabled) + (enabled ? [sendersTool, moveTool, updateTool] : [])
+        var result = standardTools(automation: enabled)
+        if enabled {
+            result += [sendersTool, moveTool, updateTool, sessionInfoTool]
+            if remote.enabled { result += [prepareRemoteTool, sendRemoteTool, discardRemoteTool] }
+        }
+        return result
+    }
+
+    var sessionInfoTool: Tool {
+        Tool(
+            name: "mail_session_info",
+            description:
+                "Report Mail access for this connection without returning credentials, addresses or IDs. Use mail_senders_list with includeTransport for last observed SMTP authentication.",
+            inputSchema: .object(properties: [:], additionalProperties: false),
+            annotations: .init(title: "Mail Connection Status", readOnlyHint: true, openWorldHint: false)
+        ) { _ in
+            let routes = self.remote.routes()
+            let trusted = ToolCallContext.trustedRecordID != nil
+            return Value.object([
+                "build": .string(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"),
+                "trustedClient": .bool(trusted),
+                "remoteClientAuthorized": .bool(routes != nil),
+                "smtpConfigured": routes.map { .bool(!$0.isEmpty) } ?? .null,
+                "remoteTransport": routes.map { .string($0.isEmpty ? "unavailable" : "smtp") } ?? .null,
+                "remoteAttemptsPerMinute": .int(MailAttempts.minuteLimit),
+                "remoteAttemptsPer24Hours": .int(self.remote.dailyLimit),
+                "requiresMacConfirmation": (try? self.remote.access()).map { .bool(!$0.unattended) } ?? .null,
+                "remoteApproval": "Client must obtain explicit chat approval. One recipient, no CC or BCC.",
+                "remoteEnabled": .bool(self.remote.enabled),
+                "changesAllowed": .bool(self.areWritesEnabled()),
+                "discardTool": "mail_draft_discard",
+                "remoteGrantLifetime": "until iMCP quits or access is revoked",
+            ])
+        }
     }
 
     @ToolBuilder private func standardTools(automation: Bool) -> [Tool] {

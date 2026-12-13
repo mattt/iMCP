@@ -34,6 +34,9 @@ enum MailAutomation {
         let tool: String
         switch handler {
         case "senders": tool = "mail_senders_list"
+        case "submitRemote": tool = "mail_remote_send"
+        case "remoteDisplayName", "remoteDestination", "remoteSenders", "remoteRecipients", "remoteIdentities":
+            tool = "mail_remote_prepare"
         case "moveMessage": tool = "mail_messages_move"
         case "updateMessage": tool = "mail_messages_update"
         default: tool = "mail_compose"
@@ -122,11 +125,27 @@ extension MailService {
         Tool(
             name: "mail_senders_list",
             description:
-                "List sender addresses reported by enabled accounts in Apple Mail, including available aliases.",
-            inputSchema: .object(properties: [:], additionalProperties: false),
+                "List sender addresses reported by enabled accounts in Apple Mail, including available aliases. With includeTransport, return address, remote transport and last observed login result per sender. This does not test credentials.",
+            inputSchema: .object(properties: ["includeTransport": .boolean()], additionalProperties: false),
             annotations: .init(title: "List Mail Senders", readOnlyHint: true, openWorldHint: false)
-        ) { _ in
-            try await self.runMailScript(.init("senders", []))
+        ) { args in
+            let details = try args.bool("includeTransport") ?? false
+            let senders = try await self.runMailScript(.init("senders", []))
+            guard details else { return Value.array(senders.map { .string($0) }) }
+            let routes = self.remote.routes()
+            return Value.array(
+                senders.map { address in
+                    let auth = routes?[address.lowercased()]
+                    let route = auth != nil ? "smtp" : "unavailable"
+                    return .object([
+                        "address": .string(address), "transport": .string(route),
+                        "lastAuthResult": auth.map { .string($0) } ?? .null,
+                        "lastSMTPAuthResult": auth.map(Value.string) ?? .null,
+                        "lastIMAPAuthResult": self.remote.imapStatus(address).map(Value.string) ?? .null,
+                        "authScope": auth == nil ? .null : "SMTP login since local profile setup",
+                    ])
+                }
+            )
         }
     }
 
@@ -193,7 +212,7 @@ extension MailService {
         }
     }
 
-    private func mailTarget(_ arguments: [String: Value], key: String = "id") async throws -> [NSAppleScript.Subroutine
+    func mailTarget(_ arguments: [String: Value], key: String = "id") async throws -> [NSAppleScript.Subroutine
         .Parameter]
     {
         guard let raw = try arguments.string(key), let id = Envelope.Message.Identifier(raw),
@@ -296,6 +315,42 @@ extension MailAutomation {
                 return msg
             end tell
         end original
+
+        on remoteDisplayName(fromAddress)
+            tell application "/System/Applications/Mail.app"
+                set namesFound to {}
+                repeat with acct in (every account whose enabled is true)
+                    if fromAddress is in (email addresses of acct) then
+                        set accountName to full name of acct
+                        if accountName is missing value then return {}
+                        set end of namesFound to accountName as text
+                    end if
+                end repeat
+                return namesFound
+            end tell
+        end remoteDisplayName
+
+        on remoteSenders()
+            return my senders()
+        end remoteSenders
+
+        on remoteIdentities(accountID, boxPath, rowID, expectedID)
+            return my originalSenders(accountID, boxPath, rowID, expectedID)
+        end remoteIdentities
+
+        on remoteRecipients(accountID, boxPath, rowID, expectedID)
+            return my originalRecipients(accountID, boxPath, rowID, expectedID)
+        end remoteRecipients
+
+        on remoteDestination(accountID, boxPath, rowID, expectedID)
+            set msg to my original(accountID, boxPath, rowID, expectedID)
+            tell application "/System/Applications/Mail.app"
+                set authorAddress to extract address from (sender of msg)
+                set replyLine to reply to of msg
+                if replyLine is missing value or replyLine is "" then return {authorAddress, authorAddress}
+                return {authorAddress, extract address from replyLine}
+            end tell
+        end remoteDestination
 
         on originalSenders(accountID, boxPath, rowID, expectedID)
             set msg to my original(accountID, boxPath, rowID, expectedID)

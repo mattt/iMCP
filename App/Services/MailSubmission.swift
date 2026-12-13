@@ -1,0 +1,391 @@
+import Envelope
+import Foundation
+import MailSMTP
+
+enum MailSubmission {
+    static func sendSMTP(
+        endpoint: String,
+        username: String,
+        password: String,
+        sender: String,
+        recipient: String,
+        data: Data
+    ) throws {
+        try Task.checkCancellation()
+        let accepted = data.withUnsafeBytes { buffer in
+            mailSubmit(
+                endpoint,
+                username,
+                password,
+                sender,
+                recipient,
+                buffer.bindMemory(to: UInt8.self).baseAddress,
+                buffer.count
+            )
+        }
+        switch accepted {
+        case MailAccepted.rawValue: return
+        case MailAuthenticationFailed.rawValue: throw AutomaticMailError.authenticationFailed
+        case MailConfigurationFailed.rawValue: throw AutomaticMailError.transportConfiguration
+        case MailRejected.rawValue: throw AutomaticMailError.smtpRejected
+        case MailConnectionFailed.rawValue: throw AutomaticMailError.connectionFailed
+        default: throw AutomaticMailError.unknown
+        }
+    }
+}
+
+extension MailService {
+    var prepareRemoteTool: Tool {
+        Tool(
+            name: "mail_remote_prepare",
+            description:
+                "Prepare a remote email in memory for exactly one recipient. CC and BCC are not supported. For a reply pass replyTo and messageID. Show the complete preview including actual recipient, sender, subject and quote to the user. Ask for explicit approval in chat. Does not open Mail drafts or send.",
+            inputSchema: .object(
+                properties: [
+                    "checkIMAP": .boolean(
+                        description:
+                            "Opt in to a read-only check of configured folders and source ID. Does not verify write permission."
+                    ),
+                    "transport": .string(
+                        description: "Require this transport or fail without a preview.",
+                        enum: ["smtp"]
+                    ),
+                    "to": .string(description: "One plain recipient for a new message"),
+                    "sender": .string(description: "Enabled sender. Omit for an unambiguous reply."),
+                    "subject": .string(description: "New message only"),
+                    "body": .string(description: "New text only"),
+                    "replyTo": .string(description: "Original @id from mail_messages_search"),
+                    "messageID": .string(description: "Original RFC Message-ID for a reply"),
+                ],
+                required: ["body"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Prepare Remote Mail",
+                readOnlyHint: false,
+                destructiveHint: false,
+                openWorldHint: true
+            )
+        ) { args in
+            guard self.automationEnabled() else { throw MailActionError.disabled }
+            let grant = try self.remote.access()
+            var inputs = args
+            let check = try inputs.bool("checkIMAP") ?? false
+            inputs.removeValue(forKey: "checkIMAP")
+            var draft = try await self.preparedMail(inputs, grant: grant)
+            var output: [String: Value] = [
+                "draftID": .string(draft.id.uuidString), "sender": .string(draft.sender),
+                "to": .string(draft.recipient),
+                "subject": .string(draft.subject), "text": .string(draft.body), "sent": false,
+                "requiresMacConfirmation": .bool(!grant.unattended),
+                "status": "preview", "expiresInSeconds": 600,
+                "transport": "smtp",
+            ]
+
+            output["messageID"] = .string(MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID))
+            output["recipientName"] = draft.recipientName.map(Value.string) ?? .null
+            output["senderName"] = draft.displayName.map(Value.string) ?? .null
+            if draft.displayName == nil {
+                output["senderNameReason"] = .string(
+                    draft.nameUnavailable
+                        ? "Mail returned no usable name. Set Display name in the local SMTP profile."
+                        : "Address only. Set Display name in the local SMTP profile to include a name."
+                )
+            }
+            output["from"] = .string(draft.displayName.map { $0 + " <" + draft.sender + ">" } ?? draft.sender)
+            output["sentCopyPlan"] = .string(draft.fileSent ? "attemptAfterAcceptance" : "disabled")
+            output["answeredPlan"] = .string(draft.markAnswered ? "attemptAfterAcceptance" : "disabled")
+            output["charset"] = "utf-8"
+            output["contentTransferEncoding"] = "base64"
+            output["contentType"] = "multipart/alternative"
+            if check {
+                let account = try self.remote.smtpAccount(draft.sender, grant: grant)
+                guard account.imap != nil else {
+                    throw MailError.invalidArgument("No IMAP profile for this sender.")
+                }
+                let result = await self.mailboxActions(account, draft, nil, grant)
+                // Never promise a write after its read-only preflight failed.
+                if draft.fileSent && result.insertAllowed == false {
+                    draft.fileSent = false
+                    output["sentCopyPlan"] = "deniedByACL"
+                }
+                if draft.markAnswered && result.flagAllowed == false {
+                    draft.markAnswered = false
+                    output["answeredPlan"] = "deniedByACL"
+                }
+                if draft.fileSent && result.sent != "readable" {
+                    draft.fileSent = false
+                    output["sentCopyPlan"] = .string(
+                        result.sent == "matchingIDFound" ? "alreadyPresent" : "skippedAfterFailedCheck"
+                    )
+                }
+                if draft.markAnswered && result.answered != "verified" {
+                    draft.markAnswered = false
+                    output["answeredPlan"] = "skippedAfterFailedCheck"
+                }
+                output["imapCheck"] = result.previewStatus
+            }
+            try self.remote.insert(draft, grant: grant)
+            if let author = draft.author {
+                output["originalAuthor"] = .string(author)
+                output["replyToDiffersFromAuthor"] = .bool(author != draft.recipient)
+            }
+            return Value.object(output)
+        }
+    }
+
+    func preparedMail(_ args: [String: Value], grant: RemoteMail.Grant) async throws -> RemoteMail.Draft {
+        guard
+            Set(args.keys).isSubset(of: ["sender", "to", "subject", "body", "replyTo", "messageID", "transport"]),
+            let body = try args.string("body")
+        else { throw AutomaticMailError.invalid }
+        let requested = try args.string("sender")
+        var target: [NSAppleScript.Subroutine.Parameter]?
+        var original: MailMIME.Original?
+        let sender: String
+        let recipient: String
+        let subject: String
+        if let reply = try args.string("replyTo") {
+            guard args["subject"] == nil, args["to"] == nil, let id = Envelope.Message.Identifier(reply),
+                let expected = try args.string("messageID")
+            else { throw AutomaticMailError.invalid }
+            let params = try await mailTarget(args, key: "replyTo")
+            let recipients = try await runMailScript(.init("remoteRecipients", params))
+            let identities = try await runMailScript(.init("remoteIdentities", params))
+            do {
+                sender = try MailAutomation.sender(requested, recipients: recipients, configured: identities)
+            } catch { throw MailActionError.replySender }
+            let addresses = try await runMailScript(.init("remoteDestination", params))
+            guard addresses.count == 2 else { throw MailActionError.stale }
+            let author = try MailPolicy.address(addresses[0])
+            recipient = try MailPolicy.address(addresses[1])
+            let content = try await withStore { store in try await store.content(for: id) }
+            guard let header = content.messageID,
+                header == expected.trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
+                !content.body.isEmpty
+            else { throw AutomaticMailError.quote }
+            for name in ["message-id", "from", "reply-to", "subject"] {
+                guard content.headers.filter({ $0.name.lowercased() == name }).count <= 1 else {
+                    throw AutomaticMailError.quote
+                }
+            }
+            let title = content.headers.first { $0.name.lowercased() == "subject" }?.value ?? ""
+            subject = title.lowercased().hasPrefix("re:") ? title : "Re: " + title
+            original = try MailMIME.original(content, author: author, replyDestination: recipient)
+            target = params
+        } else {
+            guard args["messageID"] == nil, let requested, let to = try args.string("to"),
+                let title = try args.string("subject")
+            else { throw AutomaticMailError.invalid }
+            sender = try await MailAutomation.sender(
+                requested,
+                recipients: [],
+                configured: runMailScript(.init("remoteSenders", []))
+            )
+            subject = title
+            recipient = try MailPolicy.address(to)
+        }
+        _ = try MailPolicy.address(sender)
+        guard !subject.isEmpty, subject.utf8.count <= 900,
+            !subject.unicodeScalars.contains(where: {
+                $0.properties.isBidiControl || CharacterSet.controlCharacters.union(.newlines).contains($0)
+            })
+        else { throw AutomaticMailError.invalid }
+        let text = try MailMIME.alternatives(body: body, original: original)
+        let plain = MailMIME.normalized(text.plain)
+        guard plain.utf8.count <= 256 * 1024 else { throw AutomaticMailError.invalid }
+        var draft = RemoteMail.Draft(
+            sender: sender,
+            recipient: recipient,
+            subject: subject,
+            body: plain,
+            original: target,
+            messageID: original?.messageID,
+            author: original?.author
+        )
+        let profile = try remote.smtpAccount(sender, grant: grant)
+        if let required = try args.string("transport"), required != "smtp" {
+            throw MailError.invalidArgument("Requested transport unavailable for this sender. No preview created.")
+        }
+        if let imap = profile.imap {
+            draft.fileSent = imap.fileSent && areWritesEnabled()
+            draft.markAnswered = imap.markAnswered && original != nil && areWritesEnabled()
+        }
+        if !profile.customName.isEmpty {
+            draft.displayName = profile.customName
+        } else if profile.useAccountName {
+            let names = try await runMailScript(.init("remoteDisplayName", [.string(sender)]))
+            if names.count == 1, let name = names.first?.trimmingCharacters(in: .whitespaces),
+                !name.isEmpty, name.count <= 150, !name.contains(where: { "<>@".contains($0) })
+            {
+                draft.displayName = name
+            } else {
+                draft.nameUnavailable = true
+            }
+        }
+        draft.recipientName = original?.name(for: recipient)
+        draft.wireMessage = try MailMIME.render(
+            from: sender,
+            to: recipient,
+            subject: subject,
+            body: body,
+            original: original,
+            id: draft.outgoingUUID,
+            displayName: draft.displayName
+        )
+        return draft
+    }
+
+    var sendRemoteTool: Tool { remoteAction(send: true) }
+    var discardRemoteTool: Tool { remoteAction(send: false) }
+
+    private func mailboxActions(
+        _ account: RemoteMail.SMTPAccount,
+        _ draft: RemoteMail.Draft,
+        _ bytes: Data?,
+        _ grant: RemoteMail.Grant
+    ) async -> MailIMAP.Outcome {
+        guard var settings = account.imap else { return .init() }
+        let allowed: @Sendable () -> Bool = {
+            self.automationEnabled() && self.areWritesEnabled()
+                && (try? self.remote.check(grant)) != nil
+                && (try? MailAutomation.checkAccess(for: bytes == nil ? "remoteIdentities" : "submitRemote")) != nil
+        }
+        guard (draft.fileSent || draft.markAnswered) && allowed() else {
+            return .init(
+                sent: settings.fileSent ? "notAuthorized" : "disabled",
+                answered: settings.markAnswered && draft.messageID != nil ? "notAuthorized" : "disabled"
+            )
+        }
+        settings = .init(
+            host: settings.host,
+            fileSent: draft.fileSent,
+            markAnswered: draft.markAnswered,
+            sentFolder: settings.sentFolder,
+            username: settings.username
+        )
+        let outcome = await MailIMAP.perform(
+            settings: settings,
+            account: account,
+            draft: draft,
+            bytes: bytes,
+            allowed: allowed
+        )
+        if outcome.session != "disabled" {
+            remote.recordAuthentication(outcome.session, sender: draft.sender, grant: grant, imap: true)
+        }
+        return outcome
+    }
+
+    private func remoteAction(send: Bool) -> Tool {
+        Tool(
+            name: send ? "mail_remote_send" : "mail_draft_discard",
+            description: send
+                ? "Submit one unchanged mail_remote_prepare preview through SMTP. Check requiresMacConfirmation in the preview. Only after explicit user approval in chat. Never retry automatically. SMTP acceptance stands even if IMAP filing or marking fails."
+                : "Discard one in-memory mail_remote_prepare preview. Never deletes messages or saved drafts in Apple Mail.",
+            inputSchema: .object(
+                properties: ["draftID": .string()],
+                required: ["draftID"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: send ? "Send Remote Mail" : "Discard Remote Preview",
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: send
+            )
+        ) { args in
+            guard self.automationEnabled(), args.count == 1,
+                let token = try args.string("draftID").flatMap(UUID.init(uuidString:))
+            else { throw AutomaticMailError.invalid }
+            let grant = try self.remote.access()
+            let draft = try self.remote.take(token, grant: grant)
+            if !send { return Value.object(["status": "discarded", "sent": false]) }
+            if !grant.unattended {
+                guard let confirmer = self.confirmer else { throw AutomaticMailError.remoteDenied }
+                let request = OutboundConfirmationRequest(
+                    action: "Send Email",
+                    clientName: ToolCallContext.clientName,
+                    details: [
+                        .init(label: "From", value: draft.sender, isIdentifier: true),
+                        .init(label: "To", value: draft.recipient, isIdentifier: true),
+                        .init(label: "Subject", value: draft.subject, maxLength: 900),
+                    ],
+                    body: draft.body
+                )
+                try await confirmer.approve(request) {}
+            }
+            guard draft.expires > .now else { throw AutomaticMailError.remoteExpired }
+            try self.remote.check(grant)
+            let fingerprint = try JSONEncoder().encode([
+                draft.sender.lowercased(), draft.recipient, draft.subject, draft.body, draft.messageID ?? "",
+            ])
+            try Task.checkCancellation()
+            try await self.remote.attempts.reserve(token, fingerprint: fingerprint, dailyLimit: grant.dailyLimit)
+            if let bytes = draft.wireMessage {
+                guard self.automationEnabled() else { throw AutomaticMailError.remoteDenied }
+                let account = try self.remote.smtpAccount(draft.sender, grant: grant)
+                try Task.checkCancellation()
+                let submitted = try MailMIME.stamped(bytes)
+                do {
+                    try self.remote.check(grant)
+                    try self.remote.smtp(account, draft, submitted)
+                } catch let error as AutomaticMailError {
+                    if error == .authenticationFailed {
+                        self.remote.recordAuthentication("failedOrUnavailable", sender: draft.sender, grant: grant)
+                    }
+                    await self.remote.attempts.recordFailure(error, id: token)
+                    throw error
+                }
+                let acceptedAt = ISO8601DateFormatter().string(from: Date())
+                self.remote.recordAuthentication("succeeded", sender: draft.sender, grant: grant)
+                let post = await self.mailboxActions(account, draft, submitted, grant)
+                let filed: Value = post.sent == "unconfirmed" ? .null : .bool(post.sent == "appended")
+                var receipt = post.receipt
+                receipt["status"] = "acceptedBySMTP"
+                receipt["draftID"] = .string(token.uuidString)
+                receipt["messageID"] = .string(MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID))
+                receipt["acceptedAt"] = .string(acceptedAt)
+                receipt["transport"] = "smtp"
+                receipt["smtpAuthResult"] = "succeeded"
+                receipt["sentCopyFiledByIMCP"] = filed
+                receipt["providerSentCopy"] = "unknown"
+                receipt["retrySend"] = false
+                return Value.object(receipt)
+            }
+            throw AutomaticMailError.missingAccount
+        }
+    }
+}
+
+private extension MailIMAP.Outcome {
+    var previewStatus: Value {
+        var fields: [String: Value] = ["readOnly": true, "writeAccessTested": false]
+        fields["session"] = .string(session)
+        fields["sentFolder"] = .string(sent)
+        fields["sentFolderName"] = sentFolderName.map(Value.string) ?? .null
+        fields["sentFolderSource"] = sentFolderSource.map(Value.string) ?? .null
+        fields["appendAllowedByACL"] = insertAllowed.map(Value.bool) ?? .null
+        fields["flagAllowedByACL"] = flagAllowed.map(Value.bool) ?? .null
+        fields["alreadyAnswered"] = wasAnswered.map(Value.bool) ?? .null
+        fields["original"] = .string(answered)
+        fields["sentReason"] = sentReason.map(Value.string) ?? .null
+        fields["originalReason"] = answeredReason.map(Value.string) ?? .null
+        return .object(fields)
+    }
+
+    var receipt: [String: Value] {
+        var fields: [String: Value] = [:]
+        fields["imapSession"] = .string(session)
+        fields["sentFolderName"] = sentFolderName.map(Value.string) ?? .null
+        fields["sentFolderSource"] = sentFolderSource.map(Value.string) ?? .null
+        fields["sentCopyMessageCount"] = sentCount.map(Value.int) ?? .null
+        fields["wasAnsweredBefore"] = wasAnswered.map(Value.bool) ?? .null
+        fields["sentCopyStatus"] = .string(sent)
+        fields["answeredStatus"] = .string(answered)
+        fields["sentCopyReason"] = sentReason.map(Value.string) ?? .null
+        fields["answeredReason"] = answeredReason.map(Value.string) ?? .null
+        return fields
+    }
+}
