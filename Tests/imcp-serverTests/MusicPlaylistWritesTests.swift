@@ -379,39 +379,6 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(MusicCloudLibrary.match(local("Mix", added: "2026-06-01T00:00:00Z"), in: page.playlists))
     }
 
-    func testACatalogSongMusicAlreadyHasIsAddedAsThatTrack() {
-        func track(_ id: String, _ catalogID: String?, inLibrary: Bool) -> MusicLibrarySnapshot.Track {
-            .init(
-                id: id,
-                name: "",
-                artist: "",
-                album: "",
-                genre: "",
-                dateAdded: nil,
-                catalogID: catalogID,
-                contentRating: nil,
-                inLibrary: inLibrary,
-                duration: nil
-            )
-        }
-        let tracks = Dictionary(
-            uniqueKeysWithValues: [
-                track("0000000000000002", "299545317", inLibrary: false),
-                track("0000000000000003", "299545317", inLibrary: true),
-                track("0000000000000001", "89343444", inLibrary: false),
-                track("0000000000000004", "89343444", inLibrary: false),
-                track("0000000000000005", nil, inLibrary: true),
-            ].map { ($0.id, $0) }
-        )
-        let found = MusicCatalogAdd.existingTracks(for: ["299545317", "89343444", "1"], in: tracks)
-        // A library copy wins over a playlist-only one, then the lowest ID.
-        XCTAssertEqual(found["299545317"], "0000000000000003")
-        XCTAssertEqual(found["89343444"], "0000000000000001")
-        // A song Music doesn't have is left to Apple Music.
-        XCTAssertNil(found["1"])
-        XCTAssertEqual(found.count, 2)
-    }
-
     func testASongStillOnItsWayIsNotSentAgain() {
         var ledger = MusicCatalogAdd.InFlight()
         let start = Date()

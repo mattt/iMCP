@@ -291,7 +291,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_add_tracks",
             description:
-                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A track already in the playlist is added again, but a catalog song sent in the last few minutes that Music hasn't shown yet isn't sent twice: it is reported as pending with notSentAgain. A catalog song Music already has a track for is added as that track at once (reusedExistingTrack), ahead of the songs sent through Apple Music. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
+                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A track already in the playlist is added again, but a catalog song sent in the last few minutes that Music hasn't shown yet isn't sent twice: it is reported as pending with notSentAgain. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's ID, from music_playlists_list"),
@@ -851,23 +851,6 @@ extension MusicService {
     func addToPlaylist(_ id: String, trackIDs: [String], catalogIDs: [String], background: Bool?) async throws
         -> Value
     {
-        // A catalog song Music already has a track for is added as that track, at once.
-        var trackIDs = trackIDs
-        var catalogIDs = catalogIDs
-        var reused: [Value] = []
-        if !catalogIDs.isEmpty, let snapshot = try? await MusicLibraryIndex.read() {
-            let existing = MusicCatalogAdd.existingTracks(for: catalogIDs, in: snapshot.tracks)
-            for catalogID in catalogIDs {
-                guard let trackID = existing[catalogID], let track = snapshot.tracks[trackID] else { continue }
-                trackIDs.append(trackID)
-                reused.append([
-                    "catalogID": .string(catalogID), "title": .string(track.name),
-                    "artistName": .string(track.artist), "trackID": .string(trackID),
-                    "inLibrary": .bool(track.inLibrary), "status": "added", "reusedExistingTrack": true,
-                ])
-            }
-            catalogIDs.removeAll { existing[$0] != nil }
-        }
         // Tracks that are only in playlists aren't in the library playlist, so the script copies them
         // from a playlist that holds them.
         var sources: [String] = trackIDs.map { _ in "" }
@@ -882,11 +865,7 @@ extension MusicService {
         let result = try await runPlaylistScript(
             MusicPlaylistScripts.addTracks(playlistID: id, trackIDs: trackIDs, sourceIDs: sources)
         )
-        var changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
-        if !reused.isEmpty, var object = changed.objectValue {
-            object["catalog"] = .array(reused)
-            changed = .object(object)
-        }
+        let changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
         guard !catalogIDs.isEmpty else { return changed }
         try await authorizeCatalogAccess()
 
@@ -904,7 +883,7 @@ extension MusicService {
         let notSentAgain = waiting.map { MusicCatalogAdd.InFlight.value(catalogID: $0.0, entry: $0.1) }
         guard !sending.isEmpty else {
             var object = changed.objectValue ?? [:]
-            object["catalog"] = .array(reused + notSentAgain)
+            object["catalog"] = .array(notSentAgain)
             return .object(object)
         }
 
@@ -925,7 +904,6 @@ extension MusicService {
                 object["notFound"] = changed.objectValue?["notFound"]
             }
             if !notSentAgain.isEmpty { object["notSentAgain"] = .array(notSentAgain) }
-            if !reused.isEmpty { object["reusedExistingTracks"] = .array(reused) }
             return Value.object(object)
         }
         await runPlaylistAdd(job: job.id, wait: MusicCatalogAdd.inlineWait)
@@ -938,7 +916,7 @@ extension MusicService {
             object["trackCountAfter"] = .int(count)
             object["trackCount"] = .int(count)
         }
-        object["catalog"] = .array(reused + finished.songs.map { $0.value(finished: true) } + notSentAgain)
+        object["catalog"] = .array(finished.songs.map { $0.value(finished: true) } + notSentAgain)
         object["timing"] = .object(finished.timing.mapValues { .double(($0 * 10).rounded() / 10) })
         return Value.object(object)
     }
