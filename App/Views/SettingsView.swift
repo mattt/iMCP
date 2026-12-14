@@ -85,6 +85,8 @@ extension ServerController: SettingsModel {
 struct SettingsView<Model: SettingsModel>: View {
     @ObservedObject var model: Model
     var isMenuBarExtraInserted: Bool
+    /// Opens the Setup Assistant, which needs the app's server state.
+    var openSetupAssistant: () -> Void
 
     // Settings reopens to the pane that was open last.
     @AppStorage("settingsPane") private var pane = SettingsPane.general
@@ -128,7 +130,11 @@ struct SettingsView<Model: SettingsModel>: View {
             Group {
                 switch selection {
                 case .general:
-                    GeneralSettingsView(model: model, isMenuBarExtraInserted: isMenuBarExtraInserted)
+                    GeneralSettingsView(
+                        model: model,
+                        isMenuBarExtraInserted: isMenuBarExtraInserted,
+                        openSetupAssistant: openSetupAssistant
+                    )
                 case .clients:
                     ClientsSettingsView(model: model)
                 case .mobile:
@@ -238,11 +244,13 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
     let model: Model
     var isMenuBarExtraInserted: Bool
+    var openSetupAssistant: () -> Void
     @State private var launchAtLogin: Bool
 
-    init(model: Model, isMenuBarExtraInserted: Bool) {
+    init(model: Model, isMenuBarExtraInserted: Bool, openSetupAssistant: @escaping () -> Void) {
         self.model = model
         self.isMenuBarExtraInserted = isMenuBarExtraInserted
+        self.openSetupAssistant = openSetupAssistant
         _launchAtLogin = State(initialValue: model.launchesAtLogin)
     }
 
@@ -271,6 +279,15 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
                     } catch {
                         launchAtLogin = model.launchesAtLogin
                     }
+                }
+            }
+
+            Section {
+                LabeledContent {
+                    Button("Set Up iMCP…", action: openSetupAssistant)
+                } label: {
+                    Text("Setup Assistant")
+                    Text("Opens the setup steps at the first one that isn't done.")
                 }
             }
         }

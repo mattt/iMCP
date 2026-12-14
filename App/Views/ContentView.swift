@@ -71,6 +71,14 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Divider()
 
+                MenuButton("Set Up iMCP…") {
+                    OnboardingWindowController.shared.present(
+                        serverController: serverController,
+                        isEnabled: $isEnabled,
+                        mode: .finishSetup
+                    )
+                }
+
                 MenuButton("Configure Claude Desktop") {
                     ClaudeDesktop.showConfigurationPanel()
                 }
