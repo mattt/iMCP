@@ -18,7 +18,33 @@ final class CalendarService: Service {
     /// or checks them against the selection, so no tool sees the others.
     let calendarSelectionStore = CalendarSelectionStore()
 
+    private let createdEvents = CreatedEvents()
+
+    private func key(for event: EKEvent) -> CreatedEvents.Key? {
+        .init(
+            calendar: event.calendar?.calendarIdentifier,
+            item: event.calendarItemIdentifier,
+            recurring: event.hasRecurrenceRules || event.isDetached
+        )
+    }
+
+    private func requireWrite(_ event: EKEvent) throws {
+        try calendarSelectionStore.selection.requireWrite(
+            event.calendar,
+            editable: event.calendar?.allowsContentModifications == true,
+            owned: createdEvents.contains(key(for: event))
+        )
+    }
+
     static let shared = CalendarService()
+
+    /// The fields of a calendar in `calendars_list` that say what clients can change.
+    static func writeFields(_ access: CalendarSelection.WriteAccess) -> [String: Value] {
+        [
+            "isEditable": .bool(access != .readOnly),
+            "writeAccess": .string(access.rawValue),
+        ]
+    }
 
     var isActivated: Bool {
         get async {
@@ -33,7 +59,8 @@ final class CalendarService: Service {
     var tools: [Tool] {
         Tool(
             name: "calendars_list",
-            description: "List available calendars",
+            description:
+                "List the shared calendars. Pass identifier as calendarIdentifier to events_create or events_update to choose a calendar when two have the same title. writeAccess says what clients can change in the calendar now: all events (all), only events created by iMCP on this Mac (createdByIMCP), or nothing (readOnly). isEditable is true when writeAccess isn't readOnly, which means that events can be created in the calendar. Both account for the calendar provider, the person's setting for the calendar, and Calendar's \"Allow tools that make changes\" setting in iMCP; while that setting is off, every calendar is readOnly.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -55,14 +82,23 @@ final class CalendarService: Service {
 
             let calendars = self.sharedCalendars()
 
+            let selection = self.calendarSelectionStore.selection
+            let writesEnabled = self.areWritesEnabled()
             return calendars.map { calendar in
-                Value.object([
-                    "title": .string(calendar.title),
-                    "source": .string(calendar.source.title),
-                    "color": .string(calendar.color.accessibilityName),
-                    "isEditable": .bool(calendar.allowsContentModifications),
-                    "isSubscribed": .bool(calendar.isSubscribed),
-                ])
+                let access = selection.effectiveAccess(
+                    for: calendar.calendarIdentifier,
+                    allowsContentModifications: calendar.allowsContentModifications,
+                    writesEnabled: writesEnabled
+                )
+                return Value.object(
+                    [
+                        "identifier": .string(calendar.calendarIdentifier),
+                        "title": .string(calendar.title),
+                        "source": .string(calendar.source.title),
+                        "color": .string(calendar.color.accessibilityName),
+                        "isSubscribed": .bool(calendar.isSubscribed),
+                    ].merging(Self.writeFields(access), uniquingKeysWith: { $1 })
+                )
             }
         }
 
@@ -242,7 +278,12 @@ final class CalendarService: Service {
                         format: .dateTime
                     ),
                     "calendar": .string(
-                        description: "Calendar to use (uses default if not specified)"
+                        description:
+                            "Title of the calendar to use. It must match exactly one shared calendar. If calendar and calendarIdentifier are both omitted, uses the default calendar."
+                    ),
+                    "calendarIdentifier": .string(
+                        description:
+                            "Identifier of the calendar to use, from calendars_list. Takes precedence over calendar; use it when two calendars have the same title."
                     ),
                     "location": .string(),
                     "notes": .string(),
@@ -364,7 +405,9 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            guard try await self.eventStore.requestFullAccessToEvents() else {
+            // Isolate staged changes. A failed save must not leak into a later request.
+            let store = EKEventStore()
+            guard try await store.requestFullAccessToEvents() else {
                 log.error("Calendar access not authorized")
                 throw NSError(
                     domain: "CalendarError",
@@ -374,7 +417,7 @@ final class CalendarService: Service {
             }
 
             // Create new event
-            let event = EKEvent(eventStore: self.eventStore)
+            let event = EKEvent(eventStore: store)
 
             // Set required properties
             guard case .string(let title) = arguments["title"] else {
@@ -439,20 +482,15 @@ final class CalendarService: Service {
                 event.endDate = endDate
             }
 
-            // Set calendar
-            var targetCalendar = self.eventStore.defaultCalendarForNewEvents
-            if case .string(let calendarName) = arguments["calendar"] {
-                if let matchingCalendar = try self.calendarSelectionStore.selection.resolve(
-                    names: [calendarName],
-                    in: self.eventStore.calendars(for: .event)
-                ).first {
-                    targetCalendar = matchingCalendar
-                }
-            }
-            if let targetCalendar {
-                try self.calendarSelectionStore.selection.require(targetCalendar)
-            }
-            event.calendar = targetCalendar
+            let selection = self.calendarSelectionStore.selection
+            let target =
+                try selection.destination(
+                    identifier: arguments.string("calendarIdentifier"),
+                    named: arguments.string("calendar"),
+                    in: store.calendars(for: .event)
+                ) ?? store.defaultCalendarForNewEvents
+            try selection.requireWrite(target, editable: target?.allowsContentModifications == true, creating: true)
+            event.calendar = target
 
             // Set optional properties
             if case .string(let location) = arguments["location"] {
@@ -529,7 +567,8 @@ final class CalendarService: Service {
             }
 
             // Save the event
-            try self.eventStore.save(event, span: .thisEvent)
+            try store.save(event, span: .thisEvent)
+            self.createdEvents.record(self.key(for: event))
 
             var result = Event(event)
             result.identifier = event.eventIdentifier
@@ -565,7 +604,9 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            guard try await self.eventStore.requestFullAccessToEvents() else {
+            // Isolate staged changes. A failed save must not leak into a later request.
+            let store = EKEventStore()
+            guard try await store.requestFullAccessToEvents() else {
                 log.error("Calendar access not authorized")
                 throw NSError(
                     domain: "CalendarError",
@@ -609,7 +650,7 @@ final class CalendarService: Service {
             // series prefix, and the start date still selects the exact
             // occurrence.
             guard
-                let resolved = self.eventPossiblyDetached(identifier)
+                let resolved = self.eventPossiblyDetached(identifier, in: store)
             else {
                 throw NSError(
                     domain: "CalendarError",
@@ -621,9 +662,7 @@ final class CalendarService: Service {
             }
             let anyOccurrence = resolved.event
             let seriesIdentifier = resolved.seriesIdentifier
-            if let calendar = anyOccurrence.calendar {
-                try self.calendarSelectionStore.selection.require(calendar)
-            }
+            try self.requireWrite(anyOccurrence)
 
             let event: EKEvent
             if case .string(let startString) = arguments["start"] {
@@ -647,6 +686,7 @@ final class CalendarService: Service {
                 )
                 guard
                     let occurrence = self.occurrence(
+                        in: store,
                         ofEventWithIdentifier: seriesIdentifier,
                         startingAt: startDate
                     )
@@ -677,11 +717,10 @@ final class CalendarService: Service {
             // The occurrence that was resolved searches every calendar, so it
             // can land in one the person deselected. Check the calendar of the
             // event that is actually removed.
-            if let calendar = event.calendar {
-                try self.calendarSelectionStore.selection.require(calendar)
-            }
-
-            try self.eventStore.remove(event, span: span, commit: true)
+            try self.requireWrite(event)
+            let oldKey = self.key(for: event)
+            try store.remove(event, span: span, commit: true)
+            if let oldKey { self.createdEvents.record(nil, replacing: oldKey) }
 
             return Value.object([
                 "deleted": .bool(true),
@@ -692,7 +731,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Only provide values for properties that need to be changed; omit any properties that should remain unchanged. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -716,7 +755,12 @@ final class CalendarService: Service {
                         format: .dateTime
                     ),
                     "calendar": .string(
-                        description: "Calendar to move the event to, matched by title"
+                        description:
+                            "Title of the calendar to move the event to. It must match exactly one shared calendar."
+                    ),
+                    "calendarIdentifier": .string(
+                        description:
+                            "Identifier of the calendar to move the event to, from calendars_list. Takes precedence over calendar; use it when two calendars have the same title."
                     ),
                     "location": .anyOf([
                         .string(description: "Location text. Pass null to clear."),
@@ -844,7 +888,9 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            guard try await self.eventStore.requestFullAccessToEvents() else {
+            // Isolate staged changes. A failed save must not leak into a later request.
+            let store = EKEventStore()
+            guard try await store.requestFullAccessToEvents() else {
                 log.error("Calendar access not authorized")
                 throw NSError(
                     domain: "CalendarError",
@@ -893,7 +939,7 @@ final class CalendarService: Service {
             // series prefix, and the occurrence date still selects the
             // exact occurrence.
             guard
-                let resolved = self.eventPossiblyDetached(identifier)
+                let resolved = self.eventPossiblyDetached(identifier, in: store)
             else {
                 throw NSError(
                     domain: "CalendarError",
@@ -905,9 +951,7 @@ final class CalendarService: Service {
             }
             let anyOccurrence = resolved.event
             let seriesIdentifier = resolved.seriesIdentifier
-            if let calendar = anyOccurrence.calendar {
-                try self.calendarSelectionStore.selection.require(calendar)
-            }
+            try self.requireWrite(anyOccurrence)
 
             let event: EKEvent
             switch arguments["occurrence"] {
@@ -932,6 +976,7 @@ final class CalendarService: Service {
                 )
                 guard
                     let occurrence = self.occurrence(
+                        in: store,
                         ofEventWithIdentifier: seriesIdentifier,
                         startingAt: occurrenceDate
                     )
@@ -972,28 +1017,10 @@ final class CalendarService: Service {
             // The occurrence that was resolved searches every calendar, so it
             // can land in one the person deselected. Check the calendar of the
             // event that is actually updated.
-            if let calendar = event.calendar {
-                try self.calendarSelectionStore.selection.require(calendar)
-            }
+            try self.requireWrite(event)
+            let oldKey = self.key(for: event)
 
-            // The event may already live in a read-only calendar (a
-            // subscribed one, say). EventKit would accept the mutations and
-            // only fail at save, after the shared EKEvent has changed.
-            guard event.calendar.allowsContentModifications else {
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            "Calendar \"\(event.calendar.title)\" does not allow modifications"
-                    ]
-                )
-            }
-
-            // Validate everything before touching the event: EventKit keeps
-            // unsaved mutations in its shared store, so an error thrown
-            // halfway through would otherwise be committed by the next
-            // successful save of anything.
+            // Validate the entire change before mutating this occurrence.
             var newStartDate: Date? = nil
             switch arguments["start"] {
             case nil: break
@@ -1066,6 +1093,7 @@ final class CalendarService: Service {
             let effectiveEnd = newEndDate ?? event.endDate
             if let effectiveStart, let effectiveEnd, effectiveEnd < effectiveStart {
                 let formatter = ISO8601DateFormatter()
+                formatter.timeZone = .current
                 throw NSError(
                     domain: "CalendarError",
                     code: 2,
@@ -1076,37 +1104,22 @@ final class CalendarService: Service {
                 )
             }
 
-            // Move to another calendar when requested; an unmatched name is an error
-            // rather than a silent default.
-            var targetCalendar: EKCalendar? = nil
-            switch arguments["calendar"] {
-            case nil: break
-            case .string(let calendarName):
-                // Editability joins the match so a read-only target (a
-                // subscribed calendar, say) throws here, before any
-                // mutation: a move into it would otherwise sit unsaved in
-                // the shared store until the next successful save of
-                // anything commits it.
-                guard
-                    let matchingCalendar = try self.calendarSelectionStore.selection.resolve(
-                        names: [calendarName],
-                        in: self.eventStore.calendars(for: .event)
-                    ).first(where: { $0.allowsContentModifications })
-                else {
-                    throw NSError(
-                        domain: "CalendarError",
-                        code: 2,
-                        userInfo: [
-                            NSLocalizedDescriptionKey: "No calendar named \"\(calendarName)\""
-                        ]
-                    )
-                }
-                targetCalendar = matchingCalendar
-            default:
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Calendar must be a string."]
+            // Move to another calendar when requested; an unmatched title or
+            // identifier is an error rather than a silent default.
+            for name in ["calendar", "calendarIdentifier"] where arguments[name]?.isNull == true {
+                throw ArgumentError.invalid("\(name) must be a string")
+            }
+            let selection = self.calendarSelectionStore.selection
+            let targetCalendar = try selection.destination(
+                identifier: arguments.string("calendarIdentifier"),
+                named: arguments.string("calendar"),
+                in: store.calendars(for: .event)
+            )
+            if let targetCalendar {
+                try selection.requireWrite(
+                    targetCalendar,
+                    editable: targetCalendar.allowsContentModifications,
+                    owned: self.createdEvents.contains(oldKey)
                 )
             }
 
@@ -1276,7 +1289,10 @@ final class CalendarService: Service {
                 event.alarms = []
             }
 
-            try self.eventStore.save(event, span: span)
+            try store.save(event, span: span)
+            if let oldKey, oldKey != self.key(for: event) {
+                self.createdEvents.record(self.key(for: event), replacing: oldKey)
+            }
 
             var result = Event(event)
             result.identifier = event.eventIdentifier
@@ -1601,7 +1617,11 @@ final class CalendarService: Service {
     /// Resolves the exact occurrence of a recurring event at a start date. Detached
     /// exceptions from earlier `thisEvent` edits carry `<series-id>/RID=<n>` instead of
     /// the series identifier, so match that prefix as well.
-    private func occurrence(ofEventWithIdentifier identifier: String, startingAt date: Date) -> EKEvent? {
+    private func occurrence(
+        in eventStore: EKEventStore,
+        ofEventWithIdentifier identifier: String,
+        startingAt date: Date
+    ) -> EKEvent? {
         let predicate = eventStore.predicateForEvents(
             withStart: date,
             end: date.addingTimeInterval(1),
@@ -1618,7 +1638,9 @@ final class CalendarService: Service {
     /// suffix ("<series>/RID=<n>"), which `event(withIdentifier:)` does not
     /// resolve, returning the event and the series identifier its occurrences
     /// are addressed by.
-    private func eventPossiblyDetached(_ identifier: String) -> (event: EKEvent, seriesIdentifier: String)? {
+    private func eventPossiblyDetached(_ identifier: String, in eventStore: EKEventStore) -> (
+        event: EKEvent, seriesIdentifier: String
+    )? {
         if let event = eventStore.event(withIdentifier: identifier) {
             return (event, identifier)
         }

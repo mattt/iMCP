@@ -419,6 +419,27 @@ A request that names such a calendar returns an error that says so.
 controls what happens to calendars you add later:
 when it's off, iMCP keeps new calendars private until you turn them on.
 
+The Calendar pane also has a **Default write access** menu and an override for each shared calendar.
+Choose **Read Only** to prevent all changes or **Created by iMCP** to let clients create events
+and change only those that iMCP remembers creating on this Mac.
+**All Events** keeps the previous behavior.
+The service and tool switches and the calendar provider's restrictions still apply.
+Moving an event requires permission in both calendars.
+`events_create` and `events_update` choose a calendar by title with `calendar`
+or by identifier with `calendarIdentifier`.
+A title must match exactly one shared calendar,
+so when two accounts have calendars with the same title,
+clients use the identifier that `calendars_list` returns.
+
+iMCP remembers the calendar and item identifiers after a successful creation.
+It cannot recognize events from before this feature, from other Macs, or after a sync replaces an identifier.
+Recurring events and detached occurrences require **All Events**.
+`calendars_list` reports what clients can change in each calendar as `writeAccess`
+(`readOnly`, `createdByIMCP`, or `all`).
+It combines the calendar's setting with the provider's restrictions
+and with "Allow tools that make changes":
+while that switch is off, every calendar reports `readOnly`.
+
 ### Mail access and search
 
 Mail store access uses [Envelope](https://github.com/mattt/Envelope),
