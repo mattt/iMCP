@@ -72,7 +72,7 @@ final class OnboardingNavigatorTests: XCTestCase {
         XCTAssertTrue(nav.step.isOptional)
         nav.show(.done)
         XCTAssertEqual(nav.step, .done)
-        XCTAssertFalse(nav.canGoBack, "Done ends the flow, as in Ping Warden")
+        XCTAssertFalse(nav.canGoBack, "Done ends the flow, so Back doesn't return to a skipped step")
     }
 
     func testTryItIsAlwaysCompleteSoSetUpIMCPSkipsIt() {
