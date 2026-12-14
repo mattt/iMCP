@@ -8,9 +8,8 @@ import MCP
 // `Music.swift` connects it to the Music service, and `MusicLibrary.swift` reads the library.
 //
 // Playlist membership and library membership are independent. Adding a song to a playlist or removing
-// it from one never adds it to or removes it from the library, and removing a song from the library
-// leaves it in its playlists (Music's "Add & Delete Playlist Songs" setting off). Only
-// `music_library_add` and `music_library_remove` change the library.
+// it from one never adds it to or removes it from the library (Music's "Add & Delete Playlist Songs"
+// setting off). Only `music_library_add` changes the library.
 
 /// A request that the playlist tools refuse, and the reason.
 enum MusicPlaylistWriteError: LocalizedError, CustomStringConvertible, Equatable {
@@ -49,7 +48,7 @@ enum MusicPlaylistWrites {
         "music_playlist_create", "music_playlist_add_tracks", "music_playlist_remove_tracks",
         "music_playlist_replace_track", "music_playlist_update", "music_playlist_reorder",
         "music_playlist_remove_duplicates", "music_playlist_move",
-        "music_folder_create", "music_library_add", "music_library_remove",
+        "music_folder_create", "music_library_add",
     ]
 
     /// The most tracks or songs that one call changes.
@@ -89,13 +88,6 @@ enum MusicPlaylistWrites {
             throw MusicPlaylistWriteError.invalid("\(name) must be a 16-digit hexadecimal ID")
         }
         return id
-    }
-
-    /// A destructive call goes ahead only with `confirm: true`.
-    static func requireConfirmation(_ value: Value?, action: String) throws {
-        guard value?.boolValue == true else {
-            throw MusicPlaylistWriteError.invalid("set confirm to true to \(action)")
-        }
     }
 
     /// Checks a list of track IDs: one to ``maximumTracks`` persistent IDs, in uppercase, without repeats.
@@ -454,23 +446,6 @@ enum MusicPlaylistScripts {
             end tell
         end deleteplaylist
 
-        on removefromlibrary(trackIDs)
-            tell application id "com.apple.Music"
-                set removedIDs to {}
-                set missingIDs to {}
-                repeat with oneID in trackIDs
-                    set theID to contents of oneID
-                    set matchingTracks to (every track of library playlist 1 whose persistent ID is theID)
-                    if (count of matchingTracks) is 0 then
-                        set end of missingIDs to theID
-                    else
-                        delete (item 1 of matchingTracks)
-                        set end of removedIDs to theID
-                    end if
-                end repeat
-                return {removedIDs, missingIDs, count of tracks of library playlist 1}
-            end tell
-        end removefromlibrary
         """
 
     static func createPlaylist(name: String, description: String = "", folderID: String = "")
@@ -526,9 +501,6 @@ enum MusicPlaylistScripts {
         .init("deleteplaylist", [.string(playlistID)])
     }
 
-    static func removeFromLibrary(trackIDs: [String]) -> NSAppleScript.Subroutine {
-        .init("removefromlibrary", [.strings(trackIDs)])
-    }
 }
 
 /// Adding Apple Music catalog songs to a playlist or the library: the songs of one call and how far each has got.

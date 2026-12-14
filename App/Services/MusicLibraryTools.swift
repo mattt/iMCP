@@ -260,7 +260,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_move",
             description:
-                "Move playlists or folders into a folder, or a playlist out of its folder to the top level (folderID omitted or empty). Music can't move a playlist out of a folder in place, so that makes a copy at the top level with the same tracks, name and description, deletes the original once the copy holds every track, and reports the new ID; a shared playlist's link doesn't carry over. Each playlist gets its own result. \(writesNote)",
+                "Move playlists or folders into a folder. Music can't move a playlist out of a folder in place, so this tool doesn't do that. Each playlist gets its own result. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "ids": .array(
@@ -269,11 +269,9 @@ extension MusicService {
                         minItems: 1,
                         maxItems: 100
                     ),
-                    "folderID": .string(
-                        description: "The folder to move them into; omit or leave empty for the top level"
-                    ),
+                    "folderID": .string(description: "The folder to move them into, from music_folders_list"),
                 ],
-                required: ["ids"],
+                required: ["ids", "folderID"],
                 additionalProperties: false
             ),
             annotations: .init(
@@ -284,7 +282,7 @@ extension MusicService {
             )
         ) { arguments in
             let ids = try MusicPlaylistWrites.validatedTrackIDs(from: arguments["ids"], name: "ids")
-            let folderID = try Self.optionalID(arguments["folderID"], name: "folderID")
+            let folderID = try MusicPlaylistWrites.validatedID(arguments["folderID"], name: "folderID")
             return try await self.movePlaylists(ids, to: folderID)
         }
 
@@ -487,43 +485,6 @@ extension MusicService {
             guard !ids.isEmpty else { throw MusicPlaylistWriteError.invalid("catalogIDs is required") }
             return try await self.addToLibrary(ids, background: arguments["background"]?.boolValue)
         }
-
-        Tool(
-            name: "music_library_remove",
-            description:
-                "Remove songs from the user's library, by trackIDs from music_library_tracks or by the date they were added (addedAfter, addedBefore). Removing a song from the library leaves it in its playlists. Run it first with dryRun: true, which changes nothing and lists what would go, how many are in playlists the user filled, and the songs on no playlist (often the user's own adds, kept when onlyInPlaylists is on). Show the user that count, then apply with confirm: true and expectedCount set to the dry run's count; the call refuses if the selection no longer matches. onlyInPlaylists (on by default when selecting by date) keeps every song that isn't in one of the user's playlists. The result reports, for each song, every playlist it was in and whether it is still there, with each playlist's trackCount. \(writesNote)",
-            inputSchema: .object(
-                properties: [
-                    "trackIDs": .array(
-                        description: "The library tracks to remove",
-                        items: .string(),
-                        minItems: 1,
-                        maxItems: MusicPlaylistWrites.maximumTracks
-                    ),
-                    "addedAfter": .string(description: "Select songs added at or after this time, ISO 8601"),
-                    "addedBefore": .string(description: "Select songs added before this time, ISO 8601"),
-                    "onlyInPlaylists": .boolean(
-                        description:
-                            "Remove only songs that are in at least one playlist the user filled. On by default when selecting by date"
-                    ),
-                    "dryRun": .boolean(description: "List what would be removed and change nothing", default: false),
-                    "expectedCount": .integer(
-                        description: "The number of songs the dry run listed; the removal refuses if it differs",
-                        minimum: 0
-                    ),
-                    "confirm": .boolean(description: "Must be true to remove anything"),
-                ],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "Remove Songs from Library",
-                readOnlyHint: false,
-                destructiveHint: true,
-                openWorldHint: false
-            )
-        ) { arguments in
-            try await self.removeFromLibrary(arguments)
-        }
     }
 }
 
@@ -702,148 +663,6 @@ extension MusicService {
             }
             progress.timing["waitSeconds"] = mark.seconds
         }
-    }
-
-    func removeFromLibrary(_ arguments: [String: Value]) async throws -> Value {
-        func date(_ key: String) throws -> Date? {
-            guard let raw = arguments[key]?.stringValue, !raw.isEmpty else { return nil }
-            guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: raw) else {
-                throw MusicPlaylistWriteError.invalid("\(key) must be an ISO 8601 date or time")
-            }
-            return parsed.date
-        }
-        let isDryRun = arguments["dryRun"]?.boolValue == true
-        if !isDryRun {
-            try MusicPlaylistWrites.requireConfirmation(arguments["confirm"], action: "remove songs from the library")
-        }
-        var ids: [String]?
-        if let value = arguments["trackIDs"], !value.isNull {
-            ids = try MusicPlaylistWrites.validatedTrackIDs(from: value)
-        }
-        let selection = try MusicLibraryRemoval.Selection(
-            trackIDs: ids,
-            addedAfter: date("addedAfter"),
-            addedBefore: date("addedBefore"),
-            onlyInPlaylists: arguments["onlyInPlaylists"]?.boolValue
-        )
-        let snapshot = try await MusicLibraryIndex.read()
-        let plan = MusicLibraryRemoval.plan(selection, in: snapshot)
-        let memberships = snapshot.memberships
-        func entry(_ track: MusicLibrarySnapshot.Track) -> Value {
-            [
-                "id": .string(track.id), "name": .string(track.name), "artist": .string(track.artist),
-                "album": .string(track.album), "dateAdded": iso(track.dateAdded),
-                "catalogID": track.catalogID.map(Value.string) ?? .null,
-                "playlists": .array((memberships[track.id] ?? []).map { .string($0.name) }),
-            ]
-        }
-        if isDryRun {
-            return [
-                "dryRun": true,
-                "count": .int(plan.remove.count),
-                "inPlaylists": .int(plan.remove.filter { memberships[$0.id] != nil }.count),
-                "onNoPlaylist": .int(plan.remove.filter { memberships[$0.id] == nil }.count),
-                "keptOnNoPlaylist": .array(plan.keptOnNoPlaylist.map(entry)),
-                "notInLibrary": .array(plan.notInLibrary.map(Value.string)),
-                "libraryTrackCount": .int(snapshot.tracks.values.filter(\.inLibrary).count),
-                "tracks": .array(plan.remove.prefix(1000).map(entry)),
-                "note": .string(
-                    "Nothing was changed. To remove these, call again with the same selection, confirm: true and expectedCount: \(plan.remove.count)."
-                ),
-            ] as Value
-        }
-        if let expected = arguments["expectedCount"].flatMap(Self.exactInt), expected != plan.remove.count {
-            throw MusicPlaylistWriteError.invalid(
-                "the selection now has \(plan.remove.count) songs, not the \(expected) expected; run the dry run again and check it"
-            )
-        }
-        guard !plan.remove.isEmpty else {
-            return [
-                "removed": 0, "results": [],
-                "libraryTrackCount": .int(snapshot.tracks.values.filter(\.inLibrary).count),
-            ] as Value
-        }
-        var results: [Value] = []
-        var last: Value = .null
-        let removeIDs = plan.remove.map(\.id)
-        for start in stride(from: 0, to: removeIDs.count, by: MusicPlaylistWrites.maximumTracks) {
-            last = try await removeFromLibrary(
-                Array(removeIDs[start ..< min(start + MusicPlaylistWrites.maximumTracks, removeIDs.count)])
-            )
-            results += last.objectValue?["results"]?.arrayValue ?? []
-        }
-        let lost = results.flatMap { result in
-            (result.objectValue?["playlists"]?.arrayValue ?? []).filter {
-                $0.objectValue?["stillInPlaylist"] == false
-            }
-        }
-        return [
-            "removed": .int(results.filter { $0.objectValue?["status"] == "removed" }.count),
-            "playlistEntriesLost": .int(lost.count),
-            "keptOnNoPlaylist": .int(plan.keptOnNoPlaylist.count),
-            "libraryTrackCount": last.objectValue?["libraryTrackCount"] ?? .null,
-            "results": .array(results),
-        ] as Value
-    }
-
-    func removeFromLibrary(_ ids: [String]) async throws -> Value {
-        let before = try await MusicLibraryIndex.read()
-        let memberships = before.memberships
-        let answer = try await runPlaylistScript(MusicPlaylistScripts.removeFromLibrary(trackIDs: ids))
-        guard answer.numberOfItems >= 3, let removedList = answer.atIndex(1), let missingList = answer.atIndex(2)
-        else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
-        let removed = Set(MusicPlaylistResults.strings(ofList: removedList))
-        let missing = Set(MusicPlaylistResults.strings(ofList: missingList))
-
-        // Music shows the change some moments later.
-        var after = try await MusicLibraryIndex.read()
-        let deadline = ContinuousClock.now + .seconds(15)
-        while ContinuousClock.now < deadline,
-            removed.contains(where: { after.tracks[$0]?.inLibrary == true })
-        {
-            try await Task.sleep(for: .seconds(1))
-            after = try await MusicLibraryIndex.read()
-        }
-
-        let results: [Value] = ids.map { id in
-            let track = before.tracks[id]
-            var object: [String: Value] = ["trackID": .string(id)]
-            if let track {
-                object["name"] = .string(track.name)
-                object["artist"] = .string(track.artist)
-                object["catalogID"] = track.catalogID.map(Value.string) ?? .null
-            }
-            if missing.contains(id) || !removed.contains(id) {
-                object["status"] = "notInLibrary"
-                return .object(object)
-            }
-            let gone = after.tracks[id]?.inLibrary != true
-            object["status"] = gone ? "removed" : "pending"
-            object["playlists"] = .array(
-                (memberships[id] ?? []).map { playlist in
-                    let now = after.playlist(playlist.id)
-                    let stillByID = now?.trackIDs.contains(id) ?? false
-                    // A playlist entry can come back under a new track ID for the same catalog song.
-                    let sameSong = now?.trackIDs.first { entry in
-                        track?.catalogID != nil && after.tracks[entry]?.catalogID == track?.catalogID
-                    }
-                    var entry: [String: Value] = [
-                        "id": .string(playlist.id),
-                        "name": .string(playlist.name),
-                        "stillInPlaylist": .bool(stillByID || sameSong != nil),
-                        "trackCount": .int(now?.trackIDs.count ?? 0),
-                    ]
-                    if !stillByID, let sameSong { entry["trackIDNow"] = .string(sameSong) }
-                    return .object(entry)
-                }
-            )
-            return .object(object)
-        }
-        return [
-            "removed": .int(results.filter { $0.objectValue?["status"] == "removed" }.count),
-            "libraryTrackCount": .int(after.tracks.values.filter(\.inLibrary).count),
-            "results": .array(results),
-        ] as Value
     }
 
     // MARK: Adding to a playlist
@@ -1335,9 +1154,9 @@ extension MusicService {
 
     // MARK: Folders and deletes
 
-    func movePlaylists(_ ids: [String], to folderID: String?) async throws -> Value {
+    func movePlaylists(_ ids: [String], to folderID: String) async throws -> Value {
         let snapshot = try await MusicLibraryIndex.read()
-        if let folderID, snapshot.playlist(folderID)?.kind != "folder" {
+        if snapshot.playlist(folderID)?.kind != "folder" {
             throw MusicPlaylistWriteError.invalid("folderID \(folderID) isn't a folder; see music_folders_list")
         }
         func ancestors(of id: String) -> [String] {
@@ -1361,25 +1180,16 @@ extension MusicService {
             object["name"] = .string(playlist.name)
             if playlist.parentID == folderID {
                 object["status"] = "alreadyThere"
-            } else if let folderID, folderID == id || ancestors(of: folderID).contains(id) {
+            } else if folderID == id || ancestors(of: folderID).contains(id) {
                 object["status"] = "failed"
                 object["error"] = "A folder can't go inside itself."
             } else {
                 do {
-                    if let folderID {
-                        _ = try await runPlaylistScript(
-                            MusicPlaylistScripts.moveIntoFolder(playlistID: id, folderID: folderID)
-                        )
-                        object["status"] = "moved"
-                    } else {
-                        let newID = try await moveToTop(playlist)
-                        object["status"] = "moved"
-                        object["previousID"] = .string(id)
-                        object["id"] = .string(newID)
-                        object["note"] =
-                            "Music can't take a playlist out of a folder, so a top-level copy with the same tracks, name and description replaced it. It has a new ID."
-                    }
-                    object["parentID"] = folderID.map(Value.string) ?? .null
+                    _ = try await runPlaylistScript(
+                        MusicPlaylistScripts.moveIntoFolder(playlistID: id, folderID: folderID)
+                    )
+                    object["status"] = "moved"
+                    object["parentID"] = .string(folderID)
                 } catch {
                     object["status"] = "failed"
                     object["error"] = .string(error.localizedDescription)
@@ -1388,47 +1198,9 @@ extension MusicService {
             if playlist.kind != "folder" { object["trackCount"] = .int(playlist.trackIDs.count) }
             results.append(.object(object))
         }
-        return ["folderID": folderID.map(Value.string) ?? .null, "results": .array(results)] as Value
+        return ["folderID": .string(folderID), "results": .array(results)] as Value
     }
 
-    /// Replaces a playlist in a folder with a top-level copy: a new playlist made in the cloud, filled from
-    /// the original track by track (which keeps songs that are only in playlists), then the original deleted.
-    private func moveToTop(_ playlist: MusicLibrarySnapshot.Playlist) async throws -> String {
-        guard playlist.kind == "user" else {
-            throw MusicPlaylistWriteError.notEditable("Only your own playlists can be taken out of a folder.")
-        }
-        let details = try await runPlaylistScript(
-            MusicPlaylistScripts.update(playlistID: playlist.id, name: "", description: nil)
-        )
-        let description = details.atIndex(2)?.stringValue ?? ""
-        let order = try await playlistOrder(playlist.id)
-        let created = try await createPlaylist(
-            name: playlist.name,
-            description: description.isEmpty ? nil : description,
-            folderID: nil
-        )
-        guard let newID = created.objectValue?["id"]?.stringValue else {
-            throw MusicPlaylistWriteError.failed("Music didn't return the new playlist's ID.")
-        }
-        if !order.ids.isEmpty {
-            _ = try await runPlaylistScript(
-                MusicPlaylistScripts.addTracks(
-                    playlistID: newID,
-                    trackIDs: order.ids,
-                    sourceIDs: order.ids.map { _ in playlist.id }
-                )
-            )
-        }
-        let copied = try await playlistOrder(newID)
-        guard copied.ids == order.ids else {
-            _ = try? await runPlaylistScript(MusicPlaylistScripts.deletePlaylist(playlistID: newID))
-            throw MusicPlaylistWriteError.failed(
-                "Music copied \(copied.ids.count) of \(order.ids.count) tracks, so the copy was deleted and the playlist was left in its folder."
-            )
-        }
-        _ = try await runPlaylistScript(MusicPlaylistScripts.deletePlaylist(playlistID: playlist.id))
-        return newID
-    }
 }
 
 extension MusicPlaylistResults {
