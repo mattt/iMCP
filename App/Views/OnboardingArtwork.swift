@@ -106,10 +106,12 @@ extension EnvironmentValues {
     @Entry var onboardingHeroIsStill = false
 }
 
-/// The Welcome screen's hero: the name iMCP with every service's icon around it on an oval.
+/// The Welcome screen's hero: the iMCP logo, with the service icons on two arcs above the wordmark.
 ///
-/// When it appears, the name fades in over 0.4 seconds,
-/// and each icon springs from the center to its place in 0.7 seconds, 0.04 seconds after the one before it.
+/// The arrangement is the README hero's, from ``OnboardingHeroLayout``, scaled to fit the hero's height.
+/// When it appears, the wordmark fades in over 0.4 seconds,
+/// and each icon springs from the wordmark to its place in 0.7 seconds,
+/// 0.04 seconds after the one to its left.
 /// Then each icon drifts up and down by at most 3 points on an 8-second wave, a little behind its neighbor.
 /// With Reduce Motion on, it shows the final arrangement and nothing moves.
 /// The drift pauses while the window isn't visible.
@@ -117,7 +119,6 @@ struct OnboardingHero: View {
     let configs: [ServiceConfig]
 
     static let height: CGFloat = 150
-    private static let iconSize: CGFloat = 26
     private static let arrival: Double = 0.7
     private static let stagger: Double = 0.04
     private static let driftHeight: CGFloat = 3
@@ -130,30 +131,42 @@ struct OnboardingHero: View {
     @State private var driftStart: Date?
     @State private var isWindowVisible = true
 
+    /// The logo's icons that have a service here, in the logo's order, each with its config.
+    private var placedIcons: [(config: ServiceConfig, center: CGPoint)] {
+        OnboardingHeroLayout.icons.compactMap { icon in
+            configs.first { $0.name == icon.name }.map { ($0, icon.center) }
+        }
+    }
+
     var body: some View {
         let isStill = reduceMotion || isStillForSnapshot
         let isPlaced = isStill || hasArrived
+        let icons = placedIcons
         GeometryReader { geometry in
-            let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-            let radiusX = geometry.size.width / 2 - Self.iconSize / 2 - 2
-            let radiusY = geometry.size.height / 2 - Self.iconSize / 2 - 2
+            let layout = OnboardingHeroLayout.self
+            let scale = min(geometry.size.width / layout.bounds.width, geometry.size.height / layout.bounds.height)
+            // The logo is centered in the hero.
+            let origin = CGPoint(
+                x: (geometry.size.width - layout.bounds.width * scale) / 2 - layout.bounds.minX * scale,
+                y: (geometry.size.height - layout.bounds.height * scale) / 2 - layout.bounds.minY * scale
+            )
+            let place = { (point: CGPoint) in CGPoint(x: origin.x + point.x * scale, y: origin.y + point.y * scale) }
+            let wordmark = layout.wordmark
+            let wordmarkCenter = place(CGPoint(x: wordmark.midX, y: wordmark.midY))
             TimelineView(.animation(paused: isStill || driftStart == nil || !isWindowVisible)) { context in
                 ZStack {
-                    Text("iMCP")
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                    Image("Wordmark")
+                        .resizable()
+                        .foregroundStyle(.primary)
+                        .frame(width: wordmark.width * scale, height: wordmark.height * scale)
                         .opacity(isPlaced ? 1 : 0)
                         .animation(isStill ? nil : .easeOut(duration: 0.4), value: hasArrived)
-                        .position(center)
-                    ForEach(Array(configs.enumerated()), id: \.element.id) { index, config in
-                        let angle = -Double.pi / 2 + 2 * Double.pi * Double(index) / Double(max(configs.count, 1))
-                        let place = CGPoint(
-                            x: center.x + radiusX * cos(angle),
-                            y: center.y + radiusY * sin(angle)
-                        )
-                        ServiceIcon(config: config, isOn: true, size: Self.iconSize)
+                        .position(wordmarkCenter)
+                    ForEach(Array(icons.enumerated()), id: \.element.config.id) { index, icon in
+                        ServiceIcon(config: icon.config, isOn: true, size: layout.iconSize * scale)
                             .scaleEffect(isPlaced ? 1 : 0.4)
                             .opacity(isPlaced ? 1 : 0)
-                            .position(isPlaced ? place : center)
+                            .position(isPlaced ? place(icon.center) : wordmarkCenter)
                             .animation(isStill ? nil : arrivalAnimation(index: index), value: hasArrived)
                             // The drift is an offset, so that it never interrupts the arrival's spring.
                             .offset(y: isStill ? 0 : drift(index: index, at: context.date))
@@ -166,12 +179,12 @@ struct OnboardingHero: View {
         .task {
             guard !isStill else { return }
             hasArrived = true
-            let last = Self.stagger * Double(max(configs.count - 1, 0))
+            let last = Self.stagger * Double(max(icons.count - 1, 0))
             try? await Task.sleep(for: .seconds(Self.arrival + last))
             driftStart = .now
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("iMCP, with its service icons around the name")
+        .accessibilityLabel("iMCP, with its service icons above the name")
     }
 
     /// The spring that moves the icon at `index` to its place, after the icons before it.
