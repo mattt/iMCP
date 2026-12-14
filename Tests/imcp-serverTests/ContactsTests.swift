@@ -4,6 +4,12 @@ import Ontology
 import XCTest
 
 final class ContactsTests: XCTestCase {
+    func testNotedContactScriptCompiles() throws {
+        let script = try XCTUnwrap(NSAppleScript(source: NotedContactSave.scriptSource))
+        var errorInfo: NSDictionary?
+        XCTAssertTrue(script.compileAndReturnError(&errorInfo), String(describing: errorInfo))
+    }
+
     func testPersonKeepsItsExistingJSON() throws {
         let contact = CNMutableContact()
         contact.givenName = "Avery"

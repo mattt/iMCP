@@ -55,6 +55,7 @@
 		544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000010 /* ToolArgumentsTests.swift */; };
 		544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */; };
 		544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000012 /* ../../App/Services/Calendar.swift */; };
+		544F4F0000000000000000F1 /* ../../App/Services/ContactsNotedSave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F0000000000000000F2 /* ../../App/Services/ContactsNotedSave.swift */; };
 		544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000013 /* ../../App/Services/Contacts.swift */; };
 		544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */; };
 		544F4F000000000000000025 /* ContactsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000015 /* ContactsTests.swift */; };
@@ -212,6 +213,7 @@
 		544F4F000000000000000010 /* ToolArgumentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolArgumentsTests.swift; sourceTree = "<group>"; };
 		544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ToolArguments.swift; sourceTree = "<group>"; };
 		544F4F000000000000000012 /* ../../App/Services/Calendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Calendar.swift; sourceTree = "<group>"; };
+		544F4F0000000000000000F2 /* ../../App/Services/ContactsNotedSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ContactsNotedSave.swift; path = ../../App/Services/ContactsNotedSave.swift; sourceTree = "<group>"; };
 		544F4F000000000000000013 /* ../../App/Services/Contacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Contacts.swift; sourceTree = "<group>"; };
 		544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
 		544F4F000000000000000015 /* ContactsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsTests.swift; sourceTree = "<group>"; };
@@ -443,6 +445,7 @@
 				544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */,
 				544F4F000000000000000012 /* ../../App/Services/Calendar.swift */,
 				544F4F000000000000000013 /* ../../App/Services/Contacts.swift */,
+				544F4F0000000000000000F2 /* ../../App/Services/ContactsNotedSave.swift */,
 				544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */,
 				544F4F000000000000000015 /* ContactsTests.swift */,
 				A50000000000000000000010 /* MailTests.swift */,
@@ -842,6 +845,7 @@
 				544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */,
 				544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */,
 				544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */,
+				544F4F0000000000000000F1 /* ../../App/Services/ContactsNotedSave.swift in Sources */,
 				544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
 				544F4F000000000000000025 /* ContactsTests.swift in Sources */,
 				A50000000000000000000020 /* MailTests.swift in Sources */,
