@@ -190,7 +190,7 @@ struct OnboardingLogo: View {
             y: (size.height - layout.bounds.height * scale) / 2 - layout.bounds.minY * scale
         )
         let place = { (point: CGPoint) in CGPoint(x: origin.x + point.x * scale, y: origin.y + point.y * scale) }
-        let wordmark = OnboardingHeroEntrance.wordmark(at: time)
+        let wordmarkOpacity = OnboardingHeroEntrance.wordmarkOpacity(at: time)
         let poses = Self.icons.map { icon in
             (icon: icon, pose: OnboardingHeroEntrance.pose(ofIcon: icon.index, at: time))
         }
@@ -201,8 +201,8 @@ struct OnboardingLogo: View {
                 .resizable()
                 .foregroundStyle(.primary)
                 .frame(width: layout.wordmark.width * scale, height: layout.wordmark.height * scale)
-                .opacity(wordmark.opacity)
-                .position(place(CGPoint(x: layout.wordmark.midX, y: layout.wordmark.midY + wordmark.offset)))
+                .opacity(wordmarkOpacity)
+                .position(place(CGPoint(x: layout.wordmark.midX, y: layout.wordmark.midY)))
             if time != nil {
                 ForEach(poses, id: \.icon.index) { entry in
                     let shadow = entry.pose.shadow
@@ -239,7 +239,7 @@ struct OnboardingLogo: View {
 
 /// The Welcome hero's entrance, from the logo motion study.
 ///
-/// The wordmark fades in and rises 14 units into place.
+/// The wordmark fades in, in its place.
 /// The icons enter from left to right, each starting later the farther right it is:
 /// each starts 70 units toward the arcs' center, at half size, 160 units above the page,
 /// with its outer edge raised 35°, and a soft shadow on the page below it.
@@ -255,8 +255,6 @@ enum OnboardingHeroEntrance {
     static let duration: Double = 1.9
 
     static let wordmarkFadeDuration: Double = 0.4
-    static let wordmarkRise: Double = 14
-    static let wordmarkSpring = Spring(duration: 0.8, bounce: 0)
 
     /// The leftmost icon starts at this time, and the rightmost icon this much later.
     static let firstDelay: Double = 0.15
@@ -278,12 +276,10 @@ enum OnboardingHeroEntrance {
     /// The point of the page under the camera: the middle of the logo.
     static let focus = CGPoint(x: OnboardingHeroLayout.bounds.midX, y: OnboardingHeroLayout.bounds.midY)
 
-    /// The wordmark's opacity and how far below its place it is.
-    static func wordmark(at time: Double?) -> (opacity: Double, offset: Double) {
-        guard let time else { return (1, 0) }
-        guard time > 0 else { return (0, wordmarkRise) }
-        let rise = wordmarkSpring.value(target: 1.0, time: time)
-        return (easeOut(min(time / wordmarkFadeDuration, 1)), wordmarkRise * (1 - rise))
+    /// The wordmark's opacity.
+    static func wordmarkOpacity(at time: Double?) -> Double {
+        guard let time else { return 1 }
+        return easeOut(min(max(time / wordmarkFadeDuration, 0), 1))
     }
 
     /// The progress of an icon's two springs and its fade, each from 0 to 1.
