@@ -786,7 +786,7 @@ enum MusicCatalogAdd {
         func pendingCount(playlistID: String) -> Int { ledger.pendingCount(playlistID: playlistID) }
     }
 
-    /// When iMCP+ last changed each playlist's tracks by script. Catalog songs sent through Apple Music to a
+    /// When iMCP last changed each playlist's tracks by script. Catalog songs sent through Apple Music to a
     /// playlist changed a moment ago wait until iCloud has the change, or until `settle` has passed (#84).
     actor PlaylistEdits {
         static let shared = PlaylistEdits()
