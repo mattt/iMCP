@@ -121,6 +121,7 @@
 		B13800000000000000000021 /* ../../App/Services/FilesAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */; };
 		B13800000000000000000022 /* ../../App/Services/FilesOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */; };
 		B13800000000000000000023 /* ../../App/Services/FilesTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000013 /* ../../App/Services/FilesTools.swift */; };
+		B138000000000000000000F1 /* ../../App/Services/FilesTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */; };
 		C1E5161B0000000000000010 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
 		C1E5161B0000000000000011 /* ClientSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161A0000000000000001 /* ClientSignature.swift */; };
 		C1E5161B0000000000000012 /* SignatureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000004 /* SignatureService.swift */; };
@@ -259,6 +260,7 @@
 		B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesAccess.swift; sourceTree = "<group>"; };
 		B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesOperations.swift; sourceTree = "<group>"; };
 		B13800000000000000000013 /* ../../App/Services/FilesTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesTools.swift; sourceTree = "<group>"; };
+		B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesTags.swift; sourceTree = "<group>"; };
 		C1E5161B0000000000000001 /* SignatureService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = SignatureService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1E5161B0000000000000004 /* SignatureService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SignatureService.swift; path = ../../App/Controllers/SignatureService.swift; sourceTree = "<group>"; };
 		C1E5161B0000000000000005 /* SignatureServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignatureServiceTests.swift; sourceTree = "<group>"; };
@@ -423,6 +425,7 @@
 				B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */,
 				B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */,
 				B13800000000000000000013 /* ../../App/Services/FilesTools.swift */,
+				B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */,
 				B14000000000000000000010 /* CalendarSelectionTests.swift */,
 				B14000000000000000000011 /* ../../App/Services/CalendarSelection.swift */,
 				B13300000000000000000010 /* MusicTests.swift */,
@@ -822,6 +825,7 @@
 				B13800000000000000000021 /* ../../App/Services/FilesAccess.swift in Sources */,
 				B13800000000000000000022 /* ../../App/Services/FilesOperations.swift in Sources */,
 				B13800000000000000000023 /* ../../App/Services/FilesTools.swift in Sources */,
+				B138000000000000000000F1 /* ../../App/Services/FilesTags.swift in Sources */,
 				B14000000000000000000020 /* CalendarSelectionTests.swift in Sources */,
 				B14000000000000000000021 /* ../../App/Services/CalendarSelection.swift in Sources */,
 				B13300000000000000000020 /* MusicTests.swift in Sources */,

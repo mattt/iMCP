@@ -624,6 +624,118 @@ final class FilesTests: XCTestCase {
         func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T { try body(access) }
     }
 
+    // MARK: - Finder tags
+
+    func testTagsAreSetWithThePersonsColorsAndReadBackByFinder() async throws {
+        let saved = FilesTools.tagCatalog
+        FilesTools.tagCatalog = { names in names.contains("Work") ? ["Work": 5] : [:] }
+        defer { FilesTools.tagCatalog = saved }
+        let file = shared.appendingPathComponent("report.pdf")
+        try Data("x".utf8).write(to: file)
+        try FileManager.default.createDirectory(
+            at: shared.appendingPathComponent("Folder"),
+            withIntermediateDirectories: true
+        )
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        func call(_ name: String, _ arguments: [String: Value]) async throws -> [String: Value] {
+            try await XCTUnwrap(tools.first { $0.name == name })(arguments).objectValue ?? [:]
+        }
+        func finderTags(_ url: URL) throws -> [String] {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        }
+        func label(_ url: URL) throws -> Int? {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.labelNumberKey]).labelNumber
+        }
+
+        // A named color wins; a tag without one takes the person's color for it, or none.
+        _ = try await call(
+            "files_set_tags",
+            ["path": "Shared/report.pdf", "tags": [["name": "Taxes", "color": "red"], "Work", "Plain"]]
+        )
+        XCTAssertEqual(try finderTags(file), ["Taxes", "Work", "Plain"])
+        XCTAssertEqual(try label(file), 6)
+        let read = try await call("files_tags", ["path": "Shared/report.pdf"])
+        XCTAssertEqual(
+            read["tags"],
+            [
+                ["name": "Taxes", "color": "red"], ["name": "Work", "color": "yellow"],
+                ["name": "Plain", "color": "none"],
+            ]
+        )
+        XCTAssertNotNil(read["colorLabels"]?.objectValue?["red"])
+        let stat = try await call("files_stat", ["path": "Shared/report.pdf"])
+        XCTAssertEqual(stat["tags"]?.arrayValue?.count, 3)
+
+        // Remove, then a batch over a file, a folder and a missing path.
+        let removed = try await call(
+            "files_set_tags",
+            ["path": "Shared/report.pdf", "tags": ["taxes"], "mode": "remove"]
+        )
+        XCTAssertEqual(removed["changed"], true)
+        XCTAssertEqual(try finderTags(file), ["Work", "Plain"])
+        XCTAssertEqual(try label(file), 5)
+        let batch = try await call(
+            "files_set_tags",
+            [
+                "paths": ["Shared/report.pdf", "Shared/Folder", "Shared/missing.txt"],
+                "tags": .string(#"[{"name":"Done","color":"green"}]"#),
+                "mode": "replace",
+            ]
+        )
+        XCTAssertEqual(batch["changed"], .int(2))
+        XCTAssertEqual(batch["failed"]?.arrayValue?.count, 1)
+        XCTAssertEqual(try finderTags(shared.appendingPathComponent("Folder")), ["Done"])
+        XCTAssertEqual(try label(file), 2)
+
+        // Clearing every tag removes the attributes, and an unknown color is refused.
+        _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [], "mode": "replace"])
+        XCTAssertEqual(try finderTags(file), [])
+        XCTAssertEqual(try label(file), 0)
+        do {
+            _ = try await call(
+                "files_set_tags",
+                ["path": "Shared/report.pdf", "tags": [["name": "A", "color": "pink"]]]
+            )
+            XCTFail("An unknown color must be refused")
+        } catch {}
+
+        // Tags can't be set while changes are off.
+        let off = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })
+        do {
+            _ = try await XCTUnwrap(off.first { $0.name == "files_set_tags" })(
+                ["path": "Shared/report.pdf", "tags": ["Work"]]
+            )
+            XCTFail("Tags must not change while changes are off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "files_set_tags"))
+        }
+        XCTAssertEqual(try finderTags(file), [])
+    }
+
+    /// Finder shows a tag in its tag list's color whatever the item stores; iCloud Drive stores gray.
+    func testTagsReadAsTheColorFinderShows() {
+        let stored: Value = [
+            "items": [
+                ["path": "A", "tags": [["name": "Work", "color": "gray"], ["name": "Plain", "color": "none"]]],
+                ["path": "B", "tags": [["name": "work", "color": "yellow"]]],
+            ]
+        ]
+        XCTAssertEqual(Set(FilesTags.names(in: stored)), ["Work", "Plain", "work"])
+        let shown = FilesTags.shown(stored, catalog: ["Work": 5])
+        XCTAssertEqual(
+            shown.objectValue?["items"],
+            [
+                [
+                    "path": "A",
+                    "tags": [
+                        ["name": "Work", "color": "yellow", "storedColor": "gray"], ["name": "Plain", "color": "none"],
+                    ],
+                ],
+                ["path": "B", "tags": [["name": "work", "color": "yellow"]]],
+            ]
+        )
+    }
+
     func testWriteToolsAreTheOnesTheGateHides() throws {
         let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })
         XCTAssertEqual(Set(tools.map(\.name)), FilesTools.readToolNames.union(FilesTools.writeToolNames))
