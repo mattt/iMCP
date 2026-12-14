@@ -68,10 +68,76 @@ final class CalendarSelectionTests: XCTestCase {
     func testDestinationNeverFallsBackToAnotherAccount() throws {
         var selection = CalendarSelection()
         let other = Fake(selectionIdentifier: "another", selectionTitle: "WORK")
-        XCTAssertThrowsError(try selection.destination(named: "Missing", in: all))
-        XCTAssertThrowsError(try selection.destination(named: "work", in: all + [other]))
+        XCTAssertThrowsError(try selection.destination(identifier: nil, named: "Missing", in: all)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .unknown("Missing"))
+        }
+        XCTAssertThrowsError(try selection.destination(identifier: nil, named: "work", in: all + [other])) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ambiguous("work"))
+            XCTAssertTrue($0.localizedDescription.contains("calendarIdentifier"))
+        }
         selection.setSelected(false, for: other.selectionIdentifier)
-        XCTAssertEqual(try selection.destination(named: "WORK", in: all + [other]), work)
+        XCTAssertEqual(try selection.destination(identifier: nil, named: "WORK", in: all + [other]), work)
+    }
+
+    func testDestinationIsNilWhenNothingIsNamed() throws {
+        XCTAssertNil(try CalendarSelection().destination(identifier: nil, named: nil, in: all))
+    }
+
+    func testIdentifierSelectsOneOfTwoCalendarsWithTheSameTitle() throws {
+        let selection = CalendarSelection()
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        let calendars = all + [otherWork]
+        XCTAssertEqual(try selection.destination(identifier: "id-work-2", named: nil, in: calendars), otherWork)
+        XCTAssertEqual(try selection.destination(identifier: "id-work", named: nil, in: calendars), work)
+        // The identifier takes precedence over a title, even one that is ambiguous or names another calendar.
+        XCTAssertEqual(try selection.destination(identifier: "id-work-2", named: "Work", in: calendars), otherWork)
+        XCTAssertEqual(try selection.destination(identifier: "id-home", named: "Work", in: calendars), home)
+    }
+
+    func testUnknownIdentifierIsAnErrorEvenWithAMatchingTitle() {
+        let selection = CalendarSelection()
+        for identifier in ["id-missing", "", "Work"] {
+            XCTAssertThrowsError(try selection.destination(identifier: identifier, named: "Work", in: all)) {
+                XCTAssertEqual($0 as? CalendarSelectionError, .unknownIdentifier(identifier))
+            }
+        }
+    }
+
+    func testIdentifierOfAnUnsharedCalendarIsRefused() {
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        var selection = CalendarSelection()
+        selection.setSelected(false, for: otherWork.selectionIdentifier)
+        XCTAssertThrowsError(
+            try selection.destination(identifier: "id-work-2", named: nil, in: all + [otherWork])
+        ) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .notShared("Work"))
+        }
+    }
+
+    func testIdentifierDestinationGetsTheSameWriteChecksAsATitle() throws {
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        var selection = CalendarSelection()
+        selection.writeAccess[work.selectionIdentifier] = .readOnly
+        selection.writeAccess[otherWork.selectionIdentifier] = .createdByIMCP
+        let calendars = all + [otherWork]
+
+        let readOnly = try XCTUnwrap(selection.destination(identifier: "id-work", named: nil, in: calendars))
+        XCTAssertThrowsError(try selection.requireWrite(readOnly, editable: true, creating: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted("Work"))
+        }
+
+        let createdByIMCP = try XCTUnwrap(
+            selection.destination(identifier: "id-work-2", named: nil, in: calendars)
+        )
+        try selection.requireWrite(createdByIMCP, editable: true, creating: true)
+        try selection.requireWrite(createdByIMCP, editable: true, owned: true)
+        XCTAssertThrowsError(try selection.requireWrite(createdByIMCP, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ownershipRequired("Work"))
+        }
+        // A calendar that its provider makes read-only.
+        XCTAssertThrowsError(try selection.requireWrite(createdByIMCP, editable: false, creating: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted("Work"))
+        }
     }
 
     func testOwnershipFollowsSuccessfulMovesOnlyForKnownEvents() throws {

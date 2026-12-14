@@ -52,7 +52,7 @@ final class CalendarService: Service {
         Tool(
             name: "calendars_list",
             description:
-                "List available calendars. isEditable indicates whether events can be created. Check writeAccess before updating or deleting events. createdByIMCP limits changes to events created by iMCP on this Mac.",
+                "List available calendars. Pass identifier as calendarIdentifier to events_create or events_update to choose a calendar when two have the same title. isEditable indicates whether events can be created. Check writeAccess before updating or deleting events. createdByIMCP limits changes to events created by iMCP on this Mac.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -80,6 +80,7 @@ final class CalendarService: Service {
                     calendar.allowsContentModifications
                     ? selection.access(for: calendar.calendarIdentifier) : .readOnly
                 return Value.object([
+                    "identifier": .string(calendar.calendarIdentifier),
                     "title": .string(calendar.title),
                     "source": .string(calendar.source.title),
                     "color": .string(calendar.color.accessibilityName),
@@ -266,7 +267,12 @@ final class CalendarService: Service {
                         format: .dateTime
                     ),
                     "calendar": .string(
-                        description: "Calendar to use (uses default if not specified)"
+                        description:
+                            "Title of the calendar to use. It must match exactly one shared calendar. If calendar and calendarIdentifier are both omitted, uses the default calendar."
+                    ),
+                    "calendarIdentifier": .string(
+                        description:
+                            "Identifier of the calendar to use, from calendars_list. Takes precedence over calendar; use it when two calendars have the same title."
                     ),
                     "location": .string(),
                     "notes": .string(),
@@ -456,12 +462,12 @@ final class CalendarService: Service {
             }
 
             let selection = self.calendarSelectionStore.selection
-            let target: EKCalendar?
-            if let name = try arguments.string("calendar") {
-                target = try selection.destination(named: name, in: store.calendars(for: .event))
-            } else {
-                target = store.defaultCalendarForNewEvents
-            }
+            let target =
+                try selection.destination(
+                    identifier: arguments.string("calendarIdentifier"),
+                    named: arguments.string("calendar"),
+                    in: store.calendars(for: .event)
+                ) ?? store.defaultCalendarForNewEvents
             try selection.requireWrite(target, editable: target?.allowsContentModifications == true, creating: true)
             event.calendar = target
 
@@ -723,7 +729,12 @@ final class CalendarService: Service {
                         format: .dateTime
                     ),
                     "calendar": .string(
-                        description: "Calendar to move the event to, matched by title"
+                        description:
+                            "Title of the calendar to move the event to. It must match exactly one shared calendar."
+                    ),
+                    "calendarIdentifier": .string(
+                        description:
+                            "Identifier of the calendar to move the event to, from calendars_list. Takes precedence over calendar; use it when two calendars have the same title."
                     ),
                     "location": .anyOf([
                         .string(description: "Location text. Pass null to clear."),
@@ -1067,28 +1078,22 @@ final class CalendarService: Service {
                 )
             }
 
-            // Move to another calendar when requested; an unmatched name is an error
-            // rather than a silent default.
-            var targetCalendar: EKCalendar? = nil
-            switch arguments["calendar"] {
-            case nil: break
-            case .string(let calendarName):
-                let selection = self.calendarSelectionStore.selection
-                let destination = try selection.destination(
-                    named: calendarName,
-                    in: store.calendars(for: .event)
-                )
+            // Move to another calendar when requested; an unmatched title or
+            // identifier is an error rather than a silent default.
+            for name in ["calendar", "calendarIdentifier"] where arguments[name]?.isNull == true {
+                throw ArgumentError.invalid("\(name) must be a string")
+            }
+            let selection = self.calendarSelectionStore.selection
+            let targetCalendar = try selection.destination(
+                identifier: arguments.string("calendarIdentifier"),
+                named: arguments.string("calendar"),
+                in: store.calendars(for: .event)
+            )
+            if let targetCalendar {
                 try selection.requireWrite(
-                    destination,
-                    editable: destination.allowsContentModifications,
+                    targetCalendar,
+                    editable: targetCalendar.allowsContentModifications,
                     owned: self.createdEvents.contains(oldKey)
-                )
-                targetCalendar = destination
-            default:
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Calendar must be a string."]
                 )
             }
 

@@ -141,11 +141,35 @@ struct CalendarSelection: Codable, Equatable {
         return resolved
     }
 
-    /// Never pick the first of several accounts with the same calendar title.
-    func destination<C: CalendarSelectable>(named name: String, in calendars: [C]) throws -> C {
+    /// The calendar that a request names as the destination of a write,
+    /// or `nil` when the request names none.
+    ///
+    /// An identifier is the preferred selector:
+    /// when it is present, the title is ignored,
+    /// and an identifier that matches no calendar is an error.
+    /// A title must match exactly one shared calendar;
+    /// iMCP never picks the first of several accounts with the same calendar title.
+    /// Either way, the calendar must be shared.
+    /// The caller checks write access with `requireWrite`.
+    func destination<C: CalendarSelectable>(
+        identifier: String?,
+        named name: String?,
+        in calendars: [C]
+    ) throws -> C? {
+        if let identifier {
+            guard let calendar = calendars.first(where: { $0.selectionIdentifier == identifier }) else {
+                throw CalendarSelectionError.unknownIdentifier(identifier)
+            }
+            try require(calendar)
+            return calendar
+        }
+        guard let name else { return nil }
         let matches = try resolve(names: [name], in: calendars)
-        guard matches.count == 1, let calendar = matches.first else {
-            throw CalendarSelectionError.unknownOrAmbiguous(name)
+        guard let calendar = matches.first else {
+            throw CalendarSelectionError.unknown(name)
+        }
+        guard matches.count == 1 else {
+            throw CalendarSelectionError.ambiguous(name)
         }
         return calendar
     }
@@ -177,7 +201,9 @@ struct CalendarSelection: Codable, Equatable {
 
 enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible {
     case noCalendar
-    case unknownOrAmbiguous(String)
+    case unknown(String)
+    case ambiguous(String)
+    case unknownIdentifier(String)
     case restricted(String)
     case ownershipRequired(String)
     case notShared(String)
@@ -188,8 +214,16 @@ enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible 
         switch self {
         case .noCalendar:
             return "No calendar is available for this change."
-        case .unknownOrAmbiguous(let name):
-            return "Expected exactly one shared calendar named \"\(name)\"."
+        case .unknown(let name):
+            return "No shared calendar is named \"\(name)\"."
+        case .ambiguous(let name):
+            return
+                "More than one shared calendar is named \"\(name)\". "
+                + "Pass calendarIdentifier with an identifier from calendars_list to choose one."
+        case .unknownIdentifier(let identifier):
+            return
+                "No calendar has the identifier \"\(identifier)\". "
+                + "Get calendar identifiers from calendars_list."
         case .restricted(let title):
             return "This change isn't allowed in \"\(title)\". Check the calendar's write access in Settings."
         case .ownershipRequired(let title):

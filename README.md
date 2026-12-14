@@ -425,7 +425,11 @@ and change only those that iMCP remembers creating on this Mac.
 **All Events** keeps the previous behavior.
 The service and tool switches and the calendar provider's restrictions still apply.
 Moving an event requires permission in both calendars.
-Use a unique calendar title when choosing a destination.
+`events_create` and `events_update` choose a calendar by title with `calendar`
+or by identifier with `calendarIdentifier`.
+A title must match exactly one shared calendar,
+so when two accounts have calendars with the same title,
+clients use the identifier that `calendars_list` returns.
 
 iMCP remembers the calendar and item identifiers after a successful creation.
 It cannot recognize events from before this feature, from other Macs, or after a sync replaces an identifier.
