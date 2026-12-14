@@ -1507,7 +1507,11 @@ actor ServerNetworkManager {
                                 content: [.text(text: text, annotations: nil, _meta: nil)],
                                 isError: false,
                                 _meta: service.tools.first(where: { $0.name == params.name }).flatMap {
-                                    AppWidget.resultMeta(for: $0, viewData: viewData.data)
+                                    AppWidget.resultMeta(
+                                        for: $0,
+                                        viewData: viewData.data,
+                                        needsAction: AppWidget.needsAction(value)
+                                    )
                                 }
                             )
                         }

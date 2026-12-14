@@ -229,7 +229,7 @@ enum SettingsPane: Hashable, RawRepresentable {
 
 struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
-    @AppStorage(AppWidget.changesOnlyKey) private var cardsForChangesOnly = false
+    @AppStorage(AppWidget.cardModeKey) private var cardMode = AppWidget.CardMode.actionNeeded
     let model: Model
     var isMenuBarExtraInserted: Bool
     @State private var launchAtLogin: Bool
@@ -269,15 +269,19 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
             }
 
             Section {
-                Toggle(isOn: $cardsForChangesOnly) {
-                    Text("Show Cards Only for Changes")
-                    Text(
-                        cardsForChangesOnly
-                            ? "New and changed items get a card. Lookups come back as text."
-                            : "Every result iMCP can draw gets a card in apps that show them."
-                    )
+                Picker(selection: $cardMode) {
+                    Text("Every Result").tag(AppWidget.CardMode.every)
+                    Text("Changes Only").tag(AppWidget.CardMode.changes)
+                    Text("Only When I Need to Act").tag(AppWidget.CardMode.actionNeeded)
+                } label: {
+                    Text("Show Cards For")
+                    switch cardMode {
+                    case .every: Text("Every result iMCP can draw gets a card in apps that show them.")
+                    case .changes: Text("New and changed items get a card. Lookups come back as text.")
+                    case .actionNeeded: Text("A card appears only when a change failed or partly failed.")
+                    }
                 }
-                .onChange(of: cardsForChangesOnly) { _, _ in
+                .onChange(of: cardMode) { _, _ in
                     // Clients learn which tools show a card from the tool list.
                     model.toolListChanged()
                 }

@@ -7,6 +7,7 @@ final class AppWidgetTests: XCTestCase {
     override func setUp() {
         super.setUp()
         defaults = UserDefaults(suiteName: "AppWidgetTests-\(UUID().uuidString)")
+        defaults.set(AppWidget.CardMode.every.rawValue, forKey: AppWidget.cardModeKey)
     }
 
     private func tool(_ name: String, readOnly: Bool) -> Tool {
@@ -65,12 +66,15 @@ final class AppWidgetTests: XCTestCase {
     }
 
     func testCardsForChangesOnlyKeepCardsForChangesWithTheirOwnView() throws {
-        defaults.set(true, forKey: AppWidget.changesOnlyKey)
+        defaults.set(AppWidget.CardMode.changes.rawValue, forKey: AppWidget.cardModeKey)
 
         let create = tool("reminders_create", readOnly: false)
         XCTAssertTrue(AppWidget.showsCard(for: create, defaults: defaults))
         XCTAssertNotNil(AppWidget.toolMeta(for: create, defaults: defaults)["ui"])
-        XCTAssertEqual(AppWidget.resultMeta(for: create, defaults: defaults)?.fields[AppWidget.viewKey], "reminders")
+        XCTAssertEqual(
+            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
+            "reminders"
+        )
 
         // A lookup, and a change that only the generic view could show, come back as text.
         for hidden in [tool("reminders_fetch", readOnly: true), tool("files_write", readOnly: false)] {
@@ -82,6 +86,22 @@ final class AppWidgetTests: XCTestCase {
                 hidden.name
             )
         }
+    }
+
+    func testByDefaultOnlyAFailedOrPartlyFailedChangeGetsACard() {
+        defaults.removeObject(forKey: AppWidget.cardModeKey)
+        let create = tool("reminders_create", readOnly: false)
+        XCTAssertEqual(AppWidget.cardMode(in: defaults), .actionNeeded)
+        XCTAssertEqual(
+            AppWidget.resultMeta(for: create, defaults: defaults)?.fields[AppWidget.viewKey],
+            .string(AppWidget.hiddenKind)
+        )
+        XCTAssertEqual(
+            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
+            "reminders"
+        )
+        XCTAssertFalse(AppWidget.needsAction(["failed": []]))
+        XCTAssertTrue(AppWidget.needsAction(["items": [["status": "ok"], ["status": "failed"]]]))
     }
 
     func testWidgetIsFoundAtEarlierAddresses() {

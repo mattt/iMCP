@@ -88,20 +88,47 @@ enum AppWidget: String, CaseIterable, Sendable {
         }
     }
 
-    /// The setting that shows result cards only for changes, such as a new reminder or an updated event.
-    /// Lookups, which a model often makes for itself while it researches, come back as text alone,
-    /// and so do changes that the card could only show as a list of fields. Off unless the person turns it on.
-    static let changesOnlyKey = "resultCardsChangesOnly"
+    /// Which results get a card.
+    enum CardMode: String, CaseIterable {
+        /// Every result the view can draw.
+        case every
+        /// Only changes, such as a new reminder or an updated event. Lookups, which a model often makes for
+        /// itself while it researches, come back as text alone.
+        case changes
+        /// Only a change that left something for the person to do, because all or part of it failed.
+        case actionNeeded
+    }
+
+    /// The setting that holds the `CardMode`.
+    static let cardModeKey = "resultCardsMode"
+
+    static func cardMode(in defaults: UserDefaults = .standard) -> CardMode {
+        defaults.string(forKey: cardModeKey).flatMap(CardMode.init) ?? .actionNeeded
+    }
+
+    /// Whether a change left something for the person to do: all or part of it failed.
+    static func needsAction(_ result: Value) -> Bool {
+        guard let object = result.objectValue else { return false }
+        if object["actionStatus"]?.stringValue == "FailedActionStatus" { return true }
+        if ["failed", "partial"].contains(object["status"]?.stringValue ?? "") { return true }
+        if let failed = object["failed"] {
+            if let list = failed.arrayValue { return !list.isEmpty }
+            return failed.intValue.map { $0 > 0 } ?? (failed.stringValue != nil)
+        }
+        return ["items", "results"].contains { key in
+            object[key]?.arrayValue?.contains { $0.objectValue?["status"]?.stringValue == "failed" } == true
+        }
+    }
 
     /// The kind of a result that gets no card. The view draws nothing for it,
     /// for a client that still has the tool list from before the setting changed.
     static let hiddenKind = "none"
 
-    /// Whether clients get a card for `tool`'s results. With cards for changes only,
+    /// Whether clients get a card for `tool`'s results. Unless every result gets one,
     /// a tool gets one when it makes changes and has a view of its own; the generic view (`auto`) doesn't count.
     static func showsCard(for tool: Tool, defaults: UserDefaults = .standard) -> Bool {
         guard let kind = kind(forTool: tool.name) else { return false }
-        guard defaults.bool(forKey: changesOnlyKey) else { return true }
+        guard cardMode(in: defaults) != .every else { return true }
         return tool.isWrite && kind != "auto"
     }
 
@@ -115,10 +142,13 @@ enum AppWidget: String, CaseIterable, Sendable {
     static func resultMeta(
         for tool: Tool,
         viewData: [String: Value] = [:],
+        needsAction: Bool = false,
         defaults: UserDefaults = .standard
     ) -> Metadata? {
         guard let kind = kind(forTool: tool.name) else { return nil }
-        guard showsCard(for: tool, defaults: defaults) else {
+        guard showsCard(for: tool, defaults: defaults),
+            needsAction || cardMode(in: defaults) != .actionNeeded
+        else {
             return Metadata(additionalFields: [viewKey: .string(hiddenKind)])
         }
         var fields: [String: Value] = [viewKey: .string(kind)]
