@@ -297,6 +297,23 @@ enum MusicCloudLibrary {
         return (try? await playlistID(for: playlist, wait: .zero)) != nil
     }
 
+    /// The catalog IDs of the cloud copy of a library playlist's tracks, in order, leaving out tracks without one.
+    static func trackCatalogIDs(cloudPlaylistID: String) async throws -> [String] {
+        var ids: [String] = []
+        var path: String? = "/v1/me/library/playlists/\(cloudPlaylistID)/tracks?limit=100"
+        while let next = path {
+            let data = try await request(next)
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            for item in object?["data"] as? [[String: Any]] ?? [] {
+                let attributes = item["attributes"] as? [String: Any]
+                let playParams = attributes?["playParams"] as? [String: Any]
+                if let id = playParams?["catalogId"] as? String { ids.append(id) }
+            }
+            path = object?["next"] as? String
+        }
+        return ids
+    }
+
     /// Appends catalog songs to a library playlist, in order. It doesn't add them to the library.
     static func appendToPlaylist(_ catalogIDs: [String], cloudPlaylistID: String) async throws {
         for start in stride(from: 0, to: catalogIDs.count, by: 25) {

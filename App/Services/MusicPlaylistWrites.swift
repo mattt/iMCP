@@ -726,6 +726,13 @@ enum MusicCatalogAdd {
             entries[Self.key(playlistID, catalogID)] = nil
         }
 
+        /// How many songs sent to a playlist are still expected, leaving out sends past their lifetime.
+        func pendingCount(playlistID: String, now: Date = Date()) -> Int {
+            entries.filter { key, entry in
+                key.hasPrefix(playlistID + "/") && now.timeIntervalSince(entry.sentAt) <= Self.lifetime
+            }.count
+        }
+
         /// The value a call reports for a song it didn't send again.
         static func value(catalogID: String, entry: Entry) -> Value {
             [
@@ -774,6 +781,33 @@ enum MusicCatalogAdd {
 
         func arrived(_ catalogIDs: [String], playlistID: String) {
             for catalogID in catalogIDs { ledger.arrived(playlistID: playlistID, catalogID: catalogID) }
+        }
+
+        func pendingCount(playlistID: String) -> Int { ledger.pendingCount(playlistID: playlistID) }
+    }
+
+    /// When iMCP+ last changed each playlist's tracks by script. Catalog songs sent through Apple Music to a
+    /// playlist changed a moment ago wait until iCloud has the change, or until `settle` has passed (#84).
+    actor PlaylistEdits {
+        static let shared = PlaylistEdits()
+        /// How long after a script edit an Apple Music add can still race it. Edits that had several minutes
+        /// to sync survived on 2026-12-13; one a minute old did not.
+        static let settle: TimeInterval = 240
+        private var edits: [String: Date] = [:]
+
+        func edited(_ playlistID: String, at date: Date = Date()) { edits[playlistID] = date }
+
+        /// Forgets an edit that iCloud has.
+        func synced(_ playlistID: String) { edits[playlistID] = nil }
+
+        /// The time of an edit still inside the settle window, or nil.
+        func recentEdit(_ playlistID: String, now: Date = Date()) -> Date? {
+            guard let date = edits[playlistID] else { return nil }
+            guard now.timeIntervalSince(date) < Self.settle else {
+                edits[playlistID] = nil
+                return nil
+            }
+            return date
         }
     }
 

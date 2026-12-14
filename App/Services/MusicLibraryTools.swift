@@ -367,8 +367,9 @@ extension MusicService {
         ) { arguments in
             let id = try Self.playlistID(from: arguments["id"])
             let trackIDs = try MusicPlaylistWrites.validatedTrackIDs(from: arguments["trackIDs"])
-            let result = try await self.runPlaylistScript(
-                MusicPlaylistScripts.removeTracks(playlistID: id, trackIDs: trackIDs)
+            let result = try await self.runPlaylistEdit(
+                MusicPlaylistScripts.removeTracks(playlistID: id, trackIDs: trackIDs),
+                playlistID: id
             )
             return try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "removed")
         }
@@ -498,6 +499,22 @@ extension MusicService {
 
     func runPlaylistScript(_ call: NSAppleScript.Subroutine) async throws -> NSAppleEventDescriptor {
         try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
+    }
+
+    /// Runs a script that changes which tracks a playlist holds, and notes when, so that catalog songs sent to the
+    /// playlist through Apple Music wait for the change to reach iCloud. Music syncs script edits up and Apple Music
+    /// adds down; when one of each reaches the same playlist within the sync window, one of them is lost (#84).
+    /// So an edit is refused while catalog songs sent to the playlist are still on their way.
+    func runPlaylistEdit(_ call: NSAppleScript.Subroutine, playlistID: String) async throws -> NSAppleEventDescriptor {
+        let waiting = await MusicCatalogAdd.InFlightSongs.shared.pendingCount(playlistID: playlistID)
+        guard waiting == 0 else {
+            throw MusicPlaylistWriteError.failed(
+                "Apple Music is still adding \(waiting) catalog song\(waiting == 1 ? "" : "s") to this playlist, and a change made before they arrive can be lost. Try again once music_playlist_tracks shows them, or after a few minutes."
+            )
+        }
+        let result = try await runPlaylistScript(call)
+        await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID)
+        return result
     }
 
     /// A playlist's track IDs in order, as Music's scripting numbers positions.
@@ -681,8 +698,9 @@ extension MusicService {
             }
         }
         // This also refuses a playlist that is missing or can't be changed before any catalog song is sent.
-        let result = try await runPlaylistScript(
-            MusicPlaylistScripts.addTracks(playlistID: id, trackIDs: trackIDs, sourceIDs: sources)
+        let result = try await runPlaylistEdit(
+            MusicPlaylistScripts.addTracks(playlistID: id, trackIDs: trackIDs, sourceIDs: sources),
+            playlistID: id
         )
         let changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
         guard !catalogIDs.isEmpty else { return changed }
@@ -711,7 +729,10 @@ extension MusicService {
             songs: sending.map { MusicCatalogAdd.Song(catalogID: $0) }
         )
         await MusicCatalogAdd.InFlightSongs.shared.sent(sending, playlistID: id, counts: counts, jobID: job.id)
-        if background ?? (sending.count > MusicCatalogAdd.inlineLimit) {
+        // Songs sent right after a script edit wait for iCloud to have the edit, which can take minutes,
+        // so they go out as a job.
+        let waitsForSync = await MusicCatalogAdd.PlaylistEdits.shared.recentEdit(id) != nil
+        if waitsForSync || (background ?? (sending.count > MusicCatalogAdd.inlineLimit)) {
             Task.detached(priority: .userInitiated) {
                 await self.runPlaylistAdd(job: job.id, wait: MusicCatalogAdd.jobWait)
             }
@@ -723,6 +744,10 @@ extension MusicService {
                 object["notFound"] = changed.objectValue?["notFound"]
             }
             if !notSentAgain.isEmpty { object["notSentAgain"] = .array(notSentAgain) }
+            if waitsForSync {
+                object["note"] =
+                    "This playlist was changed a moment ago, so the catalog songs wait until iCloud has that change before Apple Music adds them; otherwise one of the two changes can be lost. Check with jobID."
+            }
             return Value.object(object)
         }
         await runPlaylistAdd(job: job.id, wait: MusicCatalogAdd.inlineWait)
@@ -753,12 +778,19 @@ extension MusicService {
             guard let playlist = snapshot.playlist(playlistID) else {
                 throw MusicPlaylistWriteError.noSuchPlaylist(playlistID)
             }
-            let before = playlist.trackIDs
+            let cloudID = try await MusicCloudLibrary.playlistID(for: playlist)
+            progress.timing["lookupSeconds"] = mark.seconds
+
+            mark = clock.now
+            try await self.waitForCloudSync(playlistID: playlistID, cloudID: cloudID)
+            progress.timing["cloudSyncSeconds"] = mark.seconds
+
+            // Read after the wait, so tracks that a script edit just added aren't taken for arriving songs.
+            snapshot = try await MusicLibraryIndex.read()
+            let before = snapshot.playlist(playlistID)?.trackIDs ?? playlist.trackIDs
             // Whether each track Music links a song to was in the library before the add, so a song that
             // joins an existing library copy isn't reported as a library change.
             let libraryBefore = snapshot.tracks.mapValues(\.inLibrary)
-            let cloudID = try await MusicCloudLibrary.playlistID(for: playlist)
-            progress.timing["lookupSeconds"] = mark.seconds
 
             mark = clock.now
             let sending = progress.songs.filter { $0.error == nil }.map(\.catalogID)
@@ -794,6 +826,24 @@ extension MusicService {
                 await progress.save(after.count)
                 if final || !progress.songs.contains(where: \.isAwaited) { break }
             }
+        }
+    }
+
+    /// Waits, after a script edit to the playlist, until the cloud copy lists the same songs in the same order as
+    /// Music, which means iCloud has the edit, or until the edit is past the settle window.
+    private func waitForCloudSync(playlistID: String, cloudID: String) async throws {
+        let edits = MusicCatalogAdd.PlaylistEdits.shared
+        while await edits.recentEdit(playlistID) != nil {
+            // Music's scripting gives the order as it is now; the library index can lag a script edit by seconds.
+            let order = try await playlistOrder(playlistID).ids
+            let snapshot = try await MusicLibraryIndex.read()
+            let local = order.compactMap { snapshot.tracks[$0]?.catalogID }
+            let cloud = try? await MusicCloudLibrary.trackCatalogIDs(cloudPlaylistID: cloudID)
+            if local == cloud {
+                await edits.synced(playlistID)
+                return
+            }
+            try await Task.sleep(for: .seconds(5))
         }
     }
 
@@ -928,13 +978,14 @@ extension MusicService {
         }
         let tail = Array(positions[first...])
         let result = try MusicPlaylistResults.counts(
-            from: try await runPlaylistScript(
+            from: try await runPlaylistEdit(
                 MusicPlaylistScripts.rebuild(
                     playlistID: id,
                     fromPosition: first + 1,
                     positions: tail,
                     expected: expected
-                )
+                ),
+                playlistID: id
             )
         )
         return (result.name, result.after, tail.count)
@@ -995,12 +1046,13 @@ extension MusicService {
         if !positions.isEmpty {
             count =
                 try MusicPlaylistResults.counts(
-                    from: try await runPlaylistScript(
+                    from: try await runPlaylistEdit(
                         MusicPlaylistScripts.deletePositions(
                             playlistID: id,
                             positions: positions,
                             expected: current.ids
-                        )
+                        ),
+                        playlistID: id
                     )
                 ).after
         }
@@ -1130,13 +1182,14 @@ extension MusicService {
         let count = withNew.count
         let tail = [count] + Array((position + 1) ..< count)
         let rebuilt = try MusicPlaylistResults.counts(
-            from: try await runPlaylistScript(
+            from: try await runPlaylistEdit(
                 MusicPlaylistScripts.rebuild(
                     playlistID: id,
                     fromPosition: position,
                     positions: tail,
                     expected: withNew
-                )
+                ),
+                playlistID: id
             )
         )
         let after = try await playlistOrder(id)

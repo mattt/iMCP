@@ -295,6 +295,34 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(MusicCloudLibrary.match(local("Mix", added: "2026-06-01T00:00:00Z"), in: page.playlists))
     }
 
+    /// #84: a script edit waits for songs still on their way, and songs sent after an edit wait for iCloud.
+    func testScriptEditsAndAppleMusicAddsToOnePlaylistWaitForEachOther() async {
+        var ledger = MusicCatalogAdd.InFlight()
+        let start = Date()
+        let playlist = "0123456789ABCDEF"
+        ledger.sent(playlistID: playlist, catalogID: "1", countBefore: 0, jobID: "a", now: start)
+        ledger.sent(playlistID: playlist, catalogID: "2", countBefore: 0, jobID: "a", now: start)
+        ledger.sent(playlistID: "FEDCBA9876543210", catalogID: "1", countBefore: 0, jobID: "b", now: start)
+        XCTAssertEqual(ledger.pendingCount(playlistID: playlist, now: start + 10), 2)
+        ledger.arrived(playlistID: playlist, catalogID: "1")
+        XCTAssertEqual(ledger.pendingCount(playlistID: playlist, now: start + 10), 1)
+        XCTAssertEqual(
+            ledger.pendingCount(playlistID: playlist, now: start + MusicCatalogAdd.InFlight.lifetime + 1),
+            0
+        )
+
+        let edits = MusicCatalogAdd.PlaylistEdits()
+        await edits.edited(playlist, at: start)
+        let recent = await edits.recentEdit(playlist, now: start + 60)
+        XCTAssertEqual(recent, start)
+        let settled = await edits.recentEdit(playlist, now: start + MusicCatalogAdd.PlaylistEdits.settle + 1)
+        XCTAssertNil(settled)
+        await edits.edited(playlist, at: Date())
+        await edits.synced(playlist)
+        let afterSync = await edits.recentEdit(playlist)
+        XCTAssertNil(afterSync)
+    }
+
     func testASongStillOnItsWayIsNotSentAgain() {
         var ledger = MusicCatalogAdd.InFlight()
         let start = Date()
