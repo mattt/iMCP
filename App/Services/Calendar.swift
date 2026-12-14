@@ -343,7 +343,17 @@ final class CalendarService: Service {
                         )
                     ),
                     "hasAlarms": .boolean(),
-                    "isRecurring": .boolean(),
+                    "recurrence": .anyOf([
+                        .string(
+                            description:
+                                "Recurrence spec: daily, weekly, monthly, or yearly, then optionally an interval xN and details. Examples: \"weekly mon,wed,fri\", \"monthly 1,15\", \"monthly last-fri\", \"daily x2\". To set an end, pass an object."
+                        ),
+                        recurrenceRuleSchema(
+                            for: "event",
+                            description:
+                                "Recurrence rule for a repeating event, whose first occurrence is at start"
+                        ),
+                    ]),
                 ],
                 required: ["title", "start", "end"],
                 additionalProperties: false
@@ -511,6 +521,11 @@ final class CalendarService: Service {
                             "Alarms must be an array of alarm configurations."
                     ]
                 )
+            }
+
+            // Set recurrence
+            if let recurrenceRule = try Self.recurrenceRule(from: arguments["recurrence"]) {
+                event.recurrenceRules = [recurrenceRule]
             }
 
             // Save the event
@@ -1291,6 +1306,32 @@ final class CalendarService: Service {
         case .double(let double) where double.rounded() == double:
             return Int(exactly: double)
         default: return nil
+        }
+    }
+
+    /// The recurrence rule of a new event, in the forms that the reminders tools
+    /// accept, or nil for an event that doesn't repeat.
+    static func recurrenceRule(from value: Value?) throws -> EKRecurrenceRule? {
+        switch value {
+        case nil, .null:
+            return nil
+        case .string(let spec):
+            switch try RemindersQuery.parseRecurrence(spec) {
+            case .clear: return nil
+            case .rule(let rule): return RemindersService.recurrenceRule(from: rule)
+            }
+        case .object(let config):
+            return try RemindersService.recurrenceRule(from: config)
+        default:
+            // inputSchema is advertised, not enforced: a present value of any
+            // other shape is an error, not a silently non-recurring event.
+            throw NSError(
+                domain: "CalendarError",
+                code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "Recurrence must be a spec string or an object."
+                ]
+            )
         }
     }
 
