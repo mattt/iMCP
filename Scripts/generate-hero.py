@@ -176,6 +176,8 @@ enum OnboardingHeroLayout {{
     static let iconSize: CGFloat = {ICON_SIZE}
     /// The frame of the `Wordmark` image, which spans the hero's width.
     static let wordmark = CGRect(x: 0, y: {wordmark_top:.3f}, width: {WIDTH}, height: {WORDMARK_BOTTOM - WORDMARK_TOP})
+    /// The center of both arcs, which the icons come from as they enter.
+    static let arcCenter = CGPoint(x: {WIDTH / 2:.3f}, y: {ARC_TOP + OUTER_RADIUS:.3f})
     /// Each icon's service name and center, from left to right along the arcs.
     static let icons: [(name: String, center: CGPoint)] = [
 {icons}
