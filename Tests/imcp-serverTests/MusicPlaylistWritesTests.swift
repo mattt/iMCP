@@ -253,13 +253,15 @@ final class MusicPlaylistWritesTests: XCTestCase {
 
     func testRebuildAndDeleteCallsCarryPositions() {
         XCTAssertEqual(
-            MusicPlaylistScripts.rebuild(playlistID: "A", fromPosition: 2, positions: [5, 3, 4]).parameters,
-            [.string("A"), .string("2"), .strings(["5", "3", "4"])]
+            MusicPlaylistScripts.rebuild(playlistID: "A", fromPosition: 2, positions: [5, 3, 4], expected: ["X", "Y"])
+                .parameters,
+            [.string("A"), .string("2"), .strings(["5", "3", "4"]), .strings(["X", "Y"])]
         )
-        // Highest first, so each delete leaves the rest where they were.
+        // Highest first, so each delete leaves the rest where they were. The order the positions came from goes
+        // with them, so the script refuses a playlist that changed in between.
         XCTAssertEqual(
-            MusicPlaylistScripts.deletePositions(playlistID: "A", positions: [2, 9, 4]).parameters,
-            [.string("A"), .strings(["9", "4", "2"])]
+            MusicPlaylistScripts.deletePositions(playlistID: "A", positions: [2, 9, 4], expected: ["X"]).parameters,
+            [.string("A"), .strings(["9", "4", "2"]), .strings(["X"])]
         )
     }
 

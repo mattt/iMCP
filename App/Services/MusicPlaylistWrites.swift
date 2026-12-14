@@ -357,13 +357,26 @@ enum MusicPlaylistScripts {
             end tell
         end trackids
 
-        on rebuild(playlistID, fromPosition, positions)
+        on requireorder(thePlaylist, expectedIDs)
+            -- Positions are only good for the order they were read from: refuse if the playlist changed since.
+            tell application id "com.apple.Music"
+                set currentIDs to persistent ID of every track of thePlaylist
+            end tell
+            set changedMessage to "The playlist changed since it was read, so nothing was changed. Read it again and retry."
+            if (count of currentIDs) is not (count of expectedIDs) then error changedMessage number \(MusicPlaylistWrites.notEditableNumber)
+            repeat with i from 1 to count of expectedIDs
+                if ((item i of currentIDs) as text) is not ((item i of expectedIDs) as text) then error changedMessage number \(MusicPlaylistWrites.notEditableNumber)
+            end repeat
+        end requireorder
+
+        on rebuild(playlistID, fromPosition, positions, expectedIDs)
             -- Replaces the tracks from fromPosition to the end with copies of the tracks at positions, in order.
             -- A position left out is dropped, as a replaced track is.
             tell application id "com.apple.Music"
                 with timeout of 900 seconds
                     set thePlaylist to my findplaylist(playlistID)
                     my requireplain(thePlaylist)
+                    my requireorder(thePlaylist, expectedIDs)
                     set countBefore to count of tracks of thePlaylist
                     set firstPosition to fromPosition as integer
                     set replacedCount to countBefore - firstPosition + 1
@@ -391,10 +404,11 @@ enum MusicPlaylistScripts {
             end tell
         end rebuild
 
-        on deletepositions(playlistID, positions)
+        on deletepositions(playlistID, positions, expectedIDs)
             tell application id "com.apple.Music"
                 set thePlaylist to my findplaylist(playlistID)
                 my requireplain(thePlaylist)
+                my requireorder(thePlaylist, expectedIDs)
                 set countBefore to count of tracks of thePlaylist
                 -- Positions arrive highest first, so each delete leaves the others in place.
                 repeat with onePosition in positions
@@ -477,12 +491,25 @@ enum MusicPlaylistScripts {
     }
 
     /// Replaces the tracks from `fromPosition` on with copies of the tracks at `positions`, in that order.
-    static func rebuild(playlistID: String, fromPosition: Int, positions: [Int]) -> NSAppleScript.Subroutine {
-        .init("rebuild", [.string(playlistID), .string(String(fromPosition)), .strings(positions.map(String.init))])
+    /// `expected` is the playlist's track IDs in the order the positions were read from; the script refuses
+    /// to change a playlist that no longer has them.
+    static func rebuild(playlistID: String, fromPosition: Int, positions: [Int], expected: [String])
+        -> NSAppleScript.Subroutine
+    {
+        .init(
+            "rebuild",
+            [
+                .string(playlistID), .string(String(fromPosition)), .strings(positions.map(String.init)),
+                .strings(expected),
+            ]
+        )
     }
 
-    static func deletePositions(playlistID: String, positions: [Int]) -> NSAppleScript.Subroutine {
-        .init("deletepositions", [.string(playlistID), .strings(positions.sorted(by: >).map(String.init))])
+    static func deletePositions(playlistID: String, positions: [Int], expected: [String]) -> NSAppleScript.Subroutine {
+        .init(
+            "deletepositions",
+            [.string(playlistID), .strings(positions.sorted(by: >).map(String.init)), .strings(expected)]
+        )
     }
 
     /// An empty name keeps the name; `description` nil keeps the description.

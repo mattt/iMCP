@@ -919,7 +919,9 @@ extension MusicService {
 
     /// Puts the playlist in the order of `positions`, a permutation of 1...count, copying back only the
     /// tracks from the first one that moves.
-    private func applyOrder(_ id: String, positions: [Int]) async throws -> (name: String, count: Int, moved: Int) {
+    private func applyOrder(_ id: String, positions: [Int], expected: [String]) async throws
+        -> (name: String, count: Int, moved: Int)
+    {
         guard let first = positions.enumerated().first(where: { $0.element != $0.offset + 1 })?.offset else {
             let order = try await playlistOrder(id)
             return (order.name, order.ids.count, 0)
@@ -927,7 +929,12 @@ extension MusicService {
         let tail = Array(positions[first...])
         let result = try MusicPlaylistResults.counts(
             from: try await runPlaylistScript(
-                MusicPlaylistScripts.rebuild(playlistID: id, fromPosition: first + 1, positions: tail)
+                MusicPlaylistScripts.rebuild(
+                    playlistID: id,
+                    fromPosition: first + 1,
+                    positions: tail,
+                    expected: expected
+                )
             )
         )
         return (result.name, result.after, tail.count)
@@ -960,7 +967,7 @@ extension MusicService {
         } else {
             throw MusicPlaylistWriteError.invalid("give trackIDs or sortBy")
         }
-        let result = try await applyOrder(id, positions: positions)
+        let result = try await applyOrder(id, positions: positions, expected: current.ids)
         let after = try await playlistOrder(id)
         let expected = positions.map { current.ids[$0 - 1] }
         var object: [String: Value] = [
@@ -989,7 +996,11 @@ extension MusicService {
             count =
                 try MusicPlaylistResults.counts(
                     from: try await runPlaylistScript(
-                        MusicPlaylistScripts.deletePositions(playlistID: id, positions: positions)
+                        MusicPlaylistScripts.deletePositions(
+                            playlistID: id,
+                            positions: positions,
+                            expected: current.ids
+                        )
                     )
                 ).after
         }
@@ -1070,7 +1081,7 @@ extension MusicService {
                 // Apple Music took the song, but Music hasn't shown it. Finish the swap when it arrives, so it
                 // doesn't stay at the end next to the old track.
                 Task.detached(priority: .userInitiated) {
-                    await self.finishReplacement(id, position: position, before: current.ids)
+                    await self.finishReplacement(id, position: position, before: current.ids, catalogID: catalogID)
                 }
                 return [
                     "id": .string(id), "position": .int(position), "status": "pending",
@@ -1082,7 +1093,10 @@ extension MusicService {
             added = song
         }
         let withNew = try await playlistOrder(id)
-        guard Self.newEntryArrived(before: current.ids, after: withNew.ids) else {
+        let expectedNew = added["trackID"]?.stringValue
+        guard Self.newEntryArrived(before: current.ids, after: withNew.ids),
+            expectedNew == nil || withNew.ids.last == expectedNew
+        else {
             throw MusicPlaylistWriteError.scriptFailed(
                 "the playlist changed while the track was being added, so the old track was left in place. The new one is at the end."
             )
@@ -1117,24 +1131,42 @@ extension MusicService {
         let tail = [count] + Array((position + 1) ..< count)
         let rebuilt = try MusicPlaylistResults.counts(
             from: try await runPlaylistScript(
-                MusicPlaylistScripts.rebuild(playlistID: id, fromPosition: position, positions: tail)
+                MusicPlaylistScripts.rebuild(
+                    playlistID: id,
+                    fromPosition: position,
+                    positions: tail,
+                    expected: withNew
+                )
             )
         )
         let after = try await playlistOrder(id)
         return (rebuilt.name, after.ids.count == before.count && after.ids[position - 1] == withNew.last)
     }
 
-    /// Waits for a replacement song that Music showed late, then moves it into place. If the playlist changes
-    /// in some other way meanwhile, the song is left at the end and the old track stays.
-    private func finishReplacement(_ id: String, position: Int, before: [String]) async {
+    /// Waits for a replacement song that Music showed late, then moves it into place. Only an entry that is the
+    /// requested catalog song counts, and only while Music's writes are still allowed: if the playlist changes in
+    /// some other way, or another song arrives, the old track stays.
+    private func finishReplacement(_ id: String, position: Int, before: [String], catalogID: String) async {
         let clock = ContinuousClock()
         let deadline = clock.now + MusicCatalogAdd.jobWait
         while clock.now < deadline {
             try? await Task.sleep(for: .seconds(3))
             guard let now = try? await playlistOrder(id).ids else { continue }
             if now == before { continue }
-            guard Self.newEntryArrived(before: before, after: now) else {
+            guard Self.newEntryArrived(before: before, after: now), let newTrackID = now.last else {
                 log.notice("Music playlist \(id, privacy: .public) changed while a replacement was pending; left it")
+                return
+            }
+            // The library index can show a new track a few seconds after the playlist does.
+            guard let arrived = try? await MusicLibraryIndex.read().tracks[newTrackID] else { continue }
+            guard arrived.catalogID == catalogID else {
+                log.notice(
+                    "A different song reached Music playlist \(id, privacy: .public) while a replacement was pending; left it"
+                )
+                return
+            }
+            guard areWritesEnabled() else {
+                log.notice("Music writes were turned off while a replacement was pending; left it")
                 return
             }
             do {
