@@ -109,7 +109,7 @@ extension EnvironmentValues {
 /// The Welcome screen's hero: the iMCP logo, with the service icons on two arcs above the wordmark.
 ///
 /// The arrangement is the README hero's, from ``OnboardingHeroLayout``, scaled to fit the hero's height.
-/// The entrance plays once each time the hero appears, and is still after about 1.9 seconds.
+/// The entrance plays once each time the hero appears, and is still after about 1.1 seconds.
 /// ``OnboardingHeroEntrance`` describes it.
 /// With Reduce Motion on, the hero shows the final logo and nothing moves.
 /// The entrance pauses while the window isn't visible and goes on from there when it is.
@@ -191,9 +191,6 @@ struct OnboardingLogo: View {
         )
         let place = { (point: CGPoint) in CGPoint(x: origin.x + point.x * scale, y: origin.y + point.y * scale) }
         let wordmarkOpacity = OnboardingHeroEntrance.wordmarkOpacity(at: time)
-        let poses = Self.icons.map { icon in
-            (icon: icon, pose: OnboardingHeroEntrance.pose(ofIcon: icon.index, at: time))
-        }
         let iconSize = layout.iconSize * scale
 
         return ZStack {
@@ -203,78 +200,42 @@ struct OnboardingLogo: View {
                 .frame(width: layout.wordmark.width * scale, height: layout.wordmark.height * scale)
                 .opacity(wordmarkOpacity)
                 .position(place(CGPoint(x: layout.wordmark.midX, y: layout.wordmark.midY)))
-            if time != nil {
-                ForEach(poses, id: \.icon.index) { entry in
-                    let shadow = entry.pose.shadow
-                    Circle()
-                        .fill(.black.opacity(shadow.opacity))
-                        .frame(width: iconSize * entry.pose.scale, height: iconSize * entry.pose.scale)
-                        .scaleEffect(shadow.scale)
-                        .blur(radius: shadow.blur * scale)
-                        .position(place(entry.pose.center))
-                }
-                // The icons nearest the viewer go on top.
-                ForEach(poses.sorted { $0.pose.height < $1.pose.height }, id: \.icon.index) { entry in
-                    let pose = entry.pose
-                    ServiceIcon(style: entry.icon.style, isOn: true, size: iconSize)
-                        // SwiftUI's y-axis points down, so a negated angle raises the outer edge.
-                        .rotation3DEffect(
-                            .radians(-pose.tilt),
-                            axis: (x: pose.tangent.dx, y: pose.tangent.dy, z: 0),
-                            perspective: layout.iconSize / OnboardingHeroEntrance.cameraDistance
-                        )
-                        .scaleEffect(pose.scale * pose.perspective)
-                        .opacity(pose.opacity)
-                        .position(place(pose.projectedCenter))
-                }
-            } else {
-                ForEach(Self.icons, id: \.index) { icon in
-                    ServiceIcon(style: icon.style, isOn: true, size: iconSize)
-                        .position(place(layout.icons[icon.index].center))
-                }
+            ForEach(Self.icons, id: \.index) { icon in
+                let appearance = OnboardingHeroEntrance.appearance(ofIcon: icon.index, at: time)
+                ServiceIcon(style: icon.style, isOn: true, size: iconSize)
+                    .scaleEffect(appearance.scale)
+                    .opacity(appearance.opacity)
+                    .position(place(layout.icons[icon.index].center))
             }
         }
     }
 }
 
-/// The Welcome hero's entrance, from the logo motion study.
+/// The Welcome hero's entrance.
 ///
 /// The wordmark fades in, in its place.
-/// The icons enter from left to right, each starting later the farther right it is:
-/// each starts 70 units toward the arcs' center, at half size, 160 units above the page,
-/// with its outer edge raised 35°, and a soft shadow on the page below it.
-/// The place spring moves and scales it into place with a little bounce;
-/// the land spring lowers it onto the page and turns it flat without one, and the shadow fades as it lands.
+/// The icons pop out one at a time, evenly spaced, in the order of ``entranceOrder``:
+/// from left to right, alternating between the outer and inner arcs.
+/// Each icon stays at its center in the logo.
+/// It starts at half size and fades in as the scale spring grows it to full size,
+/// passing full size by about 1% before it settles.
 /// Nothing moves after the entrance.
 ///
-/// Times are in seconds. Distances are in the units of ``OnboardingHeroLayout``, the README hero's,
-/// which the hero scales to its size, so the motion keeps the study's proportions.
+/// Times are in seconds.
 @MainActor
 enum OnboardingHeroEntrance {
-    /// When the entrance is still: the springs are within a pixel of rest.
-    static let duration: Double = 1.9
+    /// When the entrance is still: the last icon starts at 0.75 seconds,
+    /// and its scale is within half a pixel of rest 0.32 seconds later.
+    static let duration: Double = 1.1
 
     static let wordmarkFadeDuration: Double = 0.4
 
-    /// The leftmost icon starts at this time, and the rightmost icon this much later.
+    /// The first icon starts at this time, and the last icon this much later.
     static let firstDelay: Double = 0.15
     static let delaySpread: Double = 0.6
     static let fadeDuration: Double = 0.18
-    static let placeSpring = Spring(duration: 0.6, bounce: 0.22)
-    /// No bounce, so an icon never passes through the page.
-    static let landSpring = Spring(duration: 0.75, bounce: 0)
-    static let startInset: Double = 70
-    static let startScale: Double = 0.5
-    nonisolated static let startHeight: Double = 160
-    static let startTilt: Double = 35 * .pi / 180
-
-    /// The distance from a camera that looks straight down at the page, with a 30° vertical field of view.
-    ///
-    /// In the study, the page fills a 1080 × 1200 frame with the hero 1080 pixels wide,
-    /// so the frame is 1200 × 1012 / 1080 units tall, and the distance is half that over tan 15°.
-    static let cameraDistance: Double = 1200 * 1012 / 1080 / 2 / tan(15 * .pi / 180)
-    /// The point of the page under the camera: the middle of the logo.
-    static let focus = CGPoint(x: OnboardingHeroLayout.bounds.midX, y: OnboardingHeroLayout.bounds.midY)
+    static let scaleSpring = Spring(duration: 0.6, bounce: 0.22)
+    nonisolated static let startScale: Double = 0.5
 
     /// The wordmark's opacity.
     static func wordmarkOpacity(at time: Double?) -> Double {
@@ -282,83 +243,49 @@ enum OnboardingHeroEntrance {
         return easeOut(min(max(time / wordmarkFadeDuration, 0), 1))
     }
 
-    /// The progress of an icon's two springs and its fade, each from 0 to 1.
-    struct Progress {
-        var place: Double = 0
-        var land: Double = 0
+    /// An icon's scale and opacity.
+    struct Appearance {
+        var scale: Double = startScale
         var opacity: Double = 0
     }
 
-    /// Where an icon is and how it looks, at one time.
-    struct Pose {
-        /// The icon's center on the page.
-        var center: CGPoint
-        /// The center as the camera sees it, farther from the middle of the logo while the icon is raised.
-        var projectedCenter: CGPoint
-        var scale: Double
-        /// How much larger the camera shows the icon at its height.
-        var perspective: Double
-        /// The height above the page, toward the viewer.
-        var height: Double
-        /// The rotation about the arc's tangent, in radians. A positive angle raises the outer edge.
-        var tilt: Double
-        var opacity: Double
-        /// A unit vector along the arc, toward the right of the logo.
-        var tangent: CGVector
-
-        var shadow: (opacity: Double, scale: Double, blur: Double) {
-            let lift = height / startHeight
-            return (0.22 * opacity * min(lift * 4, 1), 1 + 0.25 * lift, 4 + 20 * lift)
-        }
+    /// How the layout's icon at `index` looks at `time` seconds into the entrance, or at rest when nil.
+    static func appearance(ofIcon index: Int, at time: Double?) -> Appearance {
+        time.map { timelines[index].value(time: $0) } ?? Appearance(scale: 1, opacity: 1)
     }
 
-    /// The pose of the layout's icon at `index`, at `time` seconds into the entrance, or at rest when nil.
-    static func pose(ofIcon index: Int, at time: Double?) -> Pose {
-        let progress = time.map { timelines[index].value(time: $0) } ?? Progress(place: 1, land: 1, opacity: 1)
-        let place = OnboardingHeroLayout.icons[index].center
-        let angle = angles[index]
-        let inset = (1 - progress.place) * startInset
-        // Toward the center of the arcs, with y pointing down.
-        let center = CGPoint(x: place.x - sin(angle) * inset, y: place.y + cos(angle) * inset)
-        let height = startHeight * (1 - progress.land)
-        let perspective = cameraDistance / (cameraDistance - height)
-        return Pose(
-            center: center,
-            projectedCenter: CGPoint(
-                x: focus.x + (center.x - focus.x) * perspective,
-                y: focus.y + (center.y - focus.y) * perspective
-            ),
-            scale: startScale + (1 - startScale) * progress.place,
-            perspective: perspective,
-            height: height,
-            tilt: startTilt * (1 - progress.land),
-            opacity: progress.opacity,
-            tangent: CGVector(dx: cos(angle), dy: sin(angle))
-        )
-    }
-
-    /// Each icon's angle from the middle of the arcs, in radians, positive to the right.
-    private static let angles: [Double] = OnboardingHeroLayout.icons.map { icon in
+    /// The layout's icon indices in the order they enter.
+    ///
+    /// Each arc's icons go from left to right, and the arcs take turns.
+    /// The outer arc has more icons, so the ones it has left over enter in pairs, half at each end.
+    static let entranceOrder: [Int] = {
+        let icons = OnboardingHeroLayout.icons
         let center = OnboardingHeroLayout.arcCenter
-        return atan2(icon.center.x - center.x, center.y - icon.center.y)
-    }
+        let radii = icons.map { hypot($0.center.x - center.x, $0.center.y - center.y) }
+        let middle = ((radii.min() ?? 0) + (radii.max() ?? 0)) / 2
+        let byX = icons.indices.sorted { icons[$0].center.x < icons[$1].center.x }
+        let outer = byX.filter { radii[$0] >= middle }
+        let inner = byX.filter { radii[$0] < middle }
+        let (long, short) = outer.count >= inner.count ? (outer, inner) : (inner, outer)
+        let lead = max(long.count - short.count - 1, 0) / 2
+        var order = Array(long.prefix(lead))
+        for (offset, index) in short.enumerated() {
+            order += [long[lead + offset], index]
+        }
+        return order + long.dropFirst(lead + short.count)
+    }()
 
-    /// Each icon's springs and fade, after a delay in proportion to its distance from the leftmost icon,
-    /// so that the icons enter from left to right.
-    private static let timelines: [KeyframeTimeline<Progress>] = {
-        let xs = OnboardingHeroLayout.icons.map(\.center.x)
-        let left = xs.min() ?? 0
-        let width = max((xs.max() ?? 0) - left, 1)
-        return xs.map { x in
-            let delay = firstDelay + delaySpread * (x - left) / width
-            return KeyframeTimeline(initialValue: Progress()) {
-                KeyframeTrack(\.place) {
-                    LinearKeyframe(0, duration: delay)
-                    SpringKeyframe(1, duration: 4, spring: placeSpring)
-                }
-                KeyframeTrack(\.land) {
-                    LinearKeyframe(0, duration: delay)
-                    SpringKeyframe(1, duration: 4, spring: landSpring)
+    /// Each icon's scale spring and fade, after a delay in proportion to its place in ``entranceOrder``.
+    private static let timelines: [KeyframeTimeline<Appearance>] = {
+        var ranks = Array(repeating: 0, count: entranceOrder.count)
+        for (rank, index) in entranceOrder.enumerated() { ranks[index] = rank }
+        let last = Double(max(entranceOrder.count - 1, 1))
+        return ranks.map { rank in
+            let delay = firstDelay + delaySpread * Double(rank) / last
+            return KeyframeTimeline(initialValue: Appearance()) {
+                KeyframeTrack(\.scale) {
+                    LinearKeyframe(startScale, duration: delay)
+                    SpringKeyframe(1, duration: 4, spring: scaleSpring)
                 }
                 KeyframeTrack(\.opacity) {
                     LinearKeyframe(0, duration: delay)
