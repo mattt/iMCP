@@ -294,6 +294,10 @@ body {
 .reminders .rcircle { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--text2); display: flex; align-items: center; justify-content: center; }
 .reminders .rcircle.done { background: #007aff; border-color: #007aff; }
 .reminders .rcircle.done svg { width: 11px; height: 11px; }
+.reminders button.rcircle { padding: 0; background: none; cursor: pointer; font: inherit; color: inherit; }
+.reminders button.rcircle:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
+.reminders button.rcircle.busy { opacity: 0.5; cursor: progress; }
+.reminders .rerror { color: #ff3b30; font-size: 12px; margin-top: 2px; }
 .reminders .rmain { min-width: 0; flex: 1; }
 .reminders .rtitle { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
 .reminders .rtitle.done { color: var(--text2); }
@@ -1314,9 +1318,60 @@ body {
     return null;
   }
   const tinted = (cls, text, color) => { const node = el("span", cls, text); node.style.color = color; return node; };
+  // Draws the circle as done or not, in the list's color.
+  function paintCircle(circle, done, tint) {
+    circle.classList.toggle("done", done);
+    circle.replaceChildren(...(done ? [okIcon()] : []));
+    circle.style.background = circle.style.borderColor = done ? tint : "";
+  }
+  // The circle completes or uncompletes the reminder through reminders_complete, as in Reminders,
+  // when the host passes a view's tool calls on and the row has the reminder's identifier.
+  function tickable(circle, r, tint, title) {
+    const identifier = [r.identifier, r.id, r.deepLink].find((v) => typeof v === "string" && v);
+    if (!callTool || !identifier) return circle;
+    const button = el("button", circle.className);
+    button.type = "button";
+    button.style.cssText = circle.style.cssText;
+    button.replaceChildren(...circle.childNodes);
+    let done = r.completed === true;
+    const label = () => (done ? "Mark as not completed: " : "Complete: ") + (r.title || "reminder");
+    button.setAttribute("aria-label", label());
+    button.setAttribute("aria-pressed", String(done));
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (button.classList.contains("busy")) return;
+      const row = button.closest(".rrow"), wanted = !done;
+      row && row.querySelector(".rerror") && row.querySelector(".rerror").remove();
+      button.classList.add("busy");
+      paintCircle(button, wanted, tint);
+      title.classList.toggle("done", wanted);
+      let failure = "";
+      try {
+        const result = await callTool("reminders_complete", { identifiers: [identifier], completed: wanted });
+        const data = result && !result.isError ? dataFrom(result) : null;
+        const failed = !data || (Array.isArray(data.failed) && data.failed.length) || (Array.isArray(data.uncertain) && data.uncertain.length);
+        if (failed) failure = result && result.isError ? oneLine(((result.content || []).find((c) => c && c.type === "text") || {}).text, 200) || "Reminders didn't make the change." : "Reminders didn't confirm the change.";
+      } catch (error) {
+        failure = "The change couldn't be sent.";
+      }
+      button.classList.remove("busy");
+      if (failure) {
+        paintCircle(button, done, tint);
+        title.classList.toggle("done", done);
+        const main = row && row.querySelector(".rmain");
+        if (main) main.append(el("div", "rerror", failure));
+      } else {
+        done = wanted;
+      }
+      button.setAttribute("aria-pressed", String(done));
+      button.setAttribute("aria-label", label());
+      reportSize();
+    });
+    return button;
+  }
   function reminderRow(r) {
     const done = r.completed === true;
-    const circle = el("div", "rcircle" + (done ? " done" : ""));
+    let circle = el("div", "rcircle" + (done ? " done" : ""));
     const tint = listColorOf(r) || "#007aff"; // Reminders' default blue
     const listName = typeof r.list === "string" ? r.list : r.listName;
     if (done) { circle.append(okIcon()); circle.style.background = circle.style.borderColor = tint; }
@@ -1331,6 +1386,7 @@ body {
     if (listName) meta.push(tinted(null, str(listName, 80), tint));
     const metaLine = meta.length ? el("div", "rmeta") : null;
     meta.forEach((m, i) => { if (i) metaLine.append(" · "); metaLine.append(m); });
+    circle = tickable(circle, r, tint, title);
     return el("div", "rrow lead", circle, el("div", "rmain", title, notes ? el("div", "rnotes", notes) : null, metaLine));
   }
   function renderReminders(data) {
@@ -1605,6 +1661,8 @@ body {
   // MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host.
   let nextId = 1, ready = false, lastSize = "", received = false;
   const waiting = new Map();
+  // Set once the host says it passes a view's tool calls to the server (MCP Apps hostCapabilities.serverTools).
+  let callTool = null;
   const post = (message) => window.parent.postMessage(message, "*");
   const notify = (method, params) => post({ jsonrpc: "2.0", method, ...(params ? { params } : {}) });
 
@@ -1660,6 +1718,14 @@ body {
   const id = nextId++;
   waiting.set(id, (result) => {
     if (result) applyContext(result.hostContext);
+    if (result && result.hostCapabilities && result.hostCapabilities.serverTools) {
+      callTool = (name, args) => new Promise((resolve, reject) => {
+        const callID = nextId++;
+        const timer = setTimeout(() => { waiting.delete(callID); reject(new Error("timeout")); }, 60000);
+        waiting.set(callID, (answer) => { clearTimeout(timer); resolve(answer); });
+        post({ jsonrpc: "2.0", id: callID, method: "tools/call", params: { name, arguments: args } });
+      });
+    }
     ready = true;
     notify("ui/notifications/initialized");
     reportSize();
