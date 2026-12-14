@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import XCTest
 
 final class CalendarSelectionTests: XCTestCase {
@@ -138,6 +139,41 @@ final class CalendarSelectionTests: XCTestCase {
         XCTAssertThrowsError(try selection.requireWrite(createdByIMCP, editable: false, creating: true)) {
             XCTAssertEqual($0 as? CalendarSelectionError, .restricted("Work"))
         }
+    }
+
+    func testListedWriteAccessFollowsAllowToolsThatMakeChanges() throws {
+        let suite = "CalendarSelectionTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = CalendarService.shared
+
+        var selection = CalendarSelection()
+        selection.writeAccess[home.selectionIdentifier] = .createdByIMCP
+        selection.setSelected(false, for: birthdays.selectionIdentifier)
+
+        func fields(_ calendar: Fake, editable: Bool = true) -> [String: Value] {
+            CalendarService.writeFields(
+                selection.effectiveAccess(
+                    for: calendar.selectionIdentifier,
+                    allowsContentModifications: editable,
+                    writesEnabled: service.areWritesEnabled(defaults: defaults)
+                )
+            )
+        }
+        let readOnly: [String: Value] = ["isEditable": false, "writeAccess": "readOnly"]
+
+        ServiceWrites.setEnabled(true, serviceID: service.serviceID, defaults: defaults)
+        XCTAssertEqual(fields(work), ["isEditable": true, "writeAccess": "all"])
+        XCTAssertEqual(fields(home), ["isEditable": true, "writeAccess": "createdByIMCP"])
+        XCTAssertEqual(fields(work, editable: false), readOnly)
+        XCTAssertEqual(fields(birthdays), readOnly)
+
+        ServiceWrites.setEnabled(false, serviceID: service.serviceID, defaults: defaults)
+        for calendar in all {
+            XCTAssertEqual(fields(calendar), readOnly)
+        }
+        // The calendar's own setting is unchanged.
+        XCTAssertEqual(selection.access(for: work.selectionIdentifier), .all)
     }
 
     func testOwnershipFollowsSuccessfulMovesOnlyForKnownEvents() throws {

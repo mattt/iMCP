@@ -434,7 +434,11 @@ clients use the identifier that `calendars_list` returns.
 iMCP remembers the calendar and item identifiers after a successful creation.
 It cannot recognize events from before this feature, from other Macs, or after a sync replaces an identifier.
 Recurring events and detached occurrences require **All Events**.
-`calendars_list` reports the calendar policy as `writeAccess` (`readOnly`, `createdByIMCP`, or `all`).
+`calendars_list` reports what clients can change in each calendar as `writeAccess`
+(`readOnly`, `createdByIMCP`, or `all`).
+It combines the calendar's setting with the provider's restrictions
+and with "Allow tools that make changes":
+while that switch is off, every calendar reports `readOnly`.
 
 ### Mail access and search
 

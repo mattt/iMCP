@@ -38,6 +38,14 @@ final class CalendarService: Service {
 
     static let shared = CalendarService()
 
+    /// The fields of a calendar in `calendars_list` that say what clients can change.
+    static func writeFields(_ access: CalendarSelection.WriteAccess) -> [String: Value] {
+        [
+            "isEditable": .bool(access != .readOnly),
+            "writeAccess": .string(access.rawValue),
+        ]
+    }
+
     var isActivated: Bool {
         get async {
             return EKEventStore.authorizationStatus(for: .event) == .fullAccess
@@ -52,7 +60,7 @@ final class CalendarService: Service {
         Tool(
             name: "calendars_list",
             description:
-                "List available calendars. Pass identifier as calendarIdentifier to events_create or events_update to choose a calendar when two have the same title. isEditable indicates whether events can be created. Check writeAccess before updating or deleting events. createdByIMCP limits changes to events created by iMCP on this Mac.",
+                "List the shared calendars. Pass identifier as calendarIdentifier to events_create or events_update to choose a calendar when two have the same title. writeAccess says what clients can change in the calendar now: all events (all), only events created by iMCP on this Mac (createdByIMCP), or nothing (readOnly). isEditable is true when writeAccess isn't readOnly, which means that events can be created in the calendar. Both account for the calendar provider, the person's setting for the calendar, and Calendar's \"Allow tools that make changes\" setting in iMCP; while that setting is off, every calendar is readOnly.",
             inputSchema: .object(
                 properties: [:],
                 additionalProperties: false
@@ -75,19 +83,22 @@ final class CalendarService: Service {
             let calendars = self.sharedCalendars()
 
             let selection = self.calendarSelectionStore.selection
+            let writesEnabled = self.areWritesEnabled()
             return calendars.map { calendar in
-                let access =
-                    calendar.allowsContentModifications
-                    ? selection.access(for: calendar.calendarIdentifier) : .readOnly
-                return Value.object([
-                    "identifier": .string(calendar.calendarIdentifier),
-                    "title": .string(calendar.title),
-                    "source": .string(calendar.source.title),
-                    "color": .string(calendar.color.accessibilityName),
-                    "isEditable": .bool(access != .readOnly),
-                    "writeAccess": .string(access.rawValue),
-                    "isSubscribed": .bool(calendar.isSubscribed),
-                ])
+                let access = selection.effectiveAccess(
+                    for: calendar.calendarIdentifier,
+                    allowsContentModifications: calendar.allowsContentModifications,
+                    writesEnabled: writesEnabled
+                )
+                return Value.object(
+                    [
+                        "identifier": .string(calendar.calendarIdentifier),
+                        "title": .string(calendar.title),
+                        "source": .string(calendar.source.title),
+                        "color": .string(calendar.color.accessibilityName),
+                        "isSubscribed": .bool(calendar.isSubscribed),
+                    ].merging(Self.writeFields(access), uniquingKeysWith: { $1 })
+                )
             }
         }
 

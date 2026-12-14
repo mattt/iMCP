@@ -37,6 +37,21 @@ struct CalendarSelection: Codable, Equatable {
         return writeAccess[identifier] ?? defaultWriteAccess
     }
 
+    /// The access that clients have in a calendar now.
+    ///
+    /// It is `readOnly` when the calendar's provider doesn't allow changes
+    /// or when the service's "Allow tools that make changes" setting is off,
+    /// because the write tools refuse every call then.
+    /// Otherwise it is the calendar's setting.
+    func effectiveAccess(
+        for identifier: String,
+        allowsContentModifications: Bool,
+        writesEnabled: Bool
+    ) -> WriteAccess {
+        guard allowsContentModifications, writesEnabled else { return .readOnly }
+        return access(for: identifier)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case showsNewCalendars
         case selected
