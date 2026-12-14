@@ -104,6 +104,16 @@ final class AppWidgetTests: XCTestCase {
         XCTAssertTrue(AppWidget.needsAction(["items": [["status": "ok"], ["status": "failed"]]]))
     }
 
+    func testNoCardsDrawsNoneEvenForAFailedChange() {
+        defaults.set(AppWidget.CardMode.none.rawValue, forKey: AppWidget.cardModeKey)
+        let create = tool("reminders_create", readOnly: false)
+        XCTAssertFalse(AppWidget.showsCard(for: create, defaults: defaults))
+        XCTAssertEqual(
+            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
+            .string(AppWidget.hiddenKind)
+        )
+    }
+
     func testWidgetIsFoundAtEarlierAddresses() {
         XCTAssertEqual(AppWidget(uri: "ui://imcp/imcp-view.html"), .view)
         XCTAssertEqual(AppWidget(uri: "ui://imcp/imcp-view-0123456789ab.html"), .view)

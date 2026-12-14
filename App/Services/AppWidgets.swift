@@ -90,6 +90,8 @@ enum AppWidget: String, CaseIterable, Sendable {
 
     /// Which results get a card.
     enum CardMode: String, CaseIterable {
+        /// No result gets one.
+        case none
         /// Every result the view can draw.
         case every
         /// Only changes, such as a new reminder or an updated event. Lookups, which a model often makes for
@@ -127,7 +129,7 @@ enum AppWidget: String, CaseIterable, Sendable {
     /// Whether clients get a card for `tool`'s results. Unless every result gets one,
     /// a tool gets one when it makes changes and has a view of its own; the generic view (`auto`) doesn't count.
     static func showsCard(for tool: Tool, defaults: UserDefaults = .standard) -> Bool {
-        guard let kind = kind(forTool: tool.name) else { return false }
+        guard cardMode(in: defaults) != .none, let kind = kind(forTool: tool.name) else { return false }
         guard cardMode(in: defaults) != .every else { return true }
         return tool.isWrite && kind != "auto"
     }
