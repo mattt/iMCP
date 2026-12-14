@@ -11,6 +11,10 @@ private let maximumPlaylistTrackLimit = 500
 final class MusicService: Service {
     static let shared = MusicService()
 
+    /// The playlist and library tools are new, so they start off. Installs that used Music before keep their
+    /// tools on (`ServiceWrites.keepEarlierDefault`, at launch).
+    var writesEnabledByDefault: Bool { false }
+
     var isActivated: Bool {
         get async {
             return MusicAuthorization.currentStatus == .authorized

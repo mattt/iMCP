@@ -88,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isMenuBarExtraInserted =
         UserDefaults.standard.object(forKey: "showMenuBarExtra") as? Bool ?? true
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before anything lists tools: Music's write tools became off by default.
+        ServiceWrites.keepEarlierDefault(true, serviceID: MusicService.shared.serviceID, ifSet: "musicEnabled")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // An unset preference defaults to showing the menu bar item.
         if UserDefaults.standard.object(forKey: "showMenuBarExtra") as? Bool == false {
