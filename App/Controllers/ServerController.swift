@@ -18,9 +18,11 @@ struct ServiceConfig: Identifiable {
     let name: String
     /// What clients can do with the service, as Settings describes it.
     let summary: String
-    let iconName: String
-    let color: Color
+    let style: ServiceIconStyle
     let binding: Binding<Bool>
+
+    var iconName: String { style.iconName }
+    var color: Color { style.color }
 
     /// The service, created the first time that something uses it.
     ///
@@ -38,19 +40,50 @@ struct ServiceConfig: Identifiable {
     init<S: Service>(
         name: String,
         summary: String,
-        iconName: String,
-        color: Color,
         service: @autoclosure @escaping () -> S,
         binding: Binding<Bool>
     ) {
+        guard let style = ServiceIconStyle.byName[name] else { preconditionFailure("No icon for \(name)") }
         self.id = String(describing: S.self)
         self.name = name
         self.summary = summary
-        self.iconName = iconName
-        self.color = color
+        self.style = style
         self.makeService = service
         self.binding = binding
     }
+}
+
+/// The symbol and color of a service's icon.
+struct ServiceIconStyle: Sendable {
+    let iconName: String
+    let color: Color
+
+    /// Each service's icon, by its name.
+    ///
+    /// The Welcome hero draws every icon in the iMCP logo,
+    /// including those of services that a build leaves out, such as Weather without WeatherKit.
+    static let byName: [String: ServiceIconStyle] = [
+        "Alarms": ServiceIconStyle(iconName: "alarm.fill", color: .orange),
+        "Calendar": ServiceIconStyle(iconName: "calendar", color: .red),
+        "Capture": ServiceIconStyle(iconName: "camera.on.rectangle.fill", color: .gray.mix(with: .black, by: 0.7)),
+        "Contacts": ServiceIconStyle(iconName: "person.crop.square.filled.and.at.rectangle.fill", color: .brown),
+        "Files": ServiceIconStyle(iconName: "folder.fill", color: .teal),
+        "Health": ServiceIconStyle(iconName: "heart.fill", color: .pink),
+        "Home": ServiceIconStyle(iconName: "house.fill", color: .orange),
+        "Location": ServiceIconStyle(iconName: "location.fill", color: .blue),
+        "Mail": ServiceIconStyle(iconName: "envelope.fill", color: .blue),
+        "Maps": ServiceIconStyle(iconName: "mappin.and.ellipse", color: .purple),
+        "Messages": ServiceIconStyle(iconName: "message.fill", color: .green),
+        "Music": ServiceIconStyle(iconName: "music.note", color: .black),
+        "Notes": ServiceIconStyle(iconName: "note.text", color: .yellow),
+        "Phone": ServiceIconStyle(iconName: "phone.fill", color: .green),
+        "Photos": ServiceIconStyle(iconName: "photo.on.rectangle", color: .pink),
+        "Reminders": ServiceIconStyle(iconName: "list.bullet", color: .orange),
+        "Shortcuts": ServiceIconStyle(iconName: "square.2.layers.3d", color: .indigo),
+        "Voice Memos": ServiceIconStyle(iconName: "waveform", color: .red),
+        "Voicemail": ServiceIconStyle(iconName: "recordingtape", color: .green),
+        "Weather": ServiceIconStyle(iconName: "cloud.sun.fill", color: .cyan),
+    ]
 }
 
 enum ServiceRegistry {
@@ -112,144 +145,108 @@ enum ServiceRegistry {
             ServiceConfig(
                 name: "Alarms",
                 summary: "List and cancel alarms, and schedule alarms and timers on your iPhone or iPad.",
-                iconName: "alarm.fill",
-                color: .orange,
                 service: AlarmsService.shared,
                 binding: alarmsEnabled
             ),
             ServiceConfig(
                 name: "Calendar",
                 summary: "View, create, update, and delete calendar events.",
-                iconName: "calendar",
-                color: .red,
                 service: CalendarService.shared,
                 binding: calendarEnabled
             ),
             ServiceConfig(
                 name: "Capture",
                 summary: "Take pictures with the camera, record audio, and take screenshots.",
-                iconName: "camera.on.rectangle.fill",
-                color: .gray.mix(with: .black, by: 0.7),
                 service: CaptureService.shared,
                 binding: captureEnabled
             ),
             ServiceConfig(
                 name: "Contacts",
                 summary: "Look up your own contact card, and search, create, and update contacts.",
-                iconName: "person.crop.square.filled.and.at.rectangle.fill",
-                color: .brown,
                 service: ContactsService.shared,
                 binding: contactsEnabled
             ),
             ServiceConfig(
                 name: "Files",
                 summary: "Read and search the folders that you share, and, if you allow it, change files in them.",
-                iconName: "folder.fill",
-                color: .teal,
                 service: FilesService.shared,
                 binding: filesEnabled
             ),
             ServiceConfig(
                 name: "Health",
                 summary: "Read health samples, statistics, workouts, and clinical records from your iPhone or iPad.",
-                iconName: "heart.fill",
-                color: .pink,
                 service: HealthService.shared,
                 binding: healthEnabled
             ),
             ServiceConfig(
                 name: "Home",
                 summary: "Control HomeKit accessories, scenes, and automations, and organize rooms and zones.",
-                iconName: "house.fill",
-                color: .orange,
                 service: HomeService.shared,
                 binding: homeEnabled
             ),
             ServiceConfig(
                 name: "Location",
                 summary: "Get your current location, and convert between addresses and coordinates.",
-                iconName: "location.fill",
-                color: .blue,
                 service: LocationService.shared,
                 binding: locationEnabled
             ),
             ServiceConfig(
                 name: "Maps",
                 summary: "Search for places, get directions and travel times, and generate map images.",
-                iconName: "mappin.and.ellipse",
-                color: .purple,
                 service: MapsService.shared,
                 binding: mapsEnabled
             ),
             ServiceConfig(
                 name: "Mail",
                 summary: "Search and read the mail stored on your Mac, and open new drafts in your email app.",
-                iconName: "envelope.fill",
-                color: .blue,
                 service: MailService.shared,
                 binding: mailEnabled
             ),
             ServiceConfig(
                 name: "Messages",
                 summary: "Read your message history with specific people, including attachments.",
-                iconName: "message.fill",
-                color: .green,
                 service: MessageService.shared,
                 binding: messagesEnabled
             ),
             ServiceConfig(
                 name: "Music",
                 summary: "See what's playing in Music, control playback, and search the Apple Music catalog.",
-                iconName: "music.note",
-                color: .black,
                 service: MusicService.shared,
                 binding: musicEnabled
             ),
             ServiceConfig(
                 name: "Notes",
                 summary: "Search notes by text, folder, or date, and read them as Markdown.",
-                iconName: "note.text",
-                color: .yellow,
                 service: NotesService.shared,
                 binding: notesEnabled
             ),
             ServiceConfig(
                 name: "Phone",
                 summary: "View the call history synced from your iPhone, and start calls with confirmation.",
-                iconName: "phone.fill",
-                color: .green,
                 service: PhoneService.shared,
                 binding: phoneEnabled
             ),
             ServiceConfig(
                 name: "Photos",
                 summary: "Find photos and videos by album, date, type, or place, and view them as images.",
-                iconName: "photo.on.rectangle",
-                color: .pink,
                 service: PhotosService.shared,
                 binding: photosEnabled
             ),
             ServiceConfig(
                 name: "Reminders",
                 summary: "View, create, update, and delete reminders and reminder lists.",
-                iconName: "list.bullet",
-                color: .orange,
                 service: RemindersService.shared,
                 binding: remindersEnabled
             ),
             ServiceConfig(
                 name: "Shortcuts",
                 summary: "List and run the shortcuts on your Mac, with optional text input.",
-                iconName: "square.2.layers.3d",
-                color: .indigo,
                 service: ShortcutsService.shared,
                 binding: shortcutsEnabled
             ),
             ServiceConfig(
                 name: "Voice Memos",
                 summary: "Fetch recordings from Voice Memos, with their transcripts and audio.",
-                iconName: "waveform",
-                color: .red,
                 service: VoiceMemosService.shared,
                 binding: voiceMemosEnabled
             ),
@@ -259,8 +256,6 @@ enum ServiceRegistry {
                 ServiceConfig(
                     name: "Voicemail",
                     summary: "Fetch the voicemails synced from your iPhone, with their transcripts and audio.",
-                    iconName: "recordingtape",
-                    color: .green,
                     service: VoicemailService.shared,
                     binding: voicemailEnabled
                 )
@@ -271,8 +266,6 @@ enum ServiceRegistry {
                 ServiceConfig(
                     name: "Weather",
                     summary: "Get current weather and daily, hourly, and minute-by-minute forecasts.",
-                    iconName: "cloud.sun.fill",
-                    color: .cyan,
                     service: WeatherService.shared,
                     binding: weatherEnabled
                 )

@@ -42,7 +42,7 @@ struct WelcomeScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: OnboardingSpacing.large) {
             VStack(alignment: .leading, spacing: 12) {
-                OnboardingHero(configs: model.serverController.computedServiceConfigs)
+                OnboardingHero()
                 Text(OnboardingCopy.welcomeTitle)
                     .font(.largeTitle)
                     .fontWeight(.bold)

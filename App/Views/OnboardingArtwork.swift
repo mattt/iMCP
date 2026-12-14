@@ -114,8 +114,6 @@ extension EnvironmentValues {
 /// With Reduce Motion on, the hero shows the final logo and nothing moves.
 /// The entrance pauses while the window isn't visible and goes on from there when it is.
 struct OnboardingHero: View {
-    let configs: [ServiceConfig]
-
     static let height: CGFloat = 150
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,7 +128,7 @@ struct OnboardingHero: View {
     var body: some View {
         let isStill = reduceMotion || isStillForSnapshot
         TimelineView(.animation(paused: isStill || isFinished || start == nil)) { context in
-            OnboardingLogo(configs: configs, time: entranceTime(at: context.date, isStill: isStill))
+            OnboardingLogo(time: entranceTime(at: context.date, isStill: isStill))
         }
         .frame(height: Self.height)
         .background(WindowVisibilityReader(isVisible: $isWindowVisible))
@@ -161,17 +159,20 @@ struct OnboardingHero: View {
 ///
 /// It draws only SwiftUI views, so `ImageRenderer` can draw it too.
 struct OnboardingLogo: View {
-    let configs: [ServiceConfig]
     /// The time into the entrance, in seconds, or nil for the final logo.
     let time: Double?
 
-    /// The logo's icons that have a service here, each with its config and its place in the layout.
-    private var placedIcons: [(config: ServiceConfig, index: Int)] {
+    /// Every icon of the logo, with its style and its place in the layout,
+    /// whether or not this build has the service.
+    private static let icons: [(style: ServiceIconStyle, index: Int)] =
         OnboardingHeroLayout.icons.indices.compactMap { index in
             let name = OnboardingHeroLayout.icons[index].name
-            return configs.first { $0.name == name }.map { ($0, index) }
+            guard let style = ServiceIconStyle.byName[name] else {
+                assertionFailure("No icon for \(name)")
+                return nil
+            }
+            return (style, index)
         }
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -190,7 +191,7 @@ struct OnboardingLogo: View {
         )
         let place = { (point: CGPoint) in CGPoint(x: origin.x + point.x * scale, y: origin.y + point.y * scale) }
         let wordmark = OnboardingHeroEntrance.wordmark(at: time)
-        let poses = placedIcons.map { icon in
+        let poses = Self.icons.map { icon in
             (icon: icon, pose: OnboardingHeroEntrance.pose(ofIcon: icon.index, at: time))
         }
         let iconSize = layout.iconSize * scale
@@ -203,7 +204,7 @@ struct OnboardingLogo: View {
                 .opacity(wordmark.opacity)
                 .position(place(CGPoint(x: layout.wordmark.midX, y: layout.wordmark.midY + wordmark.offset)))
             if time != nil {
-                ForEach(poses, id: \.icon.config.id) { entry in
+                ForEach(poses, id: \.icon.index) { entry in
                     let shadow = entry.pose.shadow
                     Circle()
                         .fill(.black.opacity(shadow.opacity))
@@ -213,9 +214,9 @@ struct OnboardingLogo: View {
                         .position(place(entry.pose.center))
                 }
                 // The icons nearest the viewer go on top.
-                ForEach(poses.sorted { $0.pose.height < $1.pose.height }, id: \.icon.config.id) { entry in
+                ForEach(poses.sorted { $0.pose.height < $1.pose.height }, id: \.icon.index) { entry in
                     let pose = entry.pose
-                    ServiceIcon(config: entry.icon.config, isOn: true, size: iconSize)
+                    ServiceIcon(style: entry.icon.style, isOn: true, size: iconSize)
                         // SwiftUI's y-axis points down, so a negated angle raises the outer edge.
                         .rotation3DEffect(
                             .radians(-pose.tilt),
@@ -227,8 +228,8 @@ struct OnboardingLogo: View {
                         .position(place(pose.projectedCenter))
                 }
             } else {
-                ForEach(placedIcons, id: \.config.id) { icon in
-                    ServiceIcon(config: icon.config, isOn: true, size: iconSize)
+                ForEach(Self.icons, id: \.index) { icon in
+                    ServiceIcon(style: icon.style, isOn: true, size: iconSize)
                         .position(place(layout.icons[icon.index].center))
                 }
             }
@@ -239,7 +240,7 @@ struct OnboardingLogo: View {
 /// The Welcome hero's entrance, from the logo motion study.
 ///
 /// The wordmark fades in and rises 14 units into place.
-/// The icons open from the middle of the arcs outward in mirrored pairs:
+/// The icons enter from left to right, each starting later the farther right it is:
 /// each starts 70 units toward the arcs' center, at half size, 160 units above the page,
 /// with its outer edge raised 35°, and a soft shadow on the page below it.
 /// The place spring moves and scales it into place with a little bounce;
@@ -257,7 +258,7 @@ enum OnboardingHeroEntrance {
     static let wordmarkRise: Double = 14
     static let wordmarkSpring = Spring(duration: 0.8, bounce: 0)
 
-    /// The middle icon starts at this time, and the outermost icons this much later.
+    /// The leftmost icon starts at this time, and the rightmost icon this much later.
     static let firstDelay: Double = 0.15
     static let delaySpread: Double = 0.6
     static let fadeDuration: Double = 0.18
@@ -346,12 +347,14 @@ enum OnboardingHeroEntrance {
         return atan2(icon.center.x - center.x, center.y - icon.center.y)
     }
 
-    /// Each icon's springs and fade, after a delay in proportion to its angle,
-    /// so that icons at the same angle on the two sides start together.
+    /// Each icon's springs and fade, after a delay in proportion to its distance from the leftmost icon,
+    /// so that the icons enter from left to right.
     private static let timelines: [KeyframeTimeline<Progress>] = {
-        let widest = angles.map(abs).max() ?? 1
-        return angles.map { angle in
-            let delay = firstDelay + delaySpread * abs(angle) / widest
+        let xs = OnboardingHeroLayout.icons.map(\.center.x)
+        let left = xs.min() ?? 0
+        let width = max((xs.max() ?? 0) - left, 1)
+        return xs.map { x in
+            let delay = firstDelay + delaySpread * (x - left) / width
             return KeyframeTimeline(initialValue: Progress()) {
                 KeyframeTrack(\.place) {
                     LinearKeyframe(0, duration: delay)

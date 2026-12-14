@@ -174,18 +174,28 @@ private struct ToolRow<Model: SettingsModel>: View {
 /// in the service's color while the service is on and in gray while it's off,
 /// as in the menu.
 struct ServiceIcon: View {
-    let config: ServiceConfig
+    let style: ServiceIconStyle
     let isOn: Bool
     var size: CGFloat = 20
 
+    init(style: ServiceIconStyle, isOn: Bool, size: CGFloat = 20) {
+        self.style = style
+        self.isOn = isOn
+        self.size = size
+    }
+
+    init(config: ServiceConfig, isOn: Bool, size: CGFloat = 20) {
+        self.init(style: config.style, isOn: isOn, size: size)
+    }
+
     var body: some View {
-        Image(systemName: config.iconName)
+        Image(systemName: style.iconName)
             .resizable()
             .scaledToFit()
             .foregroundStyle(.white)
             .padding(size * 0.2)
             .frame(width: size, height: size)
-            .background(isOn ? config.color : .gray, in: Circle())
+            .background(isOn ? style.color : .gray, in: Circle())
             .animation(.default, value: isOn)
             .accessibilityHidden(true)
     }
