@@ -1,0 +1,224 @@
+import Foundation
+import SQLite3
+import XCTest
+
+@testable import iMessage
+
+final class MessagesFetchTests: XCTestCase {
+    private let alice = "+12025550101"
+    private let bob = "+12025550102"
+    private let stranger = "+12025550199"
+    private let aliceChat = Chat.ID(rawValue: "iMessage;-;+12025550101")
+
+    // MARK: - Filter
+
+    func testNoParticipantsFetchesEveryConversation() throws {
+        for value: Value? in [nil, .null, .array([])] {
+            XCTAssertEqual(
+                try fetch(value),
+                ["alice-1", "bob-1", "carol-1", "to-alice", "to-bob", "xcarol-1"]
+            )
+        }
+    }
+
+    func testNoParticipantsKeepsTheChatFilter() throws {
+        XCTAssertEqual(try fetch([], in: aliceChat), ["alice-1", "to-alice"])
+    }
+
+    func testMatchedParticipantFetchesOnlyTheirMessages() throws {
+        XCTAssertEqual(try fetch([.string(alice)]), ["alice-1", "to-alice"])
+        XCTAssertEqual(try fetch(["(202) 555-0101"]), ["alice-1", "to-alice"])
+    }
+
+    func testUnmatchedParticipantFetchesNoMessages() throws {
+        XCTAssertEqual(try fetch([.string(stranger)]), [])
+    }
+
+    func testUnmatchedParticipantIsIgnoredBesideAMatchedOne() throws {
+        XCTAssertEqual(try fetch([.string(alice), .string(stranger)]), ["alice-1", "to-alice"])
+    }
+
+    func testUnmatchedParticipantInAChatFetchesNoMessages() throws {
+        XCTAssertEqual(try fetch([.string(stranger)], in: aliceChat), [])
+    }
+
+    func testEmailAddressMatchesTheWholeAddress() throws {
+        XCTAssertEqual(try fetch(["carol@example.com"]), ["carol-1"])
+        XCTAssertEqual(try fetch([" Carol@Example.com "]), ["carol-1"])
+        XCTAssertEqual(try fetch(["xcarol@example.com"]), ["xcarol-1"])
+        XCTAssertEqual(try fetch(["@example.com"]), [])
+    }
+
+    func testWildcardsAreLiteral() throws {
+        for participant in ["%", "_", "%0101", "+1202555010_", "%@example.com", "\u{0}"] {
+            XCTAssertEqual(try fetch([.string(participant)]), [], participant.debugDescription)
+        }
+    }
+
+    func testShortNumberMatchesOnlyTheWholeHandle() throws {
+        for participant in ["1", "01", "0101", "550101"] {
+            XCTAssertEqual(try fetch([.string(participant)]), [], participant)
+        }
+        let shortCode = """
+            INSERT INTO chat VALUES (5, 'SMS;-;550101', NULL, 'SMS');
+            INSERT INTO handle VALUES (5, '550101', NULL, 'SMS');
+            INSERT INTO chat_handle_join VALUES (5, 5);
+            INSERT INTO message VALUES (7, 'code-1', 'Your code', NULL, 5, 7000, 0, 0, 'SMS');
+            INSERT INTO chat_message_join VALUES (5, 7);
+            """
+        XCTAssertEqual(try fetch(["550101"], adding: shortCode), ["code-1"])
+        XCTAssertEqual(try fetch(["5550101"], adding: shortCode), ["alice-1", "to-alice"])
+    }
+
+    func testFormattedNumberMatches() throws {
+        for participant in ["(202) 555-0101", "+1 (202) 555-0101", "1-202-555-0101", "555-0101"] {
+            XCTAssertEqual(try fetch([.string(participant)]), ["alice-1", "to-alice"], participant)
+        }
+    }
+
+    // MARK: - Text
+
+    func testTextWithoutAttachmentsIsUnchanged() {
+        for text in ["Hello", "👍", " Hello \n\n  world\t\n", "  ", "\r\n", "at_0_\(UUID())"] {
+            for hasAttachments in [false, true] {
+                XCTAssertEqual(MessageService.text(text, hasAttachments: hasAttachments), text, text.debugDescription)
+            }
+        }
+    }
+
+    func testMessageWithoutTextIsIncludedOnlyForItsAttachments() {
+        for text in ["", "\u{FFFC}", "\u{FFFC}\u{FFFC}\u{FFFC}", " \u{FFFC}\n", "\u{FFFC} \n\u{FFFC}"] {
+            XCTAssertNil(MessageService.text(text, hasAttachments: false), text.debugDescription)
+            XCTAssertEqual(MessageService.text(text, hasAttachments: true), "", text.debugDescription)
+        }
+    }
+
+    func testTextWithAttachmentsKeepsItsText() {
+        for (text, expected) in [
+            ("\u{FFFC}Hello", "Hello"),
+            ("Hello\u{FFFC}", "Hello"),
+            ("\u{FFFC}\nHello\n\u{FFFC}", "Hello"),
+            ("\u{FFFC}\u{FFFC} Hello", "Hello"),
+            ("Before\u{FFFC}after", "Before after"),
+            ("Before \u{FFFC} after", "Before after"),
+            ("Before\n\u{FFFC}\u{FFFC}\r\nafter", "Before\nafter"),
+            ("One\u{FFFC}two \u{FFFC}\u{FFFC}three", "One two three"),
+            // Whitespace away from an attachment stays.
+            (" Hello\n\n  world \u{FFFC}", " Hello\n\n  world"),
+            ("\u{FFFC} Hello  world \n", "Hello  world \n"),
+        ] {
+            for hasAttachments in [false, true] {
+                XCTAssertEqual(
+                    MessageService.text(text, hasAttachments: hasAttachments),
+                    expected,
+                    text.debugDescription
+                )
+            }
+        }
+    }
+
+    /// Madrid reads the string of an archived message, and none of its attributes,
+    /// so the text needs no cleanup other than U+FFFC.
+    @available(macOS, deprecated: 10.13, message: "Messages uses NSArchiver's format.")
+    func testArchivedMessageHasNoAttributeValues() throws {
+        let archived = NSMutableAttributedString(string: "\u{FFFC}See example")
+        archived.addAttributes(
+            [.init("__kIMFileTransferGUIDAttributeName"): "at_0_D3C5E7A2-0000-4000-8000-000000000001"],
+            range: NSRange(location: 0, length: 1)
+        )
+        archived.addAttributes(
+            [.init("__kIMLinkAttributeName"): NSURL(string: "https://example.com/")!],
+            range: NSRange(location: 5, length: 7)
+        )
+        let body = NSArchiver.archivedData(withRootObject: archived).map { String(format: "%02x", $0) }.joined()
+        let database = try makeDatabase(
+            adding: "INSERT INTO message VALUES (7, 'archived', NULL, x'\(body)', 1, 7000, 0, 0, 'iMessage');"
+        )
+        let message = try XCTUnwrap(
+            database.fetch(FetchRequest<Message>(predicate: .and([]))).first { $0.id.rawValue == "archived" }
+        )
+        XCTAssertEqual(message.text, "\u{FFFC}See example")
+        XCTAssertEqual(MessageService.text(message.text, hasAttachments: false), "See example")
+    }
+
+    // MARK: - Arguments
+
+    func testParticipantsWithTheWrongTypeAreRejected() {
+        let values: [Value] = [
+            .string(alice), .int(5), ["id": .string(alice)], [.int(5)], [.string(alice), .null],
+        ]
+        for value in values {
+            assertInvalid(value, "Invalid argument: participants must be an array of strings")
+        }
+    }
+
+    func testBlankParticipantsAreRejected() {
+        for blank in ["", "   ", "\t\n", "\u{A0}", "()", "-", " ( ) - "] {
+            let message = "Invalid argument: participants must not contain a blank value"
+            assertInvalid([.string(blank)], message)
+            assertInvalid([.string(alice), .string(blank)], message)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func assertInvalid(_ value: Value, _ message: String, line: UInt = #line) {
+        XCTAssertThrowsError(try MessageService.participants(from: value), "\(value)", line: line) { error in
+            XCTAssertEqual(error.localizedDescription, message, line: line)
+        }
+    }
+
+    /// The sorted identifiers of the messages that match, read as `messages_fetch` reads them.
+    private func fetch(_ value: Value?, in chatID: Chat.ID? = nil, adding sql: String = "") throws -> [String] {
+        let database = try makeDatabase(adding: sql)
+        let participants = try MessageService.participants(from: value)
+        let handles = try database.fetchParticipant(matching: participants)
+        var predicates: [MessagePredicate] = []
+        if let predicate = MessageService.participantPredicate(for: participants, matching: handles) {
+            predicates.append(predicate)
+        }
+        if let chatID {
+            predicates.append(.chatID(chatID))
+        }
+        return try database.fetch(FetchRequest<Message>(predicate: .and(predicates)))
+            .map(\.id.rawValue)
+            .sorted()
+    }
+
+    /// An in-memory database with one conversation each for Alice and Bob,
+    /// and for two email addresses, one of which ends with the other.
+    private func makeDatabase(adding extraSQL: String = "") throws -> Database {
+        let database = try Database.inMemory()
+        let sql = """
+            CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, display_name TEXT, service_name TEXT);
+            CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT, uncanonicalized_id TEXT, service TEXT);
+            CREATE TABLE message (
+                ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, handle_id INTEGER,
+                date INTEGER, is_from_me INTEGER, date_read INTEGER, service TEXT
+            );
+            CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+
+            INSERT INTO chat VALUES (1, '\(aliceChat.rawValue)', NULL, 'iMessage');
+            INSERT INTO chat VALUES (2, 'iMessage;-;\(bob)', NULL, 'iMessage');
+            INSERT INTO chat VALUES (3, 'iMessage;-;carol@example.com', NULL, 'iMessage');
+            INSERT INTO chat VALUES (4, 'iMessage;-;xcarol@example.com', NULL, 'iMessage');
+            INSERT INTO handle VALUES (1, '\(alice)', NULL, 'iMessage'), (2, '\(bob)', NULL, 'iMessage');
+            INSERT INTO handle VALUES (3, 'carol@example.com', NULL, 'iMessage');
+            INSERT INTO handle VALUES (4, 'xcarol@example.com', NULL, 'iMessage');
+            INSERT INTO chat_handle_join VALUES (1, 1), (2, 2), (3, 3), (4, 4);
+            INSERT INTO message VALUES
+                (1, 'alice-1', 'Hello from Alice', NULL, 1, 1000, 0, 0, 'iMessage'),
+                (2, 'to-alice', 'Hello, Alice', NULL, NULL, 2000, 1, 0, 'iMessage'),
+                (3, 'bob-1', 'Hello from Bob', NULL, 2, 3000, 0, 0, 'iMessage'),
+                (4, 'to-bob', 'Hello, Bob', NULL, NULL, 4000, 1, 0, 'iMessage'),
+                (5, 'carol-1', 'Hello from Carol', NULL, 3, 5000, 0, 0, 'iMessage'),
+                (6, 'xcarol-1', 'Hello from someone else', NULL, 4, 6000, 0, 0, 'iMessage');
+            INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (2, 3), (2, 4), (3, 5), (4, 6);
+            """
+        guard sqlite3_exec(database.db, sql + extraSQL, nil, nil, nil) == SQLITE_OK else {
+            throw Database.Error.queryError(String(cString: sqlite3_errmsg(database.db)))
+        }
+        return database
+    }
+}

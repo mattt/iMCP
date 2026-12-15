@@ -119,6 +119,50 @@ final class ConnectionApprovalGateTests: XCTestCase {
         await server.stop()
     }
 
+    /// The tool call handler names the client that the approval admitted:
+    /// the signing identifier for a verified signature, whatever name the client reports,
+    /// and otherwise the reported name, marked as not verified.
+    func testToolCallsGetTheClientThatTheApprovalAdmitted() async throws {
+        let cases: [(ClientAdmission, expected: String)] = [
+            (ClientAdmission(verifiedIdentifier: "com.anthropic.claude-code"), "com.anthropic.claude-code|true"),
+            (ClientAdmission(verifiedIdentifier: nil), "Claude Code|false"),
+        ]
+        for (admission, expected) in cases {
+            let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+            let gate = ConnectionApprovalGate()
+            let server = MCP.Server(name: "test", version: "1.0")
+            let connectionID = UUID()
+            try await server.start(
+                transport: serverTransport,
+                gate: gate,
+                admit: { clientInfo in admission.toolCallClient(reportedName: clientInfo.reportedName) },
+                registerHandlers: { client in
+                    await server.withApprovedMethodHandler(CallTool.self, gate: gate) { _ in
+                        await ToolCallContext.withCall(connectionID: connectionID, client: client) {
+                            let name = ToolCallContext.clientName ?? "nil"
+                            let text = "\(name)|\(ToolCallContext.clientNameIsVerified)"
+                            XCTAssertEqual(ToolCallContext.connectionID, connectionID)
+                            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)])
+                        }
+                    }
+                }
+            )
+            let client = try await RawClient(transport: clientTransport)
+
+            // The reported name matches no signing identifier, so the result shows which one the call got.
+            var parameters = initializeParameters
+            parameters["clientInfo"] = ["name": "claude-code", "title": "Claude Code", "version": "1.0"]
+            try await client.send(id: "initialize", method: Initialize.name, params: parameters)
+            try await client.assertResult(id: "initialize")
+            try await client.send(id: "call", method: CallTool.name, params: ["name": "probe"])
+            let result = try await client.assertResult(id: "call")
+            let content = result?["content"] as? [[String: Any]]
+            XCTAssertEqual(content?.first?["text"] as? String, expected)
+
+            await server.stop()
+        }
+    }
+
     /// A connection that waits for approval has no tools to list again,
     /// so it gets no `tools/list_changed` notification.
     func testToolListChangedIsSentOnlyAfterApproval() async throws {
@@ -290,10 +334,12 @@ private final class RawClient {
         }
     }
 
-    func assertResult(id: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+    @discardableResult
+    func assertResult(id: String, file: StaticString = #filePath, line: UInt = #line) async throws -> [String: Any]? {
         let response = try await response(to: id)
         XCTAssertNotNil(response["result"], "Expected a result for \(id): \(response)", file: file, line: line)
         XCTAssertNil(response["error"], "Expected no error for \(id): \(response)", file: file, line: line)
+        return response["result"] as? [String: Any]
     }
 
     private func response(to id: String) async throws -> [String: Any] {

@@ -24,20 +24,29 @@ actor ConnectionApprovalGate {
     /// Later calls throw without asking,
     /// whether the first decision is pending, approved, or denied.
     ///
-    /// - Throws: `MCPError.connectionClosed` if `decide` denies the connection,
+    /// - Returns: What `decide` returned for an approved connection.
+    /// - Throws: `MCPError.connectionClosed` if `decide` denies the connection by returning `nil`,
     ///   or `MCPError.invalidRequest` if a decision was already requested.
-    func approve(using decide: @Sendable () async -> Bool) async throws {
+    @discardableResult
+    func approve<Admission: Sendable>(using decide: @Sendable () async -> Admission?) async throws -> Admission {
         guard state == .pending else {
             throw MCPError.invalidRequest("Connection approval was already requested")
         }
 
         state = .deciding
-        let approved = await decide()
-        state = approved ? .approved : .denied
+        let admission = await decide()
+        state = admission != nil ? .approved : .denied
 
-        guard approved else {
+        guard let admission else {
             throw MCPError.connectionClosed
         }
+        return admission
+    }
+
+    /// Asks for a yes-or-no decision on the first `initialize` of the connection.
+    /// See ``approve(using:)-(()->Admission?)``.
+    func approve(using decide: @Sendable () async -> Bool) async throws {
+        try await approve { await decide() ? () : nil }
     }
 
     /// Whether the user approved the connection.
@@ -51,6 +60,12 @@ actor ConnectionApprovalGate {
             throw MCPError.invalidRequest("Connection is not approved")
         }
     }
+}
+
+extension MCP.Client.Info {
+    /// The name that the client gives for itself in `initialize`: its title, or else its name.
+    /// Any process can choose it.
+    var reportedName: String { title ?? name }
 }
 
 extension MCP.Server {
@@ -68,9 +83,36 @@ extension MCP.Server {
         approve: @escaping @Sendable (Client.Info) async -> Bool,
         registerHandlers: @escaping @Sendable () async -> Void
     ) async throws {
+        try await start(
+            transport: transport,
+            gate: gate,
+            admit: { await approve($0) ? () : nil },
+            registerHandlers: { _ in await registerHandlers() }
+        )
+    }
+
+    /// Starts the server and registers handlers
+    /// only after the user approves the connection,
+    /// and gives the handlers what the approval returned.
+    ///
+    /// The handlers get the admission from the approval itself,
+    /// so they can't see anything that the client said before it.
+    ///
+    /// - Parameters:
+    ///   - transport: The transport for the connection.
+    ///   - gate: The approval state of the connection.
+    ///   - admit: Asks the user to approve the client,
+    ///     and returns how iMCP admitted it, or `nil` to deny it. Runs at most once.
+    ///   - registerHandlers: Registers the handlers for the admission. Runs only after approval.
+    func start<Admission: Sendable>(
+        transport: any Transport,
+        gate: ConnectionApprovalGate,
+        admit: @escaping @Sendable (Client.Info) async -> Admission?,
+        registerHandlers: @escaping @Sendable (Admission) async -> Void
+    ) async throws {
         try await start(transport: transport) { clientInfo, _ in
-            try await gate.approve { await approve(clientInfo) }
-            await registerHandlers()
+            let admission = try await gate.approve { await admit(clientInfo) }
+            await registerHandlers(admission)
         }
     }
 

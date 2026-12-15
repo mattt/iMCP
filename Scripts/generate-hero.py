@@ -14,7 +14,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "Assets"
 SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG)
 
-# Arrange icons by hue, from red through green and blue to purple.
+# Arrange icons by hue, from red through green and blue to purple and pink.
 # Each entry pairs an asset name with its dark appearance background color.
 SERVICES = (
     ("health", "#ff375f"),
@@ -28,11 +28,13 @@ SERVICES = (
     ("messages", "#28d74b"),
     ("phone", "#28d74b"),
     ("voicemail", "#28d74b"),
+    ("files", "#40c8e0"),
     ("weather", "#5ac8f5"),
     ("location", "#0a84ff"),
     ("mail", "#0a84ff"),
     ("shortcuts", "#5e5ce6"),
     ("maps", "#bf5af2"),
+    ("photos", "#ff375f"),
     ("music", "#000"),
 )
 

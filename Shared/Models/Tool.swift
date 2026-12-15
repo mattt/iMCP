@@ -42,6 +42,50 @@ public struct Tool: Sendable {
     }
 }
 
+extension Tool {
+    /// The tool as `tools/list` returns it to clients.
+    func listing() throws -> MCP.Tool {
+        MCP.Tool(
+            name: name,
+            description: description,
+            inputSchema: try Value(inputSchema),
+            annotations: annotations
+        )
+    }
+
+    /// The tool's `tools/list` entry as pretty-printed JSON with sorted keys,
+    /// which Settings copies with "Copy Tool Definition".
+    ///
+    /// This encodes the same value as the server, with the server's options and line breaks added.
+    func definitionJSON() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(listing()), as: UTF8.self)
+    }
+}
+
+/// Information about the tool call in progress.
+public enum ToolCallContext {
+    /// The client connection that made the call,
+    /// so that a tool can tie what it keeps to the connection and remove it when the connection closes.
+    @TaskLocal public static var connectionID: UUID?
+
+    /// The name of the client that made the call, for display to the user, when it is known.
+    ///
+    /// For a connection that iMCP admitted by a verified code signature,
+    /// this is the signing identifier, such as `com.anthropic.claude-code`,
+    /// which the approval dialog showed.
+    /// Otherwise the client reports this name itself, and any process can send any name.
+    /// Show it, but do not use it to decide what the call can do.
+    @TaskLocal public static var clientName: String?
+
+    /// Whether iMCP verified ``clientName``:
+    /// `true` when it's the signing identifier of a client that a verified code signature admitted,
+    /// and `false` when the client reported it, or when there's no name.
+    /// A window that shows the name can say whether the client chose it.
+    @TaskLocal public static var clientNameIsVerified = false
+}
+
 /// A JSON-LD document that lists values in `@graph` under one `@context`.
 ///
 /// Return a list as a graph so that its values keep their Schema.org context

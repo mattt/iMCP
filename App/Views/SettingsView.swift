@@ -2,15 +2,95 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-struct SettingsView: View {
-    @ObservedObject var serverController: ServerController
+/// What the Settings window shows and changes.
+///
+/// `ServerController` provides the person's settings.
+/// In Debug builds, ``ScreenshotMode`` provides invented ones.
+@MainActor
+protocol SettingsModel: ObservableObject {
+    var computedServiceConfigs: [ServiceConfig] { get }
+    func setService(_ config: ServiceConfig, enabled: Bool)
+
+    func isToolEnabled(_ name: String) -> Bool
+    func setTool(_ name: String, enabled: Bool)
+    /// Tells clients to list the tools again after a service's "Allow tools that make changes" setting changed.
+    func toolListChanged()
+
+    var trustedClients: [ClientRecord] { get }
+    var legacyTrustedClientNames: [String] { get }
+    func removeTrustedClient(_ record: ClientRecord)
+    func removeLegacyTrustedClient(_ name: String)
+    func resetTrustedClients()
+
+    /// The path of the command that clients run to connect to iMCP.
+    var serverCommand: String { get }
+
+    var launchesAtLogin: Bool { get }
+    func setLaunchesAtLogin(_ enabled: Bool) throws
+
+    /// The folders that the Files service shares.
+    func sharedFolders() -> [(id: UUID, status: FilesRootStatus)]
+    func shareFolder(_ url: URL) throws
+    func stopSharingFolder(_ id: UUID)
+
+    /// The accounts that have event calendars, with their calendars.
+    func calendarAccounts() -> [CalendarAccount]
+    /// Where the Calendar pane keeps which calendars clients can see.
+    var calendarSelectionStore: CalendarSelectionStore { get }
+    /// The accounts that the Calendar pane shows expanded when it opens.
+    var initiallyExpandedCalendarAccounts: Set<String> { get }
+}
+
+extension ServerController: SettingsModel {
+    var serverCommand: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/imcp-server").path
+    }
+
+    var launchesAtLogin: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchesAtLogin(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
+        }
+    }
+
+    func sharedFolders() -> [(id: UUID, status: FilesRootStatus)] {
+        FilesRootStore.shared.summaries()
+    }
+
+    func shareFolder(_ url: URL) throws {
+        try FilesRootStore.shared.add(url)
+    }
+
+    func stopSharingFolder(_ id: UUID) {
+        FilesRootStore.shared.remove(id)
+    }
+
+    func calendarAccounts() -> [CalendarAccount] {
+        CalendarService.shared.calendarsBySource()
+    }
+
+    var calendarSelectionStore: CalendarSelectionStore {
+        CalendarService.shared.calendarSelectionStore
+    }
+
+    // Each account starts collapsed.
+    var initiallyExpandedCalendarAccounts: Set<String> { [] }
+}
+
+struct SettingsView<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     var isMenuBarExtraInserted: Bool
 
     // Settings reopens to the pane that was open last.
     @AppStorage("settingsPane") private var pane = SettingsPane.general
 
     var body: some View {
-        let configs = serverController.computedServiceConfigs
+        let configs = model.computedServiceConfigs
         let selection = selection(in: configs)
 
         // Settings has no sidebar button, so the sidebar always shows.
@@ -48,14 +128,14 @@ struct SettingsView: View {
             Group {
                 switch selection {
                 case .general:
-                    GeneralSettingsView(isMenuBarExtraInserted: isMenuBarExtraInserted)
+                    GeneralSettingsView(model: model, isMenuBarExtraInserted: isMenuBarExtraInserted)
                 case .clients:
-                    ClientsSettingsView(serverController: serverController)
+                    ClientsSettingsView(model: model)
                 case .mobile:
                     MobileSettingsView()
                 case .service(let id):
                     if let config = configs.first(where: { $0.id == id }) {
-                        ServiceSettingsView(serverController: serverController, config: config)
+                        ServiceSettingsView(model: model, config: config)
                             // Each service starts at the top, with its own state.
                             .id(id)
                     }
@@ -64,7 +144,11 @@ struct SettingsView: View {
             // The detail column is always loaded, unlike a sidebar that the window restores collapsed.
             .background(NonCollapsibleSidebar())
         }
-        .frame(width: 715, height: 560)
+        // A Settings window takes its size limits from its content,
+        // so this fixes the width and lets people make the window taller, as in System Settings.
+        // Each pane's form scrolls.
+        .frame(width: 715)
+        .frame(minHeight: 560, idealHeight: 560, maxHeight: .infinity)
     }
 
     /// The stored pane, or General if the stored pane is for a service that this build doesn't include.
@@ -150,10 +234,17 @@ enum SettingsPane: Hashable, RawRepresentable {
     }
 }
 
-struct GeneralSettingsView: View {
+struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+    let model: Model
     var isMenuBarExtraInserted: Bool
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var launchAtLogin: Bool
+
+    init(model: Model, isMenuBarExtraInserted: Bool) {
+        self.model = model
+        self.isMenuBarExtraInserted = isMenuBarExtraInserted
+        _launchAtLogin = State(initialValue: model.launchesAtLogin)
+    }
 
     var body: some View {
         Form {
@@ -176,13 +267,9 @@ struct GeneralSettingsView: View {
                 }
                 .onChange(of: launchAtLogin) { _, enabled in
                     do {
-                        if enabled {
-                            try SMAppService.mainApp.register()
-                        } else {
-                            try SMAppService.mainApp.unregister()
-                        }
+                        try model.setLaunchesAtLogin(enabled)
                     } catch {
-                        launchAtLogin = SMAppService.mainApp.status == .enabled
+                        launchAtLogin = model.launchesAtLogin
                     }
                 }
             }
@@ -190,28 +277,25 @@ struct GeneralSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("General")
         .onAppear {
-            launchAtLogin = SMAppService.mainApp.status == .enabled
+            launchAtLogin = model.launchesAtLogin
         }
     }
 }
 
-struct ClientsSettingsView: View {
-    @ObservedObject var serverController: ServerController
+struct ClientsSettingsView<Model: SettingsModel>: View {
+    @ObservedObject var model: Model
     @State private var isConfirmingRemoveAll = false
 
-    private let serverCommand = Bundle.main.bundleURL
-        .appendingPathComponent("Contents/MacOS/imcp-server")
-        .path
-
     var body: some View {
-        let trustedClients = serverController.trustedClients
-        let legacyTrustedClientNames = serverController.legacyTrustedClientNames
+        let serverCommand = model.serverCommand
+        let trustedClients = model.trustedClients
+        let legacyTrustedClientNames = model.legacyTrustedClientNames
 
         Form {
             Section("Connect a Client") {
                 LabeledContent {
                     Button("Set Up…") {
-                        ClaudeDesktop.showConfigurationPanel(serverController: serverController)
+                        ClaudeDesktop.showConfigurationPanel()
                     }
                 } label: {
                     Text("Claude Desktop")
@@ -236,7 +320,7 @@ struct ClientsSettingsView: View {
                 if trustedClients.isEmpty {
                     VStack(spacing: 4) {
                         Text("No Trusted Clients")
-                        Text("To trust a client, select \"Always trust this client\" when you approve its connection.")
+                        Text("To trust a client, select “Always allow” when you approve its connection.")
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
@@ -247,11 +331,19 @@ struct ClientsSettingsView: View {
                     ForEach(trustedClients) { client in
                         LabeledContent {
                             Button("Remove") {
-                                serverController.removeTrustedClient(client)
+                                model.removeTrustedClient(client)
                             }
                         } label: {
-                            Text(client.name)
-                            Text("Trusted since \(client.issuedAt.formatted(date: .abbreviated, time: .omitted))")
+                            let since = client.issuedAt.formatted(date: .abbreviated, time: .omitted)
+                            Text(client.displayName)
+                            if let signature = client.signature {
+                                // The verified publisher, not the name that the client reported.
+                                Text(signature.publisher ?? "Team \(signature.team)")
+                                    .help("Team \(signature.team)")
+                                Text("Trusted by signature since \(since)")
+                            } else {
+                                Text("Trusted by credential since \(since)")
+                            }
                         }
                     }
                 }
@@ -259,9 +351,13 @@ struct ClientsSettingsView: View {
                 Text("Trusted Clients")
             } footer: {
                 VStack(alignment: .trailing) {
-                    Text(
-                        "Trusted clients connect without an approval dialog, and iMCP shows a notification whenever one connects. Each trusted client presents a credential that iMCP created for it, in the \(ClientCredential.environmentVariable) environment variable of its MCP settings. Removing a client revokes its credential."
-                    )
+                    // Two paragraphs, each its own text, so that VoiceOver reads both.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Trusted clients connect without asking for approval.")
+                        Text(
+                            "iMCP trusts an app’s signature or a credential in the client’s MCP settings. Removing an entry ends the connections it approved. A client with another trusted entry can reconnect without asking."
+                        )
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if !trustedClients.isEmpty || !legacyTrustedClientNames.isEmpty {
@@ -277,7 +373,7 @@ struct ClientsSettingsView: View {
                     ForEach(legacyTrustedClientNames, id: \.self) { name in
                         LabeledContent(name) {
                             Button("Remove") {
-                                serverController.removeLegacyTrustedClient(name)
+                                model.removeLegacyTrustedClient(name)
                             }
                         }
                     }
@@ -285,7 +381,7 @@ struct ClientsSettingsView: View {
                     Text("Approve Again")
                 } footer: {
                     Text(
-                        "Earlier versions of iMCP trusted these clients by the name they reported, which any app can claim. They need your approval the next time they connect. Select \"Always trust this client\" to give one a credential."
+                        "Earlier versions of iMCP trusted these clients by the name they reported, which any app can claim. They need your approval the next time they connect. Select “Always allow” to trust one by its code signature or, if iMCP can’t verify it, by a credential."
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -295,7 +391,7 @@ struct ClientsSettingsView: View {
         .navigationTitle("Clients")
         .alert("Remove All Trusted Clients?", isPresented: $isConfirmingRemoveAll) {
             Button("Remove All", role: .destructive) {
-                serverController.resetTrustedClients()
+                model.resetTrustedClients()
             }
             Button("Cancel", role: .cancel) {}
         } message: {

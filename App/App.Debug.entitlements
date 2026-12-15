@@ -4,6 +4,8 @@
 <dict>
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
 	<key>com.apple.security.inherit</key>
 	<true/>
 	<key>com.apple.security.personal-information.health</key>
@@ -11,7 +13,7 @@
 	<key>com.apple.security.temporary-exception.apple-events</key>
 	<array>
 		<string>com.apple.Music</string>
-		<string>com.apple.Terminal</string>
+		<string>com.apple.Notes</string>
 	</array>
 	<key>com.apple.security.temporary-exception.files.absolute-path.read-write</key>
 	<array>
