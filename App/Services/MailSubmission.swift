@@ -93,8 +93,6 @@ extension MailService {
                 )
             }
             output["from"] = .string(draft.displayName.map { $0 + " <" + draft.sender + ">" } ?? draft.sender)
-            output["sentCopyPlan"] = .string(draft.fileSent ? "attemptAfterAcceptance" : "disabled")
-            output["answeredPlan"] = .string(draft.markAnswered ? "attemptAfterAcceptance" : "disabled")
             output["charset"] = "utf-8"
             output["contentTransferEncoding"] = "base64"
             output["contentType"] = "multipart/alternative"
@@ -104,27 +102,11 @@ extension MailService {
                     throw MailError.invalidArgument("No IMAP profile for this sender.")
                 }
                 let result = await self.mailboxActions(account, draft, nil, grant)
-                // Never promise a write after its read-only preflight failed.
-                if draft.fileSent && result.insertAllowed == false {
-                    draft.fileSent = false
-                    output["sentCopyPlan"] = "deniedByACL"
-                }
-                if draft.markAnswered && result.flagAllowed == false {
-                    draft.markAnswered = false
-                    output["answeredPlan"] = "deniedByACL"
-                }
-                if draft.fileSent && result.sent != "readable" {
-                    draft.fileSent = false
-                    output["sentCopyPlan"] = .string(
-                        result.sent == "matchingIDFound" ? "alreadyPresent" : "skippedAfterFailedCheck"
-                    )
-                }
-                if draft.markAnswered && result.answered != "verified" {
-                    draft.markAnswered = false
-                    output["answeredPlan"] = "skippedAfterFailedCheck"
-                }
+                draft.applyPreflight(result)
                 output["imapCheck"] = result.previewStatus
             }
+            output["sentCopyPlan"] = .string(draft.sentCopyPlan.rawValue)
+            output["answeredPlan"] = .string(draft.answeredPlan.rawValue)
             try self.remote.insert(draft, grant: grant)
             if let author = draft.author {
                 output["originalAuthor"] = .string(author)
@@ -207,9 +189,9 @@ extension MailService {
         if let required = try args.string("transport"), required != "smtp" {
             throw MailError.invalidArgument("Requested transport unavailable for this sender. No preview created.")
         }
-        if let imap = profile.imap {
-            draft.fileSent = imap.fileSent && areWritesEnabled()
-            draft.markAnswered = imap.markAnswered && original != nil && areWritesEnabled()
+        if let imap = profile.imap, areWritesEnabled() {
+            if imap.fileSent { draft.sentCopyPlan = .attemptAfterAcceptance }
+            if imap.markAnswered && original != nil { draft.answeredPlan = .attemptAfterAcceptance }
         }
         if !profile.customName.isEmpty {
             draft.displayName = profile.customName
@@ -340,7 +322,8 @@ extension MailService {
                 }
                 let acceptedAt = ISO8601DateFormatter().string(from: Date())
                 self.remote.recordAuthentication("succeeded", sender: draft.sender, grant: grant)
-                let post = await self.mailboxActions(account, draft, submitted, grant)
+                let actions = await self.mailboxActions(account, draft, submitted, grant)
+                let post = draft.reconcile(actions)
                 let filed: Value = post.sent == "unconfirmed" ? .null : .bool(post.sent == "appended")
                 var receipt = post.receipt
                 receipt["status"] = "acceptedBySMTP"
@@ -356,6 +339,43 @@ extension MailService {
             }
             throw AutomaticMailError.missingAccount
         }
+    }
+}
+
+extension RemoteMail.Draft {
+    mutating func applyPreflight(_ check: MailIMAP.Outcome) {
+        if fileSent {
+            if check.insertAllowed == false {
+                sentCopyPlan = .deniedByACL
+            } else if check.sent == "matchingIDFound" {
+                sentCopyPlan = .alreadyPresent
+            } else if check.sent != "readable" {
+                sentCopyPlan = .skippedAfterFailedCheck
+                sentSkipReason = check.sentReason ?? check.sent
+            }
+        }
+        if markAnswered {
+            if check.flagAllowed == false {
+                answeredPlan = .deniedByACL
+            } else if check.answered != "verified" {
+                answeredPlan = .skippedAfterFailedCheck
+                answeredSkipReason = check.answeredReason ?? check.answered
+            }
+        }
+    }
+
+    // Only actions still scheduled at submission have a new result.
+    func reconcile(_ actions: MailIMAP.Outcome) -> MailIMAP.Outcome {
+        var result = actions
+        if sentCopyPlan != .disabled && !fileSent {
+            result.sent = sentCopyPlan.rawValue
+            result.sentReason = sentSkipReason
+        }
+        if answeredPlan != .disabled && !markAnswered {
+            result.answered = answeredPlan.rawValue
+            result.answeredReason = answeredSkipReason
+        }
+        return result
     }
 }
 

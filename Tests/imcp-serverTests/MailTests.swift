@@ -1294,6 +1294,77 @@ final class RemoteMailboxTests: XCTestCase {
         return (result, await wire.writes.map { String(decoding: $0, as: UTF8.self) })
     }
 
+    func testPreflightPreservesBothSkippedActionsInReceipt() async throws {
+        var reply = draft
+        reply.sentCopyPlan = .attemptAfterAcceptance
+        reply.answeredPlan = .attemptAfterAcceptance
+        reply.applyPreflight(
+            .init(
+                sent: "notFiled",
+                answered: "notMarked",
+                sentReason: "login.authenticationFailed",
+                answeredReason: "login.skippedAfterRejection"
+            )
+        )
+        XCTAssertFalse(reply.fileSent)
+        XCTAssertFalse(reply.markAnswered)
+        let suite = "MailTests-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let remote = RemoteMail(attempts: MailAttempts(suite: suite), smtp: { _, _, _ in })
+        let service = MailService(remote: remote, automationEnabled: { true })
+        var profile = account
+        profile.imap = .init(host: "imap.example.org", fileSent: true, markAnswered: true)
+        let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
+        remote.authorize(client, unattended: true)
+        try remote.configure(profile, for: client.id)
+        reply.wireMessage = try MailMIME.render(
+            from: reply.sender,
+            to: reply.recipient,
+            subject: reply.subject,
+            body: reply.body,
+            original: nil,
+            id: reply.outgoingUUID
+        )
+        try await ToolCallContext.$trustedRecordID.withValue(client.id) {
+            try remote.insert(reply, grant: remote.access())
+            let result = try await service.call(
+                tool: "mail_remote_send",
+                with: ["draftID": .string(reply.id.uuidString)]
+            )
+            let receipt = try XCTUnwrap(result?.objectValue)
+            XCTAssertEqual(receipt["status"], "acceptedBySMTP")
+            XCTAssertEqual(receipt["retrySend"], false)
+            XCTAssertEqual(receipt["sentCopyStatus"], "skippedAfterFailedCheck")
+            XCTAssertEqual(receipt["sentCopyReason"], "login.authenticationFailed")
+            XCTAssertEqual(receipt["answeredStatus"], "skippedAfterFailedCheck")
+            XCTAssertEqual(receipt["answeredReason"], "login.skippedAfterRejection")
+        }
+    }
+
+    func testPreflightKeepsIndependentPostSubmissionResults() {
+        var reply = draft
+        reply.sentCopyPlan = .attemptAfterAcceptance
+        reply.answeredPlan = .attemptAfterAcceptance
+        reply.applyPreflight(.init(sent: "matchingIDFound", answered: "verified"))
+        XCTAssertFalse(reply.fileSent)
+        XCTAssertTrue(reply.markAnswered)
+        let marked = reply.reconcile(.init(answered: "marked"))
+        XCTAssertEqual(marked.sent, "alreadyPresent")
+        XCTAssertEqual(marked.answered, "marked")
+
+        var other = draft
+        other.sentCopyPlan = .attemptAfterAcceptance
+        other.answeredPlan = .attemptAfterAcceptance
+        other.applyPreflight(.init(sent: "readable", answered: "verified", flagAllowed: false))
+        XCTAssertTrue(other.fileSent)
+        XCTAssertFalse(other.markAnswered)
+        let filed = other.reconcile(.init(sent: "unconfirmed", sentReason: "append.disconnected"))
+        XCTAssertEqual(filed.sent, "unconfirmed")
+        XCTAssertEqual(filed.sentReason, "append.disconnected")
+        XCTAssertEqual(filed.answered, "deniedByACL")
+        XCTAssertEqual(other.reconcile(.init(sent: "notAuthorized")).sent, "notAuthorized")
+    }
+
     func testIMAPAppendOnlyAfterTwoEmptySearchesAndContinuation() async {
         let (result, commands) = await run(listing + none + "M6 OK stored\n* SEARCH 77\nM7 OK counted", sent: true)
         XCTAssertEqual(result.sent, "appended")

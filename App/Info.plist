@@ -16,7 +16,7 @@
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>iMCP uses Apple Events for Music playback, creating notes and folders in Notes, and, if enabled, organizing messages and opening drafts in Mail. iMCP never sends email.</string>
+	<string>iMCP uses Apple Events for Music playback, creating notes and folders in Notes, and, if enabled, organizing messages and opening drafts in Mail. iMCP can send email only if you enable SMTP delivery in Remote Mail settings.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>iMCP uses Apple Music access to search the Apple Music catalog.</string>
 	<key>NSBonjourServices</key>

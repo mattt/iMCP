@@ -124,8 +124,15 @@ final class RemoteMail: Sendable {
         var displayName: String?
         var nameUnavailable = false
         var recipientName: String?
-        var fileSent = false
-        var markAnswered = false
+        enum Plan: String {
+            case disabled, attemptAfterAcceptance, deniedByACL, alreadyPresent, skippedAfterFailedCheck
+        }
+        var sentCopyPlan = Plan.disabled
+        var answeredPlan = Plan.disabled
+        var fileSent: Bool { sentCopyPlan == .attemptAfterAcceptance }
+        var markAnswered: Bool { answeredPlan == .attemptAfterAcceptance }
+        var sentSkipReason: String?
+        var answeredSkipReason: String?
         var wireMessage: Data?
     }
     enum ProfileError: LocalizedError, Equatable {
