@@ -1445,10 +1445,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		AA0011000000000000000003 /* XCRemoteSwiftPackageReference "Envelope" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Matlockhole/Envelope";
+			repositoryURL = "https://github.com/mattt/Envelope";
 			requirement = {
 				kind = revision;
-				revision = abed0a4660baf6b864cccf31005a3d096fc9a477;
+				revision = f1f38fdcb98af3d2189a83517e078a669511268d;
 			};
 		};
 		26120478122FBFCB2B073DE5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {

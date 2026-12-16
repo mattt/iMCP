@@ -105,6 +105,7 @@ final class MailIndexTests: XCTestCase {
         XCTAssertEqual(newest["mailbox"], "V10:1")
         XCTAssertEqual(newest["subject"], "Budget follow-up")
         XCTAssertEqual(newest["sender"]?.objectValue?["email"], "alice@example.com")
+        XCTAssertEqual(newest["sender"]?.objectValue?["name"], .null)
         // The index stores seconds since 1970, so another epoch would shift this date by years.
         XCTAssertEqual(newest["dateReceived"], "2026-01-16T09:00:00Z")
         XCTAssertEqual(newest["isRead"], false)
@@ -200,48 +201,41 @@ final class MailIndexTests: XCTestCase {
         }
     }
 
-    func testIndexedMetadataAndRecipientFilters() async throws {
+    func testRecipientSearchAndSenderName() async throws {
         try fixture.execute(
             """
-            ALTER TABLE messages ADD COLUMN flags INTEGER;
             ALTER TABLE addresses ADD COLUMN comment TEXT;
-            UPDATE addresses SET comment = 'Pat Example' WHERE ROWID=1;
+            UPDATE addresses SET comment = 'Pat Example' WHERE ROWID = 1;
+            UPDATE addresses SET comment = 'Finance Team' WHERE ROWID = 3;
             CREATE TABLE recipients(message INTEGER, address INTEGER, type INTEGER);
-            INSERT INTO recipients VALUES (1,2,0),(1,3,1),(1,4,2);
-            UPDATE messages SET flags = (3 << 39) | 16 | 4 WHERE ROWID = 1;
+            INSERT INTO recipients VALUES (1,2,0),(1,3,1),(1,4,2),(2,2,0),(2,3,1);
             """
         )
-        let page = try await call(
-            "mail_messages_search",
-            [
-                "sender": "Pat", "recipient": "bob", "flagColor": "green", "isReplied": true, "isJunk": false,
-            ]
-        )
-        XCTAssertEqual(rowIDs(page), [1])
-        let first = try XCTUnwrap(page.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
-        XCTAssertEqual(first["messageID"], "message-1@example.com")
+        let to = try await call("mail_messages_search", ["sender": "alice", "recipient": "BOB"])
+        XCTAssertEqual(rowIDs(to), [1])
+        let first = try XCTUnwrap(to.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
         XCTAssertEqual(first["sender"]?.objectValue?["name"], "Pat Example")
-        XCTAssertEqual(first["isFlagged"], true)
-        XCTAssertEqual(first["flagColor"], "green")
-        XCTAssertEqual(first["to"]?.arrayValue?.count, 1)
-        XCTAssertEqual(first["cc"]?.arrayValue?.count, 1)
-        try fixture.writeMessage(rowID: 1, mime: "Message-ID: <message-1@example.com>\n\nBody")
-        let read = try await call("mail_messages_read", ["id": "V10:1:1"])
-        for field in [
-            "messageID", "sender", "to", "cc", "isFlagged", "flagColor", "isReplied", "isForwarded", "isJunk",
-        ] {
-            XCTAssertEqual(read.objectValue?[field], first[field])
-        }
+        let cc = try await call("mail_messages_search", ["recipient": "finance"])
+        XCTAssertEqual(rowIDs(cc), [2, 1])
+        let bcc = try await call("mail_messages_search", ["recipient": "carol"])
+        XCTAssertEqual(rowIDs(bcc), [])
+        let page = try await call("mail_messages_search", ["recipient": "example.com", "limit": 1])
+        XCTAssertEqual(rowIDs(page), [2])
+        let cursor = try XCTUnwrap(page.objectValue?["nextCursor"]?.stringValue)
+        let next = try await call(
+            "mail_messages_search",
+            ["recipient": "example.com", "limit": 1, "cursor": .string(cursor)]
+        )
+        XCTAssertEqual(rowIDs(next), [1])
+        XCTAssertNil(next.objectValue?["nextCursor"]?.stringValue)
     }
 
-    func testUnsupportedMetadataFiltersDoNotReportAnEmptyMailbox() async throws {
-        for filter in [["isFlagged": Value.bool(false)], ["recipient": Value.string("a@example.test")]] {
-            do {
-                _ = try await call("mail_messages_search", filter)
-                XCTFail("Missing metadata should produce an explicit error")
-            } catch {
-                XCTAssertTrue(error.localizedDescription.contains("does not support"), error.localizedDescription)
-            }
+    func testMissingRecipientTableDoesNotReportAnEmptyMailbox() async throws {
+        do {
+            _ = try await call("mail_messages_search", ["recipient": "alice"])
+            XCTFail("Missing recipient data should produce an explicit error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("does not support"), error.localizedDescription)
         }
     }
 

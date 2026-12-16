@@ -3,8 +3,6 @@ import Foundation
 import Envelope
 import OSLog
 
-private let flagColors = ["red", "orange", "yellow", "green", "blue", "purple", "gray"]
-
 private let log = Logger.service("mail")
 private let defaultMailDirectoryURL = FileManager.userHomeDirectoryURL.appendingPathComponent("Library/Mail")
 private let mailDirectoryBookmarkKey = "me.mattt.iMCP.mailDirectoryBookmark"
@@ -98,18 +96,15 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_messages_search",
             description:
-                "Search local sender, recipient, subject and message status metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
+                "Search local sender, recipient and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
             inputSchema: .object(
                 properties: [
                     "sender": .string(
-                        description: "Sender address or display name substring"
+                        description: "Sender address substring"
                     ),
-                    "recipient": .string(description: "To or Cc address or display name substring"),
-                    "isFlagged": .boolean(description: "Match flagged or unflagged messages"),
-                    "flagColor": .string(enum: flagColors.map { .string($0) }),
-                    "isReplied": .boolean(),
-                    "isForwarded": .boolean(),
-                    "isJunk": .boolean(),
+                    "recipient": .string(
+                        description: "To or Cc address or display name substring"
+                    ),
                     "subject": .string(
                         description: "Subject substring"
                     ),
@@ -152,17 +147,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
 
             var request = Envelope.Message.FetchRequest()
             request.sender = try self.argument("sender", in: arguments, as: \.stringValue)
-            request.recipient = try arguments.string("recipient")
-            request.isFlagged = try arguments.bool("isFlagged")
-            request.isReplied = try arguments.bool("isReplied")
-            request.isForwarded = try arguments.bool("isForwarded")
-            request.isJunk = try arguments.bool("isJunk")
-            if let color = try arguments.string("flagColor") {
-                guard let index = flagColors.firstIndex(of: color), request.isFlagged != false else {
-                    throw MailError.invalidArgument("flagColor must be a known color and requires a flagged message")
-                }
-                request.flagIndex = index
-            }
+            request.recipient = try self.argument("recipient", in: arguments, as: \.stringValue)
             request.subject = try self.argument("subject", in: arguments, as: \.stringValue)
             if let mailbox = arguments["mailbox"], !mailbox.isNull {
                 request.mailboxID = try self.mailboxID(from: mailbox)
@@ -226,14 +211,10 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
             // The store closes its database connection before it reads the message file.
             let content = try await self.withStore { store in
                 try await store.readMessage(identifier) { file in
-                    let record = file.message
-                    return try Envelope.Content(
-                        emlx: file.data,
-                        expectedMessageID: record.messageIDHeader ?? record.messageID
-                    ).value(for: record)
+                    try Envelope.Content(emlx: file.data, expectedMessageID: file.message.messageID)
                 }
             }
-            return content
+            return content.value(for: identifier)
         }
 
         Tool(
@@ -505,7 +486,7 @@ struct MailToolError: LocalizedError, CustomStringConvertible {
             return "Mail reading is busy. Try again later; iMCP does not wait for database locks."
         case Envelope.MailError.unsupportedSchema:
             return
-                "This Mail index does not support the requested search. Try removing filters for recipients and message state."
+                "This Mail index does not support the requested operation. If filtering by recipient, try removing that filter."
         case Envelope.MailError.unsupportedMailbox:
             return "Unsupported mailbox storage mapping. Metadata search and composition remain available."
         default:
@@ -547,40 +528,24 @@ extension Envelope.Message {
                 "email": sender.map(Value.string) ?? .null,
                 "name": senderName.map(Value.string) ?? .null,
             ],
-            "to": to.map { .array($0.map(\.value)) } ?? .null,
-            "cc": cc.map { .array($0.map(\.value)) } ?? .null,
-            "messageID": messageIDHeader.map(Value.string) ?? .null,
-            "isFlagged": isFlagged.map(Value.bool) ?? .null,
-            "flagColor": flagIndex.map { .string(flagColors[$0]) } ?? .null,
-            "isReplied": isReplied.map(Value.bool) ?? .null,
-            "isForwarded": isForwarded.map(Value.bool) ?? .null,
-            "isJunk": isJunk.map(Value.bool) ?? .null,
             "dateReceived": .string(date.formatted(.iso8601)),
             "isRead": .bool(isRead),
         ]
     }
 }
 
-extension Envelope.Message.Recipient {
-    var value: Value {
-        ["name": name.map(Value.string) ?? .null, "email": .string(address)]
-    }
-}
-
 extension Envelope.Content {
-    /// Use the same index record that supplied the file, avoiding a second database read.
-    func value(for record: Envelope.Message) -> Value {
-        var fields = record.value.objectValue ?? [:]
-        fields.merge([
+    /// The content as a JSON object for tool output.
+    func value(for identifier: Envelope.Message.Identifier) -> Value {
+        [
             "@context": "https://schema.org",
             "@type": "EmailMessage",
-            "messageID": (messageID ?? record.messageIDHeader).map(Value.string) ?? .null,
+            "@id": .string(identifier.description),
             "headers": .array(headers.map { ["name": .string($0.name), "value": .string($0.value)] }),
             "text": .string(body),
             "encodingFormat": .string(mediaType),
             "attachment": .array(attachments.map(\.value)),
-        ]) { _, content in content }
-        return .object(fields)
+        ]
     }
 }
 

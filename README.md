@@ -469,11 +469,11 @@ pass it as `cursor` with the same filters to get the next page.
 A cursor names the last message of a page,
 so mail that arrives between requests does not shift later pages.
 
-Search matches the subject and the sender's address or display name.
-Use `recipient` for To and Cc addresses and names, or filter by `isFlagged`, `flagColor`,
-`isReplied`, `isForwarded` and `isJunk`.
-Missing metadata is null. A filter that requires a missing column or table returns an error.
-The `messageID` field is the RFC Message-ID without enclosing brackets, distinct from the local `@id`.
+Search matches the sender's address and the subject.
+Use `recipient` to match part of a To or Cc address or display name.
+Each message appears once even when several recipients match.
+Search results include `sender.name` when available and null otherwise.
+If the index lacks recipient data, filtering by recipient returns an error.
 `mail_messages_read` can read the local content of a returned message.
 It lists attachments without their content.
 When Mail stores a message's attachments or inline images in separate files,
