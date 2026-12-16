@@ -108,6 +108,75 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(MusicService.shared.tools.first { $0.name == "music_library_remove" })
     }
 
+    /// A create whose answer was lost, asked for again, must not make a second playlist.
+    func testARepeatedCreateReturnsTheFirstPlaylist() async throws {
+        actor Maker {
+            private(set) var count = 0
+            func make(after delay: Duration) async throws -> Value {
+                count += 1
+                let id = "ID\(count)"
+                try await Task.sleep(for: delay)
+                return ["id": .string(id)]
+            }
+        }
+        let maker = Maker()
+        let creations = MusicCreations(patience: .milliseconds(100), defaults: defaults) { _, _ in nil }
+        let request = MusicCreations.Request(kind: "playlist", name: "Mix", folderID: nil)
+
+        // Music is slow to show it: the answer is pending, and the work goes on.
+        let first = try await creations.create(request) { try await maker.make(after: .milliseconds(400)) }
+        XCTAssertEqual(first.objectValue?["status"], "pending")
+        try await Task.sleep(for: .milliseconds(600))
+        let second = try await creations.create(request) { try await maker.make(after: .zero) }
+        XCTAssertEqual(second.objectValue?["id"], "ID1")
+        XCTAssertEqual(second.objectValue?["alreadyCreated"], true)
+        var count = await maker.count
+        XCTAssertEqual(count, 1)
+
+        // Another place, or asking for another: each makes one.
+        let inFolder = MusicCreations.Request(kind: "playlist", name: "Mix", folderID: "F")
+        _ = try await creations.create(inFolder) { try await maker.make(after: .zero) }
+        _ = try await creations.create(request, again: true) { try await maker.make(after: .zero) }
+        count = await maker.count
+        XCTAssertEqual(count, 3)
+    }
+
+    /// iMCP restarted after a create whose answer was lost, and the client asks again.
+    func testARepeatedCreateAfterARestartFindsTheFirstPlaylist() async throws {
+        let request = MusicCreations.Request(kind: "playlist", name: "Mix", folderID: "F")
+        let before = MusicCreations(patience: .milliseconds(20), defaults: defaults) { _, _ in nil }
+        _ = try await before.create(request) {
+            try await Task.sleep(for: .seconds(60))
+            return [:]
+        }
+        let made: @Sendable () async throws -> Value = {
+            XCTFail("A second playlist was made.")
+            return [:]
+        }
+        let unseen = MusicCreations(defaults: defaults) { _, _ in nil }
+        let waiting = try await unseen.create(request, make: made)
+        XCTAssertEqual(waiting.objectValue?["status"], "pending")
+        let seen = MusicCreations(defaults: defaults) { _, _ in "ID1" }
+        let found = try await seen.create(request, make: made)
+        XCTAssertEqual(found.objectValue?["id"], "ID1")
+        XCTAssertEqual(found.objectValue?["alreadyCreated"], true)
+        // It never showed up, so it can be made after all.
+        let later = try await unseen.create(request, now: Date() + 200) { ["id": "ID2"] }
+        XCTAssertEqual(later.objectValue?["id"], "ID2")
+    }
+
+    func testAFailedCreateCanBeTriedAgain() async throws {
+        let creations = MusicCreations(patience: .seconds(5), defaults: defaults) { _, _ in nil }
+        let request = MusicCreations.Request(kind: "folder", name: "Mix", folderID: nil)
+        do {
+            _ = try await creations.create(request) { throw MusicPlaylistWriteError.failed("no") }
+            XCTFail("The failure must reach the caller.")
+        } catch {}
+        try await Task.sleep(for: .milliseconds(50))
+        let value = try await creations.create(request) { ["id": "A"] }
+        XCTAssertNil(value.objectValue?["alreadyCreated"])
+    }
+
     func testTheScriptCompilesWhereMusicIsInstalled() throws {
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") != nil else {
             throw XCTSkip("Music isn't installed")
