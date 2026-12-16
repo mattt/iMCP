@@ -13,6 +13,8 @@ struct RemoteMailSettings: View {
         do {
             try operation()
             vaultMessage = message
+        } catch let failure as MailAccountVault.Failure {
+            vaultMessage = failure.localizedDescription
         } catch {
             vaultMessage =
                 "Could not access accounts for this trusted client. Check the protected Keychain and the selected client."
@@ -269,6 +271,6 @@ private struct RemoteSMTPForm: View {
             }
         }
         .padding(24)
-        .frame(width: 600)
+        .frame(width: 700)
     }
 }

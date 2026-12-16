@@ -6,7 +6,7 @@ import Security
 enum AutomaticMailError: LocalizedError, CustomStringConvertible, Equatable {
     case authenticationFailed, transportConfiguration, smtpRejected, connectionFailed, duplicateSender
     case missingAccount, remoteDenied, remoteExpired
-    case invalid, duplicate, limit, secret, quote, unknown
+    case invalid, duplicate, limit, quote, unknown
     var description: String {
         switch self {
         case .authenticationFailed:
@@ -27,7 +27,6 @@ enum AutomaticMailError: LocalizedError, CustomStringConvertible, Equatable {
             return "This request or message has already been attempted. Check with the recipient before retrying."
         case .limit:
             return "Delivery limit reached. Check the per-minute and rolling daily limits in mail_session_info."
-        case .secret: return "Unable to access saved SMTP accounts in the protected Keychain."
         case .quote: return "Could not safely reconstruct this conversation. Open it in Mail for manual review."
         case .unknown: return "SMTP did not confirm acceptance. Do not retry automatically. Check with the provider."
         }
@@ -369,6 +368,29 @@ final class RemoteMail: Sendable {
 /// route and its secret together, so editing defaults cannot redirect a login.
 /// Loading requires an already authorized client. A snapshot never grants access.
 enum MailAccountVault {
+    enum Failure: LocalizedError, Equatable {
+        case missingEntitlement, noSavedAccounts, unavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .missingEntitlement:
+                return "This build lacks the required Keychain entitlement. Use a properly signed build of iMCP."
+            case .noSavedAccounts:
+                return "No SMTP accounts are saved in Keychain on this Mac."
+            case .unavailable:
+                return "Could not access the protected Keychain. Try again when your Mac is unlocked."
+            }
+        }
+    }
+
+    static func check(_ status: OSStatus) throws {
+        switch status {
+        case errSecSuccess: return
+        case errSecMissingEntitlement: throw Failure.missingEntitlement
+        default: throw Failure.unavailable
+        }
+    }
+
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -385,11 +407,9 @@ enum MailAccountVault {
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            guard
-                SecItemUpdate(query as CFDictionary, [kSecValueData as String: bytes] as CFDictionary) == errSecSuccess
-            else { throw AutomaticMailError.secret }
-        } else if status != errSecSuccess {
-            throw AutomaticMailError.secret
+            try check(SecItemUpdate(query as CFDictionary, [kSecValueData as String: bytes] as CFDictionary))
+        } else {
+            try check(status)
         }
     }
 
@@ -397,14 +417,16 @@ enum MailAccountVault {
         var item = query
         item[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess, let data = result as? Data
-        else { throw AutomaticMailError.secret }
+        let status = SecItemCopyMatching(item as CFDictionary, &result)
+        if status == errSecItemNotFound { throw Failure.noSavedAccounts }
+        try check(status)
+        guard let data = result as? Data else { throw Failure.unavailable }
         return data
     }
 
     static func delete() throws {
         let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw AutomaticMailError.secret }
+        if status != errSecItemNotFound { try check(status) }
     }
 }
 

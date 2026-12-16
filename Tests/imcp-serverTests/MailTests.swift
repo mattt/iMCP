@@ -1,9 +1,20 @@
 import Foundation
 import Envelope
+import Security
 import SQLite3
 import XCTest
 
 final class MailTests: XCTestCase {
+    func testMailVaultDistinguishesSigningErrors() throws {
+        try MailAccountVault.check(errSecSuccess)
+        XCTAssertThrowsError(try MailAccountVault.check(errSecMissingEntitlement)) {
+            XCTAssertEqual($0 as? MailAccountVault.Failure, .missingEntitlement)
+        }
+        XCTAssertThrowsError(try MailAccountVault.check(errSecInteractionNotAllowed)) {
+            XCTAssertEqual($0 as? MailAccountVault.Failure, .unavailable)
+        }
+    }
+
     func testPackageErrorsPreserveToolGuidance() throws {
         XCTAssertThrowsError(try MailService.shared.mailboxID(from: "INBOX")) { error in
             let description = String(describing: MailToolError(underlying: error))
