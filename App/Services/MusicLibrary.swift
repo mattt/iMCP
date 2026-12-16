@@ -184,7 +184,9 @@ actor MusicCreations {
     init(
         patience: Duration = .seconds(20),
         defaults: UserDefaults = .standard,
-        find: @escaping @Sendable (Request, Date) async throws -> String? = MusicCreations.findInLibrary
+        find: @escaping @Sendable (Request, Date) async throws -> String? = {
+            try await MusicCreations.findInLibrary($0, since: $1)
+        }
     ) {
         self.patience = patience
         self.defaults = defaults
