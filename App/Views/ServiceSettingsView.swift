@@ -557,6 +557,10 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
             // A hidden picker sets the size, so that the row is as tall as the rows with one,
             // and the label takes the place of the picker's text and arrows,
             // so that "Read Only" lines up with the choices in other rows.
+            // SwiftUI doesn't expose where a pop-up button draws its title and arrows,
+            // so the lock's frame and the trailing inset match them by measurement.
+            // A disabled picker would line up by itself,
+            // but it would look like a calendar that is off and suggest a choice.
             Picker("", selection: .constant(0)) { Text("Read Only").tag(0) }
                 .labelsHidden()
                 .hidden()
