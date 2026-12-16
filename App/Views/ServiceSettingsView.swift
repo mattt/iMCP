@@ -502,42 +502,83 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
         }
     }
 
+    /// The width of the column between a calendar's title and its switch,
+    /// which holds the write-access picker or the "Read Only" label.
+    /// Every row reserves it, so that the switches line up at the trailing edge
+    /// and nothing moves when a calendar is turned on or off.
+    private static var writeAccessColumnWidth: CGFloat { 170 }
+
     private func calendarRow(_ calendar: CalendarAccount.Calendar) -> some View {
-        HStack {
-            Toggle(isOn: binding(for: calendar)) {
-                HStack(spacing: 6) {
-                    // A new calendar can have no color.
-                    // The dot's space stays, so that every title lines up.
-                    Circle()
-                        .fill(calendar.color.map { Color(cgColor: $0) } ?? .clear)
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text(calendar.title)
-                }
-            }
-            if !calendar.allowsContentModifications {
-                Text("Read Only")
-                    .foregroundStyle(.secondary)
-                    .help("The calendar provider doesn’t allow changes.")
-            } else if selection.isSelected(calendar.id) {
-                Picker(
-                    "Write access for \(calendar.title)",
-                    selection: Binding(
-                        get: { selection.writeAccess[calendar.id] },
-                        set: {
-                            selection.writeAccess[calendar.id] = $0
-                            store.selection = selection
-                        }
-                    )
-                ) {
-                    Text("Use Default").tag(nil as CalendarSelection.WriteAccess?)
-                    accessChoices
-                }
+        HStack(spacing: 6) {
+            // A new calendar can have no color.
+            // The dot's space stays, so that every title lines up.
+            Circle()
+                .fill(calendar.color.map { Color(cgColor: $0) } ?? .clear)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            // The switch carries the title for VoiceOver.
+            Text(calendar.title)
+                .accessibilityHidden(true)
+            Spacer(minLength: 12)
+            writeAccessColumn(for: calendar)
+                .frame(width: Self.writeAccessColumnWidth, alignment: .trailing)
+            Toggle(calendar.title, isOn: binding(for: calendar))
                 .labelsHidden()
-                .frame(width: 170)
-            }
+                .fixedSize()
+                .padding(.leading, 12)
         }
         .padding(.leading, Self.calendarIndent)
+    }
+
+    /// The write-access picker for a calendar that allows changes,
+    /// or a label for one that doesn't.
+    ///
+    /// The picker stays in place for a calendar that is off, but is disabled,
+    /// as System Settings does with a setting that depends on a switch.
+    @ViewBuilder
+    private func writeAccessColumn(for calendar: CalendarAccount.Calendar) -> some View {
+        if calendar.allowsContentModifications {
+            Picker(
+                "Write access for \(calendar.title)",
+                selection: Binding(
+                    get: { selection.writeAccess[calendar.id] },
+                    set: {
+                        selection.writeAccess[calendar.id] = $0
+                        store.selection = selection
+                    }
+                )
+            ) {
+                Text("Use Default").tag(nil as CalendarSelection.WriteAccess?)
+                accessChoices
+            }
+            .labelsHidden()
+            .disabled(!selection.isSelected(calendar.id))
+        } else {
+            // A hidden picker sets the size, so that the row is as tall as the rows with one,
+            // and the label takes the place of the picker's text and arrows,
+            // so that "Read Only" lines up with the choices in other rows.
+            Picker("", selection: .constant(0)) { Text("Read Only").tag(0) }
+                .labelsHidden()
+                .hidden()
+                .overlay(alignment: .trailing) {
+                    HStack(spacing: 12) {
+                        Text("Read Only")
+                        Image(systemName: "lock.fill")
+                            .imageScale(.small)
+                            .frame(width: 20)
+                    }
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    // The pop-up button's arrows are inset from its trailing edge.
+                    .padding(.trailing, 3.5)
+                }
+                // VoiceOver reads this as it reads the picker in other rows.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Write access for \(calendar.title)")
+                .accessibilityValue("Read only")
+                .accessibilityHint("The calendar provider doesn’t allow changes.")
+                .help("The calendar provider doesn’t allow changes.")
+        }
     }
 
     @ViewBuilder private var accessChoices: some View {
