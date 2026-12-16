@@ -532,6 +532,7 @@ extension MusicService {
                 "Apple Music is still adding \(waiting) catalog song\(waiting == 1 ? "" : "s") to this playlist, and a change made before they arrive can be lost. Try again once music_playlist_tracks shows them, or after a few minutes."
             )
         }
+        if changesTracks { try await MusicCloudLibrary.requireEditable(playlistID) }
         let result = try await runPlaylistScript(call)
         if changesTracks { await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID) }
         return result
