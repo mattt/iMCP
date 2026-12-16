@@ -476,7 +476,7 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
                 Text("Calendars")
             } footer: {
                 Text(
-                    "Choose what clients can change in each shared calendar. iMCP remembers events it creates on this Mac. Recurring events require access to all events."
+                    "Choose what clients can change in each shared calendar. iMCP remembers events it creates on this Mac. With “Created by iMCP”, clients can’t edit or delete recurring events. Those changes require “All Events”."
                 )
             }
 
@@ -515,7 +515,11 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
                     Text(calendar.title)
                 }
             }
-            if selection.isSelected(calendar.id) {
+            if !calendar.allowsContentModifications {
+                Text("Read Only")
+                    .foregroundStyle(.secondary)
+                    .help("The calendar provider doesn’t allow changes.")
+            } else if selection.isSelected(calendar.id) {
                 Picker(
                     "Write access for \(calendar.title)",
                     selection: Binding(

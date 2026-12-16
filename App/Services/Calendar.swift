@@ -1606,7 +1606,12 @@ final class CalendarService: Service {
                 CalendarAccount(
                     name: source,
                     calendars: calendars.sorted(byLocalizedName: \.title, tieBreaker: \.calendarIdentifier).map {
-                        CalendarAccount.Calendar(id: $0.calendarIdentifier, title: $0.title, color: $0.cgColor)
+                        CalendarAccount.Calendar(
+                            id: $0.calendarIdentifier,
+                            title: $0.title,
+                            color: $0.cgColor,
+                            allowsContentModifications: $0.allowsContentModifications
+                        )
                     }
                 )
             }
@@ -1692,6 +1697,7 @@ struct CalendarAccount {
         let title: String
         /// The calendar's color; a new calendar can have none.
         let color: CGColor?
+        var allowsContentModifications = true
 
         var selectionIdentifier: String { id }
         var selectionTitle: String { title }
