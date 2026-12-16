@@ -502,11 +502,35 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
         }
     }
 
-    /// The width of the column between a calendar's title and its switch,
+    /// Hidden pop-up buttons, one for each "Default (…)" label,
+    /// which together are as wide as the widest label a write-access picker can show.
+    /// Each other label is shorter than the "Default (…)" label that contains it.
+    ///
+    /// They set the width of the column between a calendar's title and its switch,
     /// which holds the write-access picker or the "Read Only" label.
-    /// Every row reserves it, so that the switches line up at the trailing edge
-    /// and nothing moves when a calendar is turned on or off.
-    private static var writeAccessColumnWidth: CGFloat { 170 }
+    /// Every row reserves that width, so that the switches line up at the trailing edge
+    /// and nothing moves when a calendar is turned on or off or the default changes.
+    /// A pop-up button in a form is as wide as its selected item,
+    /// so each one shows a different label.
+    private var writeAccessColumnSizer: some View {
+        ZStack {
+            ForEach(CalendarSelection.WriteAccess.allCases, id: \.self) { access in
+                Picker("", selection: .constant(access)) {
+                    Text(Self.defaultTitle(for: access)).tag(access)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
+    /// The title of the choice in a write-access picker that follows the default,
+    /// which names the value of the "Default write access" setting.
+    private static func defaultTitle(for access: CalendarSelection.WriteAccess) -> String {
+        "Default (\(access.title))"
+    }
 
     private func calendarRow(_ calendar: CalendarAccount.Calendar) -> some View {
         HStack(spacing: 6) {
@@ -520,8 +544,8 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
             Text(calendar.title)
                 .accessibilityHidden(true)
             Spacer(minLength: 12)
-            writeAccessColumn(for: calendar)
-                .frame(width: Self.writeAccessColumnWidth, alignment: .trailing)
+            writeAccessColumnSizer
+                .overlay(alignment: .trailing) { writeAccessColumn(for: calendar) }
             Toggle(calendar.title, isOn: binding(for: calendar))
                 .labelsHidden()
                 .fixedSize()
@@ -548,47 +572,43 @@ private struct CalendarSelectionSection<Model: SettingsModel>: View {
                     }
                 )
             ) {
-                Text("Use Default").tag(nil as CalendarSelection.WriteAccess?)
+                // Name the default's value, because its picker is below the list,
+                // often out of view. The title changes with that picker.
+                Text(Self.defaultTitle(for: selection.defaultWriteAccess))
+                    .tag(nil as CalendarSelection.WriteAccess?)
                 accessChoices
             }
             .labelsHidden()
             .disabled(!selection.isSelected(calendar.id))
         } else {
-            // A hidden picker sets the size, so that the row is as tall as the rows with one,
-            // and the label takes the place of the picker's text and arrows,
+            // The label takes the place of the picker's text and arrows,
             // so that "Read Only" lines up with the choices in other rows.
             // SwiftUI doesn't expose where a pop-up button draws its title and arrows,
             // so the lock's frame and the trailing inset match them by measurement.
             // A disabled picker would line up by itself,
             // but it would look like a calendar that is off and suggest a choice.
-            Picker("", selection: .constant(0)) { Text("Read Only").tag(0) }
-                .labelsHidden()
-                .hidden()
-                .overlay(alignment: .trailing) {
-                    HStack(spacing: 12) {
-                        Text("Read Only")
-                        Image(systemName: "lock.fill")
-                            .imageScale(.small)
-                            .frame(width: 20)
-                    }
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    // The pop-up button's arrows are inset from its trailing edge.
-                    .padding(.trailing, 3.5)
-                }
-                // VoiceOver reads this as it reads the picker in other rows.
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Write access for \(calendar.title)")
-                .accessibilityValue("Read only")
-                .accessibilityHint("The calendar provider doesn’t allow changes.")
-                .help("The calendar provider doesn’t allow changes.")
+            HStack(spacing: 12) {
+                Text(CalendarSelection.WriteAccess.readOnly.title)
+                Image(systemName: "lock.fill")
+                    .imageScale(.small)
+                    .frame(width: 20)
+            }
+            .foregroundStyle(.secondary)
+            // The pop-up button's arrows are inset from its trailing edge.
+            .padding(.trailing, 3.5)
+            // VoiceOver reads this as it reads the picker in other rows.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Write access for \(calendar.title)")
+            .accessibilityValue(CalendarSelection.WriteAccess.readOnly.title)
+            .accessibilityHint("The calendar provider doesn’t allow changes.")
+            .help("The calendar provider doesn’t allow changes.")
         }
     }
 
     @ViewBuilder private var accessChoices: some View {
-        Text("Read Only").tag(CalendarSelection.WriteAccess.readOnly)
-        Text("Created by iMCP").tag(CalendarSelection.WriteAccess.createdByIMCP)
-        Text("All Events").tag(CalendarSelection.WriteAccess.all)
+        ForEach(CalendarSelection.WriteAccess.allCases, id: \.self) { access in
+            Text(access.title).tag(access)
+        }
     }
 
     private func toggleExpanded(_ source: String) {
@@ -664,5 +684,16 @@ private struct AccountRow: View {
         .accessibilityValue(
             "\(selectedCount) of \(totalCount) selected, \(isExpanded ? "expanded" : "collapsed")"
         )
+    }
+}
+
+extension CalendarSelection.WriteAccess {
+    /// The choice's name in Settings.
+    fileprivate var title: String {
+        switch self {
+        case .readOnly: "Read Only"
+        case .createdByIMCP: "Created by iMCP"
+        case .all: "All Events"
+        }
     }
 }
