@@ -25,7 +25,7 @@ struct CalendarSelection: Codable, Equatable {
     private(set) var deselected: Set<String> = []
 
     /// Existing selections retain their previous access until the person limits changes.
-    enum WriteAccess: String, Codable {
+    enum WriteAccess: String, Codable, CaseIterable {
         case readOnly, createdByIMCP, all
     }
 
