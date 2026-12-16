@@ -165,7 +165,12 @@
             CalendarAccount(
                 name: "Other",
                 calendars: [
-                    .init(id: "fixture-birthdays", title: "Birthdays", color: .systemGray),
+                    .init(
+                        id: "fixture-birthdays",
+                        title: "Birthdays",
+                        color: .systemGray,
+                        allowsContentModifications: false
+                    ),
                     .init(id: "fixture-holidays", title: "US Holidays", color: .systemGreen),
                 ]
             ),
@@ -308,8 +313,18 @@
     }
 
     extension CalendarAccount.Calendar {
-        fileprivate init(id: String, title: String, color: NSColor) {
-            self.init(id: id, title: title, color: color.usingColorSpace(.sRGB)?.cgColor)
+        fileprivate init(
+            id: String,
+            title: String,
+            color: NSColor,
+            allowsContentModifications: Bool = true
+        ) {
+            self.init(
+                id: id,
+                title: title,
+                color: color.usingColorSpace(.sRGB)?.cgColor,
+                allowsContentModifications: allowsContentModifications
+            )
         }
     }
 #endif
