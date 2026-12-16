@@ -214,10 +214,12 @@
 
         var computedServiceConfigs: [ServiceConfig] {
             ServiceRegistry.configureServices(
+                alarmsEnabled: binding("alarms"),
                 calendarEnabled: binding("calendar"),
                 captureEnabled: binding("capture"),
                 contactsEnabled: binding("contacts"),
                 filesEnabled: binding("files"),
+                healthEnabled: binding("health"),
                 homeEnabled: binding("home"),
                 locationEnabled: binding("location"),
                 mapsEnabled: binding("maps"),
