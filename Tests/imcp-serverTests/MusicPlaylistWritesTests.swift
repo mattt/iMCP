@@ -139,10 +139,6 @@ final class MusicPlaylistWritesTests: XCTestCase {
             ]
         )
         XCTAssertThrowsError(try MusicPlaylistResults.changed(from: list([]), playlistID: "A", changedKey: "added"))
-        XCTAssertEqual(
-            try MusicPlaylistResults.created(from: list([text("ID"), text("Mix")])),
-            ["id": "ID", "name": "Mix", "trackCount": 0]
-        )
     }
 
     func testCatalogIDsAreNumericSongIDsWithoutRepeats() throws {
@@ -389,6 +385,68 @@ final class MusicPlaylistWritesTests: XCTestCase {
             try MusicCatalogAdd.replacement("111", in: ["catalog": [["catalogID": "111", "error": "No such song"]]])
         )
         XCTAssertThrowsError(try MusicCatalogAdd.replacement("111", in: ["added": []]))
+    }
+
+    /// The user's own playlist can be listed beside a shared copy with the same global ID or name.
+    func testAnEditableCloudCopyIsPreferred() {
+        func cloud(_ id: String, _ name: String, _ canEdit: Bool, _ global: String? = nil)
+            -> MusicCloudLibrary.CloudPlaylist
+        {
+            .init(id: id, name: name, dateAdded: nil, canEdit: canEdit, globalID: global)
+        }
+        func local(_ global: String?) -> MusicLibrarySnapshot.Playlist {
+            .init(id: "X", name: "Beats", kind: "user", parentID: nil, trackIDs: [], dateAdded: nil, globalID: global)
+        }
+        let shared = cloud("p.shared", "Beats", false, "pl.u-x")
+        let own = cloud("p.own", "Beats", true, "pl.u-x")
+        XCTAssertEqual(MusicCloudLibrary.match(local("pl.u-x"), in: [shared, own])?.id, "p.own")
+        XCTAssertEqual(MusicCloudLibrary.match(local(nil), in: [shared, own])?.id, "p.own")
+        XCTAssertEqual(MusicCloudLibrary.match(local("pl.u-x"), in: [shared])?.id, "p.shared")
+    }
+
+    func testFoldersAreCreatedAndMatchedInTheCloud() throws {
+        let body = try JSONSerialization.jsonObject(
+            with: MusicCloudLibrary.creationBody(name: "Mix", description: "D", parent: "p.folder")
+        )
+        let expected: [String: Any] = [
+            "attributes": ["name": "Mix", "description": "D"],
+            "relationships": ["parent": ["data": [["id": "p.folder", "type": "library-playlist-folders"]]]],
+        ]
+        XCTAssertEqual(body as? NSDictionary, expected as NSDictionary)
+        let top = try JSONSerialization.jsonObject(with: MusicCloudLibrary.creationBody(name: "Mix", parent: nil))
+        XCTAssertEqual(top as? NSDictionary, ["attributes": ["name": "Mix"]] as NSDictionary)
+
+        let page = Data(
+            """
+            {"data":[{"id":"p.1","type":"library-playlist-folders","attributes":{"name":"For Kaya","dateAdded":"2026-12-16T15:23:36Z"}},
+            {"id":"p.2","type":"library-playlist-folders","attributes":{"name":"For Kaya","dateAdded":"2025-01-01T00:00:00Z"}},
+            {"id":"p.3","type":"library-playlists","attributes":{"name":"For Kaya"}}]}
+            """.utf8
+        )
+        let folders = MusicCloudLibrary.parseFolders(page)
+        XCTAssertEqual(folders.map(\.id), ["p.1", "p.2"])
+        let local = MusicLibrarySnapshot.Playlist(
+            id: "X",
+            name: "For Kaya",
+            kind: "folder",
+            parentID: nil,
+            trackIDs: [],
+            dateAdded: ISO8601DateFormatter().date(from: "2026-12-16T15:24:00Z"),
+            globalID: nil
+        )
+        XCTAssertEqual(MusicCloudLibrary.match(local, in: folders)?.id, "p.1")
+    }
+
+    /// A song the playlist has, which Music didn't add again, is reported instead of staying pending.
+    func testASongAlreadyInThePlaylistIsNotPending() throws {
+        var song = MusicCatalogAdd.Song(catalogID: "111")
+        song.alreadyInPlaylist = true
+        XCTAssertFalse(song.isAwaited)
+        XCTAssertEqual(song.value(finished: true).objectValue?["status"], "alreadyInPlaylist")
+        let job = MusicCatalogAdd.Job(id: "abcd1234", playlistID: "P", songs: [song], startedAt: Date()).value()
+        XCTAssertEqual(job.objectValue?["pending"], 0)
+        XCTAssertEqual(job.objectValue?["alreadyInPlaylist"], 1)
+        XCTAssertThrowsError(try MusicCatalogAdd.replacement("111", in: job))
     }
 
     func testAReplacementMovesOnlyWhenItsSongIsTheOneNewEntry() {

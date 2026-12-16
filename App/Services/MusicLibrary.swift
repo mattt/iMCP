@@ -162,15 +162,38 @@ enum MusicCloudLibrary {
         let globalID: String?
     }
 
+    struct CloudFolder: Equatable {
+        let id: String
+        let name: String
+        let dateAdded: Date?
+    }
+
     /// Picks the cloud playlist that is the local playlist: by its global ID, then by a name that only one
-    /// has, then by the closest date added within ten minutes.
+    /// has, then by the closest date added within ten minutes. Apple Music can list a shared copy that can't be
+    /// edited beside the user's own, so one that can be edited comes first.
     static func match(_ playlist: MusicLibrarySnapshot.Playlist, in candidates: [CloudPlaylist]) -> CloudPlaylist? {
-        if let globalID = playlist.globalID, let found = candidates.first(where: { $0.globalID == globalID }) {
-            return found
+        if let globalID = playlist.globalID {
+            let same = candidates.filter { $0.globalID == globalID }
+            if let found = same.first(where: \.canEdit) ?? same.first { return found }
         }
-        let named = candidates.filter { $0.name == playlist.name }
+        var named = candidates.filter { $0.name == playlist.name }
+        if named.contains(where: \.canEdit) { named = named.filter(\.canEdit) }
         if named.count == 1 { return named[0] }
         guard let added = playlist.dateAdded else { return nil }
+        return
+            named
+            .compactMap { candidate in
+                candidate.dateAdded.map { (candidate, abs($0.timeIntervalSince(added))) }
+            }
+            .filter { $0.1 < 600 }
+            .min { $0.1 < $1.1 }?.0
+    }
+
+    /// Picks the cloud folder that is the local folder: by a name that only one has, then by date added.
+    static func match(_ folder: MusicLibrarySnapshot.Playlist, in candidates: [CloudFolder]) -> CloudFolder? {
+        let named = candidates.filter { $0.name == folder.name }
+        if named.count == 1 { return named[0] }
+        guard let added = folder.dateAdded else { return nil }
         return
             named
             .compactMap { candidate in
@@ -243,12 +266,74 @@ enum MusicCloudLibrary {
         return result
     }
 
-    /// The IDs of the folders in a page of library resources.
-    static func folderIDs(_ data: Data) -> [String] {
+    /// The folders in a page of library resources.
+    static func parseFolders(_ data: Data) -> [CloudFolder] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        let formatter = ISO8601DateFormatter()
         return (object["data"] as? [[String: Any]] ?? []).compactMap { item in
-            (item["type"] as? String) == "library-playlist-folders" ? item["id"] as? String : nil
+            guard (item["type"] as? String) == "library-playlist-folders", let id = item["id"] as? String else {
+                return nil
+            }
+            let attributes = item["attributes"] as? [String: Any]
+            return CloudFolder(
+                id: id,
+                name: attributes?["name"] as? String ?? "",
+                dateAdded: (attributes?["dateAdded"] as? String).flatMap { formatter.date(from: $0) }
+            )
         }
+    }
+
+    static func folderIDs(_ data: Data) -> [String] { parseFolders(data).map(\.id) }
+
+    /// Every playlist folder, the ones inside folders too.
+    static func allFolders() async throws -> [CloudFolder] {
+        var result: [CloudFolder] = []
+        var pending = ["p.playlistsroot"]
+        var visited = Set<String>()
+        while let folder = pending.popLast() {
+            guard visited.insert(folder).inserted else { continue }
+            var path: String? = "/v1/me/library/playlist-folders/\(folder)/children?limit=100"
+            while let next = path {
+                let data = try await request(next)
+                let found = parseFolders(data)
+                result += found
+                pending += found.map(\.id)
+                path = parsePlaylists(data).next
+            }
+        }
+        return result
+    }
+
+    /// The cloud ID of a library folder, or nil when Apple Music doesn't list it.
+    static func folderID(for folder: MusicLibrarySnapshot.Playlist) async throws -> String? {
+        if let id = await IDs.shared.id(for: folder.id) { return id }
+        guard let found = match(folder, in: try await allFolders()) else { return nil }
+        await IDs.shared.set(found.id, for: folder.id)
+        return found.id
+    }
+
+    /// The body that creates a playlist or a folder, at the top level or in the cloud folder `parent`.
+    static func creationBody(name: String, description: String = "", parent: String?) throws -> Data {
+        var attributes: [String: Any] = ["name": name]
+        if !description.isEmpty { attributes["description"] = description }
+        var body: [String: Any] = ["attributes": attributes]
+        if let parent {
+            body["relationships"] = ["parent": ["data": [["id": parent, "type": "library-playlist-folders"]]]]
+        }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// Creates a folder in the cloud library and returns its cloud ID. Music shows it some seconds later.
+    static func createFolder(name: String, parent: String?) async throws -> String {
+        let data = try await request(
+            "/v1/me/library/playlist-folders",
+            method: "POST",
+            body: try creationBody(name: name, parent: parent)
+        )
+        guard let id = parseFolders(data).first?.id else {
+            throw MusicPlaylistWriteError.failed("Apple Music didn't return the new folder's ID.")
+        }
+        return id
     }
 
     /// The cloud ID of a library playlist. A playlist made a moment ago reaches Apple Music after some
@@ -280,21 +365,16 @@ enum MusicCloudLibrary {
     }
 
     /// Creates an empty playlist in the cloud library and returns its cloud ID. Music shows it some seconds later.
-    static func createPlaylist(name: String, description: String) async throws -> String {
-        var attributes: [String: Any] = ["name": name]
-        if !description.isEmpty { attributes["description"] = description }
-        let body = try JSONSerialization.data(withJSONObject: ["attributes": attributes])
-        let data = try await request("/v1/me/library/playlists", method: "POST", body: body)
+    static func createPlaylist(name: String, description: String, parent: String?) async throws -> String {
+        let data = try await request(
+            "/v1/me/library/playlists",
+            method: "POST",
+            body: try creationBody(name: name, description: description, parent: parent)
+        )
         guard let id = parsePlaylists(data).playlists.first?.id else {
             throw MusicPlaylistWriteError.failed("Apple Music didn't return the new playlist's ID.")
         }
         return id
-    }
-
-    /// Whether Apple Music lists the playlist now, without waiting.
-    static func isInCloud(_ playlist: MusicLibrarySnapshot.Playlist) async -> Bool {
-        if await IDs.shared.id(for: playlist.id) != nil { return true }
-        return (try? await playlistID(for: playlist, wait: .zero)) != nil
     }
 
     /// The catalog IDs of the cloud copy of a library playlist's tracks, in order, leaving out tracks without one.

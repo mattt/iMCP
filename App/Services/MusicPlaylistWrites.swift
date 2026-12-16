@@ -291,18 +291,6 @@ enum MusicPlaylistScripts {
             end tell
         end createplaylist
 
-        on createfolder(folderName, parentID)
-            tell application id "com.apple.Music"
-                set newFolder to make new folder playlist with properties {name:folderName}
-                if parentID is not "" then
-                    set theParent to my findplaylist(parentID)
-                    my requirefolder(theParent)
-                    move newFolder to theParent
-                end if
-                return {(persistent ID of newFolder) as text, (name of newFolder) as text}
-            end tell
-        end createfolder
-
         on addtracks(playlistID, trackIDs, sourceIDs)
             tell application id "com.apple.Music"
                 set thePlaylist to my findplaylist(playlistID)
@@ -310,6 +298,7 @@ enum MusicPlaylistScripts {
                 set countBefore to count of tracks of thePlaylist
                 set addedIDs to {}
                 set missingIDs to {}
+                set presentIDs to {}
                 repeat with i from 1 to (count of trackIDs)
                     set theID to (item i of trackIDs) as text
                     set sourceID to (item i of sourceIDs) as text
@@ -321,11 +310,18 @@ enum MusicPlaylistScripts {
                     if (count of matchingTracks) is 0 then
                         set end of missingIDs to theID
                     else
+                        -- Music can drop a song that the playlist already has, without an error.
+                        set hadIt to (count of (every track of thePlaylist whose persistent ID is theID)) > 0
+                        set countNow to count of tracks of thePlaylist
                         duplicate (item 1 of matchingTracks) to thePlaylist
-                        set end of addedIDs to theID
+                        if hadIt and (count of tracks of thePlaylist) is countNow then
+                            set end of presentIDs to theID
+                        else
+                            set end of addedIDs to theID
+                        end if
                     end if
                 end repeat
-                return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist, addedIDs, missingIDs}
+                return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist, addedIDs, missingIDs, presentIDs}
             end tell
         end addtracks
 
@@ -435,8 +431,9 @@ enum MusicPlaylistScripts {
             tell application id "com.apple.Music"
                 set thePlaylist to my findplaylist(playlistID)
                 if (special kind of thePlaylist) is not folder then
-                    if (class of thePlaylist) is not user playlist or (special kind of thePlaylist) is not none then
-                        error "Only your own playlists and folders can be moved." number \(MusicPlaylistWrites.notEditableNumber)
+                    -- A playlist someone else made, added to the library, is a subscription playlist.
+                    if ((class of thePlaylist) is not user playlist and (class of thePlaylist) is not subscription playlist) or (special kind of thePlaylist) is not none then
+                        error "Music manages that playlist itself, so it can't be moved." number \(MusicPlaylistWrites.notEditableNumber)
                     end if
                 end if
                 set theFolder to my findplaylist(folderID)
@@ -468,11 +465,6 @@ enum MusicPlaylistScripts {
         .init("createplaylist", [.string(name), .string(description), .string(folderID)])
     }
 
-    static func createFolder(name: String, parentID: String = "") -> NSAppleScript.Subroutine {
-        .init("createfolder", [.string(name), .string(parentID)])
-    }
-
-    /// `sourceIDs` names, for each track, a playlist that holds it when it isn't in the library, or "".
     static func addTracks(playlistID: String, trackIDs: [String], sourceIDs: [String]? = nil)
         -> NSAppleScript.Subroutine
     {
@@ -556,10 +548,12 @@ enum MusicCatalogAdd {
         var addedToPlaylist = false
         var addedToLibrary = false
         var alreadyInLibrary = false
+        /// The playlist had the song, and Music didn't add a second copy.
+        var alreadyInPlaylist = false
         var error: String?
 
         /// Whether the song still has to appear in Music.
-        var isAwaited: Bool { trackID == nil && error == nil && !alreadyInLibrary }
+        var isAwaited: Bool { trackID == nil && error == nil && !alreadyInLibrary && !alreadyInPlaylist }
 
         func value(finished: Bool) -> Value {
             var object: [String: Value] = ["catalogID": .string(catalogID)]
@@ -581,6 +575,9 @@ enum MusicCatalogAdd {
                 object["status"] = "failed"
             } else if alreadyInLibrary {
                 object["status"] = "alreadyInLibrary"
+            } else if alreadyInPlaylist {
+                object["status"] = "alreadyInPlaylist"
+                object["note"] = "The playlist already has this song, and Music didn't add a second copy."
             } else if isAwaited {
                 object["status"] = "pending"
                 object["pending"] = true
@@ -603,6 +600,11 @@ enum MusicCatalogAdd {
         let jobID = object["jobID"]?.stringValue ?? song?["jobID"]?.stringValue
         if let problem = song?["error"]?.stringValue ?? object["error"]?.stringValue {
             throw MusicPlaylistWriteError.failed(problem)
+        }
+        if song?["status"] == "alreadyInPlaylist" {
+            throw MusicPlaylistWriteError.failed(
+                "The playlist already has that song, and Music didn't add a second copy. Nothing was replaced."
+            )
         }
         if let song { return (song, jobID) }
         guard jobID != nil else {
@@ -667,7 +669,10 @@ enum MusicCatalogAdd {
         var timing: [String: Double] = [:]
 
         func value(now: Date = Date()) -> Value {
-            let done = songs.filter { $0.addedToPlaylist || $0.addedToLibrary || $0.alreadyInLibrary }.count
+            let done = songs.filter {
+                $0.addedToPlaylist || $0.addedToLibrary || $0.alreadyInLibrary || $0.alreadyInPlaylist
+            }
+            .count
             let failed = songs.filter { $0.error != nil }.count
             var object: [String: Value] = [
                 "jobID": .string(id),
@@ -681,7 +686,7 @@ enum MusicCatalogAdd {
                 // library when they shouldn't have, and at the end the ones Music never showed.
                 "catalog": .array(
                     songs.filter {
-                        $0.error != nil || $0.shownCatalogID != nil
+                        $0.error != nil || $0.shownCatalogID != nil || $0.alreadyInPlaylist
                             || ($0.inLibraryBefore != nil && $0.inLibrary != nil && $0.inLibraryBefore != $0.inLibrary
                                 && playlistID != nil)
                             || (isFinished && $0.isAwaited)
@@ -692,6 +697,7 @@ enum MusicCatalogAdd {
             if let playlistID {
                 object["id"] = .string(playlistID)
                 object["addedToPlaylist"] = .int(songs.filter(\.addedToPlaylist).count)
+                object["alreadyInPlaylist"] = .int(songs.filter(\.alreadyInPlaylist).count)
             } else {
                 object["addedToLibrary"] = .int(songs.filter(\.addedToLibrary).count)
                 object["alreadyInLibrary"] = .int(songs.filter(\.alreadyInLibrary).count)
@@ -871,15 +877,6 @@ enum MusicPlaylistResults {
     private static func strings(of descriptor: NSAppleEventDescriptor) -> [String] {
         guard descriptor.descriptorType == typeAEList, descriptor.numberOfItems > 0 else { return [] }
         return (1 ... descriptor.numberOfItems).compactMap { descriptor.atIndex($0)?.stringValue }
-    }
-
-    /// The ID and name a create handler returns.
-    static func created(from descriptor: NSAppleEventDescriptor) throws -> Value {
-        guard descriptor.numberOfItems >= 2,
-            let id = descriptor.atIndex(1)?.stringValue,
-            let name = descriptor.atIndex(2)?.stringValue
-        else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
-        return ["id": .string(id), "name": .string(name), "trackCount": 0]
     }
 
     /// The answer of `addtracks` and `removetracks`: the playlist's name,

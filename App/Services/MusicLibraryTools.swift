@@ -183,7 +183,7 @@ extension MusicService {
         Tool(
             name: "music_folder_create",
             description:
-                "Create a playlist folder in the user's Music library, at the top level or inside another folder. Move playlists into it with music_playlist_move; rename it with music_playlist_update. \(writesNote)",
+                "Create a playlist folder in the user's Music library, at the top level or inside another folder. It is made through Apple Music, so it stays when the library syncs. Move playlists into it with music_playlist_move; rename it with music_playlist_update. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "name": .string(description: "The folder's name"),
@@ -203,18 +203,7 @@ extension MusicService {
                 throw MusicPlaylistWriteError.invalid("name is required")
             }
             let parentID = try Self.optionalID(arguments["parentID"], name: "parentID")
-            let result = try await self.runPlaylistScript(
-                MusicPlaylistScripts.createFolder(
-                    name: try MusicPlaylistWrites.validatedName(name),
-                    parentID: parentID ?? ""
-                )
-            )
-            var object = try MusicPlaylistResults.created(from: result).objectValue ?? [:]
-            object["kind"] = "folder"
-            object["parentID"] = parentID.map(Value.string) ?? .null
-            object["trackCount"] = nil
-            object["playlistCount"] = 0
-            return Value.object(object)
+            return try await self.createFolder(name: try MusicPlaylistWrites.validatedName(name), parentID: parentID)
         }
 
         Tool(
@@ -260,7 +249,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_move",
             description:
-                "Move playlists or folders into a folder. Music can't move a playlist out of a folder in place, so this tool doesn't do that. Each playlist gets its own result. \(writesNote)",
+                "Move playlists or folders into a folder, ones someone else made and the user added included. Music can't move a playlist out of a folder in place, so this tool doesn't do that. Each playlist gets its own result. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "ids": .array(
@@ -289,7 +278,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_add_tracks",
             description:
-                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A track already in the playlist is added again, but a catalog song sent in the last few minutes that Music hasn't shown yet isn't sent twice: it is reported as pending with notSentAgain. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
+                "Add tracks to a playlist that the user filled themselves. Adding to a playlist never adds a song to the library. trackIDs are tracks Music already has, in the library or only in playlists, from music_playlist_tracks or music_library_tracks; IDs Music doesn't have are reported in notFound. catalogIDs are Apple Music catalog songs from music_catalog_search: each is added to the playlist by its exact catalog ID, through Apple Music (this needs an Apple Music subscription with Sync Library on), in the order given, and stays out of the library unless it was already there. Each song's result has its status (added, pending or failed), trackID, and inLibrary; libraryChanged marks a song that Music put in the library anyway. Up to \(MusicCatalogAdd.inlineLimit) catalog songs are handled before the call answers, waiting up to \(Int(MusicCatalogAdd.inlineWait.components.seconds)) seconds for Music to show them. More (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job and answers at once with a jobID; call again with only jobID to read its status. A job is forgotten when iMCP restarts. The result has the playlist's trackCount. A song the playlist already has is added again when Music allows it, and reported as alreadyInPlaylist when it doesn't. A catalog song sent in the last few minutes that Music hasn't shown yet isn't sent twice: it is reported as pending with notSentAgain. Smart playlists, folders, and playlists that Music manages can't be changed. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's ID, from music_playlists_list"),
@@ -708,7 +697,15 @@ extension MusicService {
             playlistID: id,
             changesTracks: !trackIDs.isEmpty
         )
-        let changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
+        var changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
+        if let present = result.atIndex(6).map(MusicPlaylistResults.strings(ofList:)), !present.isEmpty,
+            var object = changed.objectValue
+        {
+            object["alreadyInPlaylist"] = .array(present.map(Value.string))
+            object["note"] =
+                "The playlist already has the songs in alreadyInPlaylist, and Music didn't add a second copy."
+            changed = .object(object)
+        }
         guard !catalogIDs.isEmpty else { return changed }
         try await authorizeCatalogAccess()
 
@@ -748,6 +745,7 @@ extension MusicService {
             if !trackIDs.isEmpty {
                 object["added"] = changed.objectValue?["added"]
                 object["notFound"] = changed.objectValue?["notFound"]
+                object["alreadyInPlaylist"] = changed.objectValue?["alreadyInPlaylist"]
             }
             if !notSentAgain.isEmpty { object["notSentAgain"] = .array(notSentAgain) }
             if waitsForSync {
@@ -806,6 +804,10 @@ extension MusicService {
 
             mark = clock.now
             let deadline = clock.now + wait
+            // Apple Music takes a song that the playlist already has and can then add nothing. Once the others
+            // are here, such a song gets a short while more, not the whole wait.
+            let present = Set(before.compactMap { snapshot.tracks[$0]?.catalogID })
+            var othersArrived: ContinuousClock.Instant?
             while true {
                 try await Task.sleep(for: .seconds(2))
                 snapshot = try await MusicLibraryIndex.read()
@@ -829,6 +831,20 @@ extension MusicService {
                     playlistID: playlistID
                 )
                 progress.timing["waitSeconds"] = mark.seconds
+                let awaited = progress.songs.filter(\.isAwaited)
+                if !awaited.isEmpty, awaited.allSatisfy({ present.contains($0.catalogID) }) {
+                    let since = othersArrived ?? clock.now
+                    othersArrived = since
+                    if final || clock.now - since > .seconds(20) {
+                        for index in progress.songs.indices where progress.songs[index].isAwaited {
+                            progress.songs[index].alreadyInPlaylist = true
+                        }
+                        await MusicCatalogAdd.InFlightSongs.shared.arrived(
+                            awaited.map(\.catalogID),
+                            playlistID: playlistID
+                        )
+                    }
+                }
                 await progress.save(after.count)
                 if final || !progress.songs.contains(where: \.isAwaited) { break }
             }
@@ -918,31 +934,37 @@ extension MusicService {
     func createPlaylist(name: String, description: String?, folderID: String?) async throws -> Value {
         var object: [String: Value] = ["name": .string(name), "trackCount": 0]
         if let description { object["description"] = .string(description) }
-        let before = Set(try await MusicLibraryIndex.read().playlists.map(\.id))
+        let snapshot = try await MusicLibraryIndex.read()
+        // Checked first, so a wrong folder doesn't leave a playlist at the top level.
+        let folder = try folderID.map { try Self.folder($0, in: snapshot) }
+        let before = Set(snapshot.playlists.map(\.id))
+        var notes: [String] = []
         var cloudID: String?
         do {
             try await authorizeCatalogAccess()
-            cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: description ?? "")
+            var parent: String?
+            if let folder { parent = try? await MusicCloudLibrary.folderID(for: folder) }
+            let text = description ?? ""
+            do {
+                cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: text, parent: parent)
+            } catch  where parent != nil {
+                // In the cloud at the top level beats made only on this Mac; it is moved into the folder below.
+                cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: text, parent: nil)
+            }
         } catch {
-            object["note"] = .string(
+            notes.append(
                 "Apple Music couldn't make the playlist (\(error.localizedDescription)), so Music made it locally. Catalog songs and reordering need it in the cloud library, which can take several minutes."
             )
         }
         var id: String?
         if let cloudID {
-            let deadline = ContinuousClock.now + .seconds(90)
-            while id == nil, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .seconds(2))
-                id = try await MusicLibraryIndex.read().playlists.first {
-                    !before.contains($0.id) && $0.kind == "user" && $0.name == name
-                }?.id
-            }
-            guard let id else {
+            guard let shown = try await waitForNew(kind: "user", name: name, before: before) else {
                 throw MusicPlaylistWriteError.failed(
                     "Apple Music made the playlist \"\(name)\" (cloud ID \(cloudID)), but Music hasn't shown it yet. Look for it with music_playlists_list in a minute rather than creating it again."
                 )
             }
-            await MusicCloudLibrary.IDs.shared.set(cloudID, for: id)
+            id = shown
+            await MusicCloudLibrary.IDs.shared.set(cloudID, for: shown)
             object["cloudID"] = .string(cloudID)
         } else {
             let result = try await runPlaylistScript(
@@ -953,10 +975,99 @@ extension MusicService {
         guard let id else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
         object["id"] = .string(id)
         if let folderID {
-            _ = try await runPlaylistScript(MusicPlaylistScripts.moveIntoFolder(playlistID: id, folderID: folderID))
-            object["parentID"] = .string(folderID)
+            // The playlist exists by now, so a folder that didn't take is reported, not thrown: an error would
+            // make the caller create it again.
+            do {
+                try await putInFolder(id, folderID: folderID)
+                object["parentID"] = .string(folderID)
+            } catch {
+                object["parentID"] = .null
+                notes.append(
+                    "The playlist was made, but it is at the top level: \(error.localizedDescription) Move it with music_playlist_move rather than creating it again."
+                )
+            }
         }
+        if !notes.isEmpty { object["note"] = .string(notes.joined(separator: " ")) }
         return .object(object)
+    }
+
+    func createFolder(name: String, parentID: String?) async throws -> Value {
+        let snapshot = try await MusicLibraryIndex.read()
+        let parentFolder = try parentID.map { try Self.folder($0, in: snapshot) }
+        var object: [String: Value] = [
+            "name": .string(name), "kind": "folder", "playlistCount": 0,
+            "parentID": parentID.map(Value.string) ?? .null,
+        ]
+        // Music resets a folder that the cloud library doesn't have, so it is made there, as playlists are.
+        let cloudID: String
+        do {
+            try await authorizeCatalogAccess()
+            var parent: String?
+            if let parentFolder {
+                parent = try await MusicCloudLibrary.folderID(for: parentFolder)
+                guard parent != nil else {
+                    throw MusicPlaylistWriteError.failed("Apple Music doesn't list the parent folder yet.")
+                }
+            }
+            cloudID = try await MusicCloudLibrary.createFolder(name: name, parent: parent)
+        } catch {
+            throw MusicPlaylistWriteError.failed(
+                "Apple Music couldn't make the folder (\(error.localizedDescription)). Nothing was created. A folder made only on this Mac can disappear when the library syncs, so iMCP doesn't make one."
+            )
+        }
+        let before = Set(snapshot.playlists.map(\.id))
+        guard let id = try await waitForNew(kind: "folder", name: name, before: before) else {
+            throw MusicPlaylistWriteError.failed(
+                "Apple Music made the folder \"\(name)\" (cloud ID \(cloudID)), but Music hasn't shown it yet. Look for it with music_folders_list in a minute rather than creating it again."
+            )
+        }
+        await MusicCloudLibrary.IDs.shared.set(cloudID, for: id)
+        object["id"] = .string(id)
+        object["cloudID"] = .string(cloudID)
+        return .object(object)
+    }
+
+    private static func folder(_ id: String, in snapshot: MusicLibrarySnapshot) throws
+        -> MusicLibrarySnapshot.Playlist
+    {
+        guard let folder = snapshot.playlist(id), folder.kind == "folder" else {
+            throw MusicPlaylistWriteError.invalid(
+                "\(id) isn't a folder in Music, so nothing was created; see music_folders_list"
+            )
+        }
+        return folder
+    }
+
+    /// Waits for Music to show what Apple Music just made. Music only brings it down from iCloud while it's open.
+    private func waitForNew(kind: String, name: String, before: Set<String>) async throws -> String? {
+        let deadline = ContinuousClock.now + .seconds(90)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .seconds(2))
+            let found = try await MusicLibraryIndex.read().playlists.first {
+                !before.contains($0.id) && $0.kind == kind && $0.name == name
+            }
+            if let found { return found.id }
+        }
+        return nil
+    }
+
+    /// Makes sure a playlist or folder is in a folder: it may be there already, or arrive there with the next sync.
+    private func putInFolder(_ id: String, folderID: String) async throws {
+        for attempt in 0 ..< 5 {
+            if try await MusicLibraryIndex.read().playlist(id)?.parentID == folderID { return }
+            if attempt < 4 { try await Task.sleep(for: .seconds(2)) }
+        }
+        try await moveByScript(id, to: folderID)
+    }
+
+    /// Moves a playlist or folder into a folder, and checks that Music did it.
+    private func moveByScript(_ id: String, to folderID: String) async throws {
+        let result = try await runPlaylistScript(
+            MusicPlaylistScripts.moveIntoFolder(playlistID: id, folderID: folderID)
+        )
+        guard result.atIndex(3)?.stringValue?.caseInsensitiveCompare(folderID) == .orderedSame else {
+            throw MusicPlaylistWriteError.failed("Music didn't put it in the folder.")
+        }
     }
 
     /// Music resets a playlist that the cloud library doesn't have yet, undoing an order rebuilt in it.
@@ -964,9 +1075,16 @@ extension MusicService {
         guard let playlist = try await MusicLibraryIndex.read().playlist(id) else {
             throw MusicPlaylistWriteError.noSuchPlaylist(id)
         }
-        guard await MusicCloudLibrary.isInCloud(playlist) else {
+        // Apple Music gives a global ID only to a playlist it has.
+        if playlist.globalID != nil { return }
+        do {
+            _ = try await MusicCloudLibrary.playlistID(for: playlist, wait: .zero)
+        } catch MusicPlaylistWriteError.notEditable {
+            // Apple Music has it, which is what matters here. Music's own script decides whether it can change.
+            return
+        } catch {
             throw MusicPlaylistWriteError.failed(
-                "\"\(playlist.name)\" isn't in the cloud library yet, and Music would undo a reorder there when it syncs. Try again in a few minutes; playlists made with music_playlist_create are in the cloud at once."
+                "Music would undo a change to \"\(playlist.name)\" when it syncs, so nothing was changed. \(error.localizedDescription)"
             )
         }
     }
@@ -1225,6 +1343,10 @@ extension MusicService {
                     )
                     return
                 }
+                if job.songs.contains(where: { $0.catalogID == catalogID && $0.alreadyInPlaylist }) {
+                    log.notice("Music playlist \(id, privacy: .public) already has the replacement song; left it")
+                    return
+                }
                 if job.isFinished { break }
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -1301,9 +1423,7 @@ extension MusicService {
                 object["error"] = "A folder can't go inside itself."
             } else {
                 do {
-                    _ = try await runPlaylistScript(
-                        MusicPlaylistScripts.moveIntoFolder(playlistID: id, folderID: folderID)
-                    )
+                    try await moveByScript(id, to: folderID)
                     object["status"] = "moved"
                     object["parentID"] = .string(folderID)
                 } catch {
