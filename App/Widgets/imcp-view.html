@@ -31,6 +31,7 @@ body {
   color: var(--label);
 }
 .card { position: relative; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 18px; }
+.slim { padding: 6px 2px; font-size: 12.5px; color: var(--text2); }
 .empty { padding: 18px; font-size: 13px; color: var(--text2); text-align: center; }
 .more {
   display: block; width: 100%; margin: 0; padding: 10px 0 12px; font: inherit; font-size: 13px; font-weight: 600;
@@ -279,7 +280,6 @@ body {
   .note .foot { padding: 10px 18px 14px; }
   .note .title { font-size: 23px; }
 }
-:root[data-hidden], :root[data-hidden] body { display: none; height: 0; }
 .wx .minutes { display: flex; align-items: flex-end; gap: 1px; height: 56px; padding-top: 6px; }
 .wx .minutes .bar { flex: 1; min-height: 2px; border-radius: 1px; background: rgba(255,255,255,.85); }
 .wx .mticks { display: flex; justify-content: space-between; font-size: 11px; opacity: .75; padding-top: 4px; }
@@ -978,7 +978,7 @@ body {
   const DONE = /^(ok|success|succeeded|sent|created|updated|deleted|moved|saved|done|completed|applied|added|removed|trashed|archived|scheduled|queued|opened|closed|played|paused|renamed|copied|written)$/i;
   function renderAuto(data) {
     const card = el("article", "card mac auto");
-    if (typeof data === "string" || typeof data === "number") { card.append(el("div", "plain", String(data))); return card; }
+    if (typeof data === "string" || typeof data === "number") { card.append(el("div", "plain", String(data).trim() || "No output.")); return card; }
     const items = listOf(data);
     if (items) {
       const title = data && !Array.isArray(data) && scalarText(data.name || data.title) || "";
@@ -1648,9 +1648,8 @@ body {
 
   function show(kind, data) {
     root.textContent = "";
-    // A result that gets no card, for a host that still has the tools from before cards were limited.
-    if (kind === "none") { document.documentElement.dataset.hidden = ""; return; }
-    delete document.documentElement.dataset.hidden;
+    // Cards are off for this tool, but the host opened a frame from an older tool list and can't take it back.
+    if (kind === "none") { root.append(el("div", "slim", "The result is in the conversation.")); return; }
     let node = null;
     try { node = data != null ? (RENDERERS[kind] || renderAuto)(data) : null; } catch (_) { node = null; }
     if (!node && data != null) { try { node = renderAuto(data); } catch (_) { node = null; } }
@@ -1675,9 +1674,8 @@ body {
   function reportSize() {
     if (!ready) return;
     const rect = document.documentElement.getBoundingClientRect();
-    const hidden = document.documentElement.hasAttribute("data-hidden");
-    const width = Math.ceil(rect.width) || (hidden ? Math.ceil(window.innerWidth) || 1 : 0), height = hidden ? 0 : Math.ceil(rect.height);
-    if (!(width > 0 && (height > 0 || hidden))) return;
+    const width = Math.ceil(rect.width), height = Math.ceil(rect.height);
+    if (!(width > 0 && height > 0)) return;
     const size = width + "x" + height;
     if (size === lastSize) return;
     lastSize = size;

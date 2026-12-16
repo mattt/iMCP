@@ -88,42 +88,27 @@ enum AppWidget: String, CaseIterable, Sendable {
         }
     }
 
-    /// Which results get a card.
+    /// Which tools get a card. A client opens a card's frame from the tool list, before the call runs,
+    /// so the choice is per tool: no setting can depend on how a call went.
     enum CardMode: String, CaseIterable {
-        /// No result gets one.
+        /// No tool gets one.
         case none
-        /// Every result the view can draw.
+        /// Every tool whose result the view can draw.
         case every
-        /// Only changes, such as a new reminder or an updated event. Lookups, which a model often makes for
-        /// itself while it researches, come back as text alone.
+        /// Only tools that make changes, such as a new reminder or an updated event. Lookups, which a model
+        /// often makes for itself while it researches, come back as text alone.
         case changes
-        /// Only a change that left something for the person to do, because all or part of it failed.
-        case actionNeeded
     }
 
     /// The setting that holds the `CardMode`.
     static let cardModeKey = "resultCardsMode"
 
     static func cardMode(in defaults: UserDefaults = .standard) -> CardMode {
-        defaults.string(forKey: cardModeKey).flatMap(CardMode.init) ?? .actionNeeded
+        defaults.string(forKey: cardModeKey).flatMap(CardMode.init) ?? .none
     }
 
-    /// Whether a change left something for the person to do: all or part of it failed.
-    static func needsAction(_ result: Value) -> Bool {
-        guard let object = result.objectValue else { return false }
-        if object["actionStatus"]?.stringValue == "FailedActionStatus" { return true }
-        if ["failed", "partial"].contains(object["status"]?.stringValue ?? "") { return true }
-        if let failed = object["failed"] {
-            if let list = failed.arrayValue { return !list.isEmpty }
-            return failed.intValue.map { $0 > 0 } ?? (failed.stringValue != nil)
-        }
-        return ["items", "results"].contains { key in
-            object[key]?.arrayValue?.contains { $0.objectValue?["status"]?.stringValue == "failed" } == true
-        }
-    }
-
-    /// The kind of a result that gets no card. The view draws nothing for it,
-    /// for a client that still has the tool list from before the setting changed.
+    /// The kind of a result of a tool that gets no card, for a client that still has the tool list from before
+    /// the setting changed. It can't take back the frame it opened, so the view says where the result is.
     static let hiddenKind = "none"
 
     /// Whether clients get a card for `tool`'s results. Unless every result gets one,
@@ -144,13 +129,10 @@ enum AppWidget: String, CaseIterable, Sendable {
     static func resultMeta(
         for tool: Tool,
         viewData: [String: Value] = [:],
-        needsAction: Bool = false,
         defaults: UserDefaults = .standard
     ) -> Metadata? {
         guard let kind = kind(forTool: tool.name) else { return nil }
-        guard showsCard(for: tool, defaults: defaults),
-            needsAction || cardMode(in: defaults) != .actionNeeded
-        else {
+        guard showsCard(for: tool, defaults: defaults) else {
             return Metadata(additionalFields: [viewKey: .string(hiddenKind)])
         }
         var fields: [String: Value] = [viewKey: .string(kind)]

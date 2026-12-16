@@ -72,7 +72,7 @@ final class AppWidgetTests: XCTestCase {
         XCTAssertTrue(AppWidget.showsCard(for: create, defaults: defaults))
         XCTAssertNotNil(AppWidget.toolMeta(for: create, defaults: defaults)["ui"])
         XCTAssertEqual(
-            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
+            AppWidget.resultMeta(for: create, defaults: defaults)?.fields[AppWidget.viewKey],
             "reminders"
         )
 
@@ -88,30 +88,27 @@ final class AppWidgetTests: XCTestCase {
         }
     }
 
-    func testByDefaultOnlyAFailedOrPartlyFailedChangeGetsACard() {
-        defaults.removeObject(forKey: AppWidget.cardModeKey)
-        let create = tool("reminders_create", readOnly: false)
-        XCTAssertEqual(AppWidget.cardMode(in: defaults), .actionNeeded)
-        XCTAssertEqual(
-            AppWidget.resultMeta(for: create, defaults: defaults)?.fields[AppWidget.viewKey],
-            .string(AppWidget.hiddenKind)
-        )
-        XCTAssertEqual(
-            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
-            "reminders"
-        )
-        XCTAssertFalse(AppWidget.needsAction(["failed": []]))
-        XCTAssertTrue(AppWidget.needsAction(["items": [["status": "ok"], ["status": "failed"]]]))
+    /// A frame that opens is never left blank, whatever the call returned.
+    func testEveryToolListedWithACardHasItsResultDrawn() {
+        for mode in [AppWidget.CardMode.changes, .every] {
+            defaults.set(mode.rawValue, forKey: AppWidget.cardModeKey)
+            for tool in [tool("reminders_create", readOnly: false), tool("reminders_fetch", readOnly: true)]
+            where AppWidget.toolMeta(for: tool, defaults: defaults)["ui"] != nil {
+                XCTAssertEqual(
+                    AppWidget.resultMeta(for: tool, defaults: defaults)?.fields[AppWidget.viewKey],
+                    "reminders",
+                    "\(mode) \(tool.name)"
+                )
+            }
+        }
     }
 
-    func testNoCardsDrawsNoneEvenForAFailedChange() {
-        defaults.set(AppWidget.CardMode.none.rawValue, forKey: AppWidget.cardModeKey)
+    func testByDefaultNoToolGetsACard() {
+        defaults.removeObject(forKey: AppWidget.cardModeKey)
+        XCTAssertEqual(AppWidget.cardMode(in: defaults), .none)
         let create = tool("reminders_create", readOnly: false)
         XCTAssertFalse(AppWidget.showsCard(for: create, defaults: defaults))
-        XCTAssertEqual(
-            AppWidget.resultMeta(for: create, needsAction: true, defaults: defaults)?.fields[AppWidget.viewKey],
-            .string(AppWidget.hiddenKind)
-        )
+        XCTAssertEqual(AppWidget.toolMeta(for: create, defaults: defaults), [:])
     }
 
     func testWidgetIsFoundAtEarlierAddresses() {

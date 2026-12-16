@@ -1509,8 +1509,7 @@ actor ServerNetworkManager {
                                 _meta: service.tools.first(where: { $0.name == params.name }).flatMap {
                                     AppWidget.resultMeta(
                                         for: $0,
-                                        viewData: viewData.data,
-                                        needsAction: AppWidget.needsAction(value)
+                                        viewData: viewData.data
                                     )
                                 }
                             )
