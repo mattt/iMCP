@@ -442,6 +442,29 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(MusicCloudLibrary.match(local, in: other, sharesName: true))
     }
 
+    /// Music loses the first change it sends to iCloud over a connection that died while idle.
+    func testAnEditAfterAPauseWakesICloudFirst() async {
+        let edits = MusicCloudEdits()
+        let start = ContinuousClock.now
+        let first = await edits.mayHaveLostConnection(now: start)
+        XCTAssertTrue(first)
+        await edits.edited(at: start)
+        let soon = await edits.mayHaveLostConnection(now: start + .seconds(30))
+        XCTAssertFalse(soon)
+        let later = await edits.mayHaveLostConnection(now: start + .seconds(120))
+        XCTAssertTrue(later)
+
+        XCTAssertEqual(MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.deletePlaylist(playlistID: "A")), "A")
+        XCTAssertEqual(
+            MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.moveIntoFolder(playlistID: "A", folderID: "B")),
+            "A"
+        )
+        XCTAssertNil(MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.trackIDs(playlistID: "A")))
+        XCTAssertNil(
+            MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.createPlaylist(name: "A", description: ""))
+        )
+    }
+
     /// A song the playlist has, which Music didn't add again, is reported instead of staying pending.
     func testASongAlreadyInThePlaylistIsNotPending() throws {
         var song = MusicCatalogAdd.Song(catalogID: "111")

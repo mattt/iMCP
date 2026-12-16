@@ -487,7 +487,19 @@ extension MusicService {
     }
 
     func runPlaylistScript(_ call: NSAppleScript.Subroutine) async throws -> NSAppleEventDescriptor {
-        try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
+        guard let target = MusicPlaylistScripts.wakeTarget(of: call) else {
+            return try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
+        }
+        if await MusicCloudEdits.shared.mayHaveLostConnection() {
+            // The change itself reports what is wrong with the playlist, if anything is.
+            _ = try? await executeAppleScript(
+                MusicPlaylistScripts.source,
+                calling: MusicPlaylistScripts.wakeCloud(playlistID: target)
+            )
+        }
+        let result = try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
+        await MusicCloudEdits.shared.edited()
+        return result
     }
 
     /// Runs a script that changes which tracks a playlist holds, and notes when, so that catalog songs sent to the
@@ -942,18 +954,23 @@ extension MusicService {
         var cloudID: String?
         var parent: String?
         if let folder { parent = try await cloudFolderID(folder, in: snapshot) }
+        var canUseAppleMusic = false
         do {
             try await authorizeCatalogAccess()
-            let text = description ?? ""
-            do {
-                cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: text, parent: parent)
-            } catch  where parent != nil {
-                // In the cloud at the top level beats made only on this Mac; it is moved into the folder below.
-                cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: text, parent: nil)
-            }
+            canUseAppleMusic = true
+            cloudID = try await MusicCloudLibrary.createPlaylist(
+                name: name,
+                description: description ?? "",
+                parent: parent
+            )
+        } catch  where canUseAppleMusic {
+            // The answer can be lost after the playlist was made, so making another one here could leave two.
+            throw MusicPlaylistWriteError.failed(
+                "Apple Music didn't confirm the new playlist (\(error.localizedDescription)). Look for \"\(name)\" with music_playlists_list in a minute, and create it again only if it isn't there."
+            )
         } catch {
             notes.append(
-                "Apple Music couldn't make the playlist (\(error.localizedDescription)), so Music made it locally. Catalog songs and reordering need it in the cloud library, which can take several minutes."
+                "Apple Music isn't available (\(error.localizedDescription)), so Music made the playlist on this Mac. Catalog songs and reordering need it in the cloud library."
             )
         }
         var id: String?

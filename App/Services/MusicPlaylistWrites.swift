@@ -423,9 +423,30 @@ enum MusicPlaylistScripts {
                 set folderFlag to ((special kind of thePlaylist) is folder)
                 set theCount to 0
                 if not folderFlag then set theCount to count of tracks of thePlaylist
-                return {(name of thePlaylist) as text, (description of thePlaylist) as text, theCount}
+                set theText to description of thePlaylist
+                if theText is missing value then set theText to ""
+                return {(name of thePlaylist) as text, theText as text, theCount}
             end tell
         end updateplaylist
+
+        -- Makes a change that iCloud gets and takes it back, so that it is the one lost if the connection died.
+        on wakecloud(playlistID)
+            tell application id "com.apple.Music"
+                set thePlaylist to my findplaylist(playlistID)
+                if (special kind of thePlaylist) is folder then
+                    set theName to (name of thePlaylist) as text
+                    set name of thePlaylist to theName & " "
+                    delay 2
+                    set name of thePlaylist to theName
+                else if (class of thePlaylist) is user playlist and (special kind of thePlaylist) is none and not (smart of thePlaylist) then
+                    set theText to description of thePlaylist
+                    if theText is missing value then set theText to ""
+                    set description of thePlaylist to theText & " "
+                    delay 2
+                    set description of thePlaylist to theText
+                end if
+            end tell
+        end wakecloud
 
         on moveintofolder(playlistID, folderID)
             tell application id "com.apple.Music"
@@ -514,6 +535,21 @@ enum MusicPlaylistScripts {
 
     static func moveIntoFolder(playlistID: String, folderID: String) -> NSAppleScript.Subroutine {
         .init("moveintofolder", [.string(playlistID), .string(folderID)])
+    }
+
+    static func wakeCloud(playlistID: String) -> NSAppleScript.Subroutine {
+        .init("wakecloud", [.string(playlistID)])
+    }
+
+    /// The playlist or folder to wake iCloud with before a call that changes it, or nil for a call that changes
+    /// nothing, or that has no playlist to begin with.
+    static func wakeTarget(of call: NSAppleScript.Subroutine) -> String? {
+        let changes = [
+            "addtracks", "removetracks", "rebuild", "deletepositions", "updateplaylist", "moveintofolder",
+            "deleteplaylist",
+        ]
+        guard changes.contains(call.name), case .string(let id)? = call.parameters.first else { return nil }
+        return id
     }
 
     static func deletePlaylist(playlistID: String) -> NSAppleScript.Subroutine {

@@ -144,6 +144,25 @@ enum MusicLibraryIndex {
     }
 }
 
+/// When iMCP last had Music change the cloud library.
+///
+/// Music keeps one connection to iCloud for its changes. After a minute or two without use it can be dead, and
+/// Music then loses the first change it sends and doesn't send it again: a deleted playlist stays in iCloud and
+/// comes back, and a new folder exists only on this Mac.
+actor MusicCloudEdits {
+    static let shared = MusicCloudEdits()
+    /// Connections were still good after 73 idle seconds and lost after 130.
+    static let idleLimit: Duration = .seconds(45)
+    private var last: ContinuousClock.Instant?
+
+    func mayHaveLostConnection(now: ContinuousClock.Instant = .now) -> Bool {
+        guard let last else { return true }
+        return last.duration(to: now) > Self.idleLimit
+    }
+
+    func edited(at time: ContinuousClock.Instant = .now) { last = time }
+}
+
 /// The Apple Music API calls on the user's cloud library.
 enum MusicCloudLibrary {
     /// Library playlist IDs (`p.…`) by persistent ID, for this run of the app.
@@ -235,6 +254,12 @@ enum MusicCloudLibrary {
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if method != "GET" {
+            // A connection that sat idle can be dead without either end knowing, on a phone's hotspot for one.
+            // The system sends a GET again on a new connection, but not a change, which is lost. So a GET goes first.
+            let check = URLRequest(url: URL(string: "https://api.music.apple.com/v1/me/storefront")!)
+            _ = try? await MusicDataRequest(urlRequest: check).response()
         }
         return try await MusicDataRequest(urlRequest: request).response().data
     }
