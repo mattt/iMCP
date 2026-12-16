@@ -103,12 +103,14 @@ final class AppWidgetTests: XCTestCase {
         }
     }
 
-    func testByDefaultNoToolGetsACard() {
+    func testByDefaultOnlyResultsThePersonAskedToSeeGetACard() {
         defaults.removeObject(forKey: AppWidget.cardModeKey)
-        XCTAssertEqual(AppWidget.cardMode(in: defaults), .none)
-        let create = tool("reminders_create", readOnly: false)
-        XCTAssertFalse(AppWidget.showsCard(for: create, defaults: defaults))
-        XCTAssertEqual(AppWidget.toolMeta(for: create, defaults: defaults), [:])
+        XCTAssertTrue(AppWidget.showsCard(for: tool("reminders_today", readOnly: true), defaults: defaults))
+        XCTAssertFalse(AppWidget.showsCard(for: tool("reminders_create", readOnly: false), defaults: defaults))
+        XCTAssertFalse(AppWidget.showsCard(for: tool("notes_read", readOnly: true), defaults: defaults))
+        for name in AppWidget.askedToSee {
+            XCTAssertFalse([nil, "auto"].contains(AppWidget.kind(forTool: name)), name)
+        }
     }
 
     func testWidgetIsFoundAtEarlierAddresses() {

@@ -93,6 +93,8 @@ enum AppWidget: String, CaseIterable, Sendable {
     enum CardMode: String, CaseIterable {
         /// No tool gets one.
         case none
+        /// Only the lookups in ``askedToSee``. Routine changes come back as text and don't fill the chat.
+        case asked
         /// Every tool whose result the view can draw.
         case every
         /// Only tools that make changes, such as a new reminder or an updated event. Lookups, which a model
@@ -104,8 +106,16 @@ enum AppWidget: String, CaseIterable, Sendable {
     static let cardModeKey = "resultCardsMode"
 
     static func cardMode(in defaults: UserDefaults = .standard) -> CardMode {
-        defaults.string(forKey: cardModeKey).flatMap(CardMode.init) ?? .none
+        defaults.string(forKey: cardModeKey).flatMap(CardMode.init) ?? .asked
     }
+
+    /// Lookups whose result is the answer the person asked for, such as what is due today. Lookups that a model
+    /// mostly makes for itself on the way to something else (IDs, searches, reading notes or mail) stay out.
+    static let askedToSee: Set<String> = [
+        "reminders_today", "reminders_overdue", "reminders_upcoming", "reminders_fetch", "events_fetch",
+        "weather_current", "weather_daily", "weather_hourly", "weather_minute", "music_now_playing",
+        "maps_search", "maps_directions", "maps_eta",
+    ]
 
     /// The kind of a result of a tool that gets no card, for a client that still has the tool list from before
     /// the setting changed. It can't take back the frame it opened, so the view says where the result is.
@@ -114,9 +124,13 @@ enum AppWidget: String, CaseIterable, Sendable {
     /// Whether clients get a card for `tool`'s results. Unless every result gets one,
     /// a tool gets one when it makes changes and has a view of its own; the generic view (`auto`) doesn't count.
     static func showsCard(for tool: Tool, defaults: UserDefaults = .standard) -> Bool {
-        guard cardMode(in: defaults) != .none, let kind = kind(forTool: tool.name) else { return false }
-        guard cardMode(in: defaults) != .every else { return true }
-        return tool.isWrite && kind != "auto"
+        guard let kind = kind(forTool: tool.name) else { return false }
+        switch cardMode(in: defaults) {
+        case .none: return false
+        case .asked: return askedToSee.contains(tool.name)
+        case .every: return true
+        case .changes: return tool.isWrite && kind != "auto"
+        }
     }
 
     /// The view's `_meta` for `tool` in `tools/list`, or none for a tool whose results get no card.

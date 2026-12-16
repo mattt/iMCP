@@ -229,7 +229,7 @@ enum SettingsPane: Hashable, RawRepresentable {
 
 struct GeneralSettingsView<Model: SettingsModel>: View {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
-    @AppStorage(AppWidget.cardModeKey) private var cardMode = AppWidget.CardMode.none
+    @AppStorage(AppWidget.cardModeKey) private var cardMode = AppWidget.CardMode.asked
     let model: Model
     var isMenuBarExtraInserted: Bool
     @State private var launchAtLogin: Bool
@@ -271,12 +271,17 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
             Section {
                 Picker(selection: $cardMode) {
                     Text("No Cards").tag(AppWidget.CardMode.none)
+                    Text("Results I Asked to See").tag(AppWidget.CardMode.asked)
                     Text("Every Result").tag(AppWidget.CardMode.every)
                     Text("Changes Only").tag(AppWidget.CardMode.changes)
                 } label: {
                     Text("Show Cards For")
                     switch cardMode {
                     case .none: Text("Every result comes back as text.")
+                    case .asked:
+                        Text(
+                            "Today's reminders, events, weather, directions and similar lookups get a card. Routine changes come back as text."
+                        )
                     case .every: Text("Every result iMCP can draw gets a card in apps that show them.")
                     case .changes: Text("New and changed items get a card. Lookups come back as text.")
                     }
