@@ -435,6 +435,11 @@ final class MusicPlaylistWritesTests: XCTestCase {
             globalID: nil
         )
         XCTAssertEqual(MusicCloudLibrary.match(local, in: folders)?.id, "p.1")
+
+        // Beside a folder of the same name, one that Apple Music doesn't have must not pass for the other.
+        let other = [folders[1]]
+        XCTAssertEqual(MusicCloudLibrary.match(local, in: other)?.id, "p.2")
+        XCTAssertNil(MusicCloudLibrary.match(local, in: other, sharesName: true))
     }
 
     /// A song the playlist has, which Music didn't add again, is reported instead of staying pending.

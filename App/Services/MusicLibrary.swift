@@ -190,9 +190,14 @@ enum MusicCloudLibrary {
     }
 
     /// Picks the cloud folder that is the local folder: by a name that only one has, then by date added.
-    static func match(_ folder: MusicLibrarySnapshot.Playlist, in candidates: [CloudFolder]) -> CloudFolder? {
+    /// `sharesName` says that another local folder has the same name, so the name alone settles nothing.
+    static func match(
+        _ folder: MusicLibrarySnapshot.Playlist,
+        in candidates: [CloudFolder],
+        sharesName: Bool = false
+    ) -> CloudFolder? {
         let named = candidates.filter { $0.name == folder.name }
-        if named.count == 1 { return named[0] }
+        if named.count == 1, !sharesName { return named[0] }
         guard let added = folder.dateAdded else { return nil }
         return
             named
@@ -305,9 +310,9 @@ enum MusicCloudLibrary {
     }
 
     /// The cloud ID of a library folder, or nil when Apple Music doesn't list it.
-    static func folderID(for folder: MusicLibrarySnapshot.Playlist) async throws -> String? {
+    static func folderID(for folder: MusicLibrarySnapshot.Playlist, sharesName: Bool) async throws -> String? {
         if let id = await IDs.shared.id(for: folder.id) { return id }
-        guard let found = match(folder, in: try await allFolders()) else { return nil }
+        guard let found = match(folder, in: try await allFolders(), sharesName: sharesName) else { return nil }
         await IDs.shared.set(found.id, for: folder.id)
         return found.id
     }

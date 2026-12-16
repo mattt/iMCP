@@ -940,10 +940,10 @@ extension MusicService {
         let before = Set(snapshot.playlists.map(\.id))
         var notes: [String] = []
         var cloudID: String?
+        var parent: String?
+        if let folder { parent = try await cloudFolderID(folder, in: snapshot) }
         do {
             try await authorizeCatalogAccess()
-            var parent: String?
-            if let folder { parent = try? await MusicCloudLibrary.folderID(for: folder) }
             let text = description ?? ""
             do {
                 cloudID = try await MusicCloudLibrary.createPlaylist(name: name, description: text, parent: parent)
@@ -1004,9 +1004,9 @@ extension MusicService {
             try await authorizeCatalogAccess()
             var parent: String?
             if let parentFolder {
-                parent = try await MusicCloudLibrary.folderID(for: parentFolder)
+                parent = try await cloudFolderID(parentFolder, in: snapshot)
                 guard parent != nil else {
-                    throw MusicPlaylistWriteError.failed("Apple Music doesn't list the parent folder yet.")
+                    throw MusicPlaylistWriteError.failed("Apple Music couldn't be asked about the parent folder.")
                 }
             }
             cloudID = try await MusicCloudLibrary.createFolder(name: name, parent: parent)
@@ -1036,6 +1036,31 @@ extension MusicService {
             )
         }
         return folder
+    }
+
+    /// The folder's ID in Apple Music, or nil when Apple Music can't be asked, such as without a subscription.
+    ///
+    /// Throws when Apple Music answers and doesn't have the folder. Music takes everything out of such a folder
+    /// at its next sync, within a minute, so a move into it would look done and then be undone.
+    private func cloudFolderID(
+        _ folder: MusicLibrarySnapshot.Playlist,
+        in snapshot: MusicLibrarySnapshot
+    ) async throws -> String? {
+        let sharesName = snapshot.playlists.count { $0.kind == "folder" && $0.name == folder.name } > 1
+        let id: String?
+        do {
+            try await authorizeCatalogAccess()
+            id = try await MusicCloudLibrary.folderID(for: folder, sharesName: sharesName)
+        } catch {
+            log.notice("Couldn't look up a folder in Apple Music: \(error.localizedDescription)")
+            return nil
+        }
+        guard let id else {
+            throw MusicPlaylistWriteError.failed(
+                "The folder \"\(folder.name)\" exists only on this Mac, not in Apple Music, so Music would empty it at the next sync. Nothing was changed. Make a new folder with music_folder_create and use that one."
+            )
+        }
+        return id
     }
 
     /// Waits for Music to show what Apple Music just made. Music only brings it down from iCloud while it's open.
@@ -1394,9 +1419,10 @@ extension MusicService {
 
     func movePlaylists(_ ids: [String], to folderID: String) async throws -> Value {
         let snapshot = try await MusicLibraryIndex.read()
-        if snapshot.playlist(folderID)?.kind != "folder" {
+        guard let folder = snapshot.playlist(folderID), folder.kind == "folder" else {
             throw MusicPlaylistWriteError.invalid("folderID \(folderID) isn't a folder; see music_folders_list")
         }
+        _ = try await cloudFolderID(folder, in: snapshot)
         func ancestors(of id: String) -> [String] {
             var result: [String] = []
             var next = snapshot.playlist(id)?.parentID
