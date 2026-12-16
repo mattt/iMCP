@@ -594,6 +594,25 @@ enum MusicCatalogAdd {
         }
     }
 
+    /// The song that a one-song add reports, and the job still adding it, if any. A job's answer leaves out songs
+    /// on their way, so one that says nothing about the song means it is pending.
+    static func replacement(_ catalogID: String, in answer: Value) throws -> (song: [String: Value], jobID: String?) {
+        let object = answer.objectValue ?? [:]
+        let song = object["catalog"]?.arrayValue?.compactMap(\.objectValue)
+            .first { $0["catalogID"]?.stringValue == catalogID }
+        let jobID = object["jobID"]?.stringValue ?? song?["jobID"]?.stringValue
+        if let problem = song?["error"]?.stringValue ?? object["error"]?.stringValue {
+            throw MusicPlaylistWriteError.failed(problem)
+        }
+        if let song { return (song, jobID) }
+        guard jobID != nil else {
+            throw MusicPlaylistWriteError.failed(
+                "Music didn't say whether the new song was added. Nothing was replaced."
+            )
+        }
+        return (["catalogID": .string(catalogID), "status": "pending", "pending": true], jobID)
+    }
+
     /// The new entries of a playlist, in order: what `after` holds beyond `before`.
     static func newEntries(before: [String], after: [String]) -> [String] {
         if after.count >= before.count, Array(after.prefix(before.count)) == before {

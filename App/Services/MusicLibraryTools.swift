@@ -505,7 +505,12 @@ extension MusicService {
     /// playlist through Apple Music wait for the change to reach iCloud. Music syncs script edits up and Apple Music
     /// adds down; when one of each reaches the same playlist within the sync window, one of them is lost (#84).
     /// So an edit is refused while catalog songs sent to the playlist are still on their way.
-    func runPlaylistEdit(_ call: NSAppleScript.Subroutine, playlistID: String) async throws -> NSAppleEventDescriptor {
+    /// With `changesTracks` false the script only checks the playlist, so it isn't an edit to wait for.
+    func runPlaylistEdit(
+        _ call: NSAppleScript.Subroutine,
+        playlistID: String,
+        changesTracks: Bool = true
+    ) async throws -> NSAppleEventDescriptor {
         let waiting = await MusicCatalogAdd.InFlightSongs.shared.pendingCount(playlistID: playlistID)
         guard waiting == 0 else {
             throw MusicPlaylistWriteError.failed(
@@ -513,7 +518,7 @@ extension MusicService {
             )
         }
         let result = try await runPlaylistScript(call)
-        await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID)
+        if changesTracks { await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID) }
         return result
     }
 
@@ -700,7 +705,8 @@ extension MusicService {
         // This also refuses a playlist that is missing or can't be changed before any catalog song is sent.
         let result = try await runPlaylistEdit(
             MusicPlaylistScripts.addTracks(playlistID: id, trackIDs: trackIDs, sourceIDs: sources),
-            playlistID: id
+            playlistID: id,
+            changesTracks: !trackIDs.isEmpty
         )
         let changed = try MusicPlaylistResults.changed(from: result, playlistID: id, changedKey: "added")
         guard !catalogIDs.isEmpty else { return changed }
@@ -1126,14 +1132,18 @@ extension MusicService {
             added["trackID"] = .string(newTrackID)
         } else if let catalogID {
             let answer = try await addToPlaylist(id, trackIDs: [], catalogIDs: [catalogID], background: false)
-            guard let song = answer.objectValue?["catalog"]?.arrayValue?.first?.objectValue else {
-                throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer: \(answer)")
-            }
+            let (song, jobID) = try MusicCatalogAdd.replacement(catalogID, in: answer)
             guard song["trackID"] != nil else {
                 // Apple Music took the song, but Music hasn't shown it. Finish the swap when it arrives, so it
                 // doesn't stay at the end next to the old track.
                 Task.detached(priority: .userInitiated) {
-                    await self.finishReplacement(id, position: position, before: current.ids, catalogID: catalogID)
+                    await self.finishReplacement(
+                        id,
+                        position: position,
+                        before: current.ids,
+                        catalogID: catalogID,
+                        jobID: jobID
+                    )
                 }
                 return [
                     "id": .string(id), "position": .int(position), "status": "pending",
@@ -1199,7 +1209,26 @@ extension MusicService {
     /// Waits for a replacement song that Music showed late, then moves it into place. Only an entry that is the
     /// requested catalog song counts, and only while Music's writes are still allowed: if the playlist changes in
     /// some other way, or another song arrives, the old track stays.
-    private func finishReplacement(_ id: String, position: Int, before: [String], catalogID: String) async {
+    private func finishReplacement(
+        _ id: String,
+        position: Int,
+        before: [String],
+        catalogID: String,
+        jobID: String?
+    ) async {
+        // The job that sends the song can first wait minutes for iCloud, so the time to arrive starts after it.
+        if let jobID {
+            while let job = await MusicCatalogAdd.Jobs.shared.job(jobID) {
+                if let problem = job.failure ?? job.songs.first(where: { $0.catalogID == catalogID })?.error {
+                    log.notice(
+                        "The song for a replacement in \(id, privacy: .public) wasn't added: \(problem, privacy: .public)"
+                    )
+                    return
+                }
+                if job.isFinished { break }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         let clock = ContinuousClock()
         let deadline = clock.now + MusicCatalogAdd.jobWait
         while clock.now < deadline {
@@ -1223,6 +1252,8 @@ extension MusicService {
                 return
             }
             do {
+                // The song is here, so it no longer holds back edits to the playlist, this one included.
+                await MusicCatalogAdd.InFlightSongs.shared.arrived([catalogID], playlistID: id)
                 let (_, confirmed) = try await moveNewEntry(id, position: position, before: before, withNew: now)
                 log.notice(
                     "Finished a pending replacement in \(id, privacy: .public): \(confirmed ? "confirmed" : "unconfirmed")"

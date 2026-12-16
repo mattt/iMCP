@@ -368,6 +368,29 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertEqual(value.objectValue?["jobID"], "abcd1234")
     }
 
+    /// A job's answer lists no song on its way, which used to end the replacement with an error.
+    func testAReplacementWaitsForASongThatARunningJobAdds() throws {
+        let job = MusicCatalogAdd.Job(
+            id: "abcd1234",
+            playlistID: "P",
+            songs: [.init(catalogID: "111")],
+            startedAt: Date()
+        )
+        let waiting = try MusicCatalogAdd.replacement("111", in: job.value())
+        XCTAssertNil(waiting.song["trackID"])
+        XCTAssertEqual(waiting.song["status"], "pending")
+        XCTAssertEqual(waiting.jobID, "abcd1234")
+
+        let added = try MusicCatalogAdd.replacement("111", in: ["catalog": [["catalogID": "111", "trackID": "T"]]])
+        XCTAssertEqual(added.song["trackID"], "T")
+        XCTAssertNil(added.jobID)
+
+        XCTAssertThrowsError(
+            try MusicCatalogAdd.replacement("111", in: ["catalog": [["catalogID": "111", "error": "No such song"]]])
+        )
+        XCTAssertThrowsError(try MusicCatalogAdd.replacement("111", in: ["added": []]))
+    }
+
     func testAReplacementMovesOnlyWhenItsSongIsTheOneNewEntry() {
         let before = ["A", "B", "C"]
         XCTAssertTrue(MusicService.newEntryArrived(before: before, after: ["A", "B", "C", "N"]))
