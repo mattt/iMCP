@@ -309,7 +309,7 @@
             CalendarSelectionStore(defaults: defaults)
         }
 
-        var initiallyExpandedCalendarAccounts: Set<String> { ["iCloud"] }
+        var initiallyExpandedCalendarAccounts: Set<String> { ["Other", "work@example.com"] }
     }
 
     extension CalendarAccount.Calendar {
