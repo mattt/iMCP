@@ -13,12 +13,11 @@ struct CalendarChange {
     /// An attendee or the organizer of an event.
     struct Person: Equatable {
         var name: String?
-        /// The participant's address, which is usually a `mailto:` URL.
+        /// Usually a `mailto:` URL.
         var url: URL
         var isCurrentUser = false
     }
 
-    /// An event before or after the change.
     struct Event {
         var title: String?
         var start: Date?
@@ -40,7 +39,6 @@ struct CalendarChange {
     var edited: Event?
     /// How many alarms replace the event's alarms, or `nil` when the change leaves them alone.
     var newAlarmCount: Int?
-    /// The addresses that the new alarms send email to.
     var newAlarmAddresses: [String] = []
     var span: EKSpan = .thisEvent
     /// The people in the later occurrences that the change also reaches.
@@ -85,7 +83,6 @@ struct CalendarChange {
         )
     }
 
-    /// A line for each property that the change sets to a different value.
     private func edits(to edited: Event) -> [OutboundConfirmationRequest.Detail] {
         var edits: [OutboundConfirmationRequest.Detail] = []
         if edited.title != original.title {
@@ -126,7 +123,6 @@ struct CalendarChange {
         return prefix + Self.list(addresses, maxLength: 600 - prefix.count)
     }
 
-    /// Returns a line that shows `placeholder` when `value` has no visible text.
     private static func detail(
         _ label: String,
         _ value: String?,
@@ -150,7 +146,7 @@ struct CalendarChange {
     }
 }
 
-/// An event that can be one of a series, as the search for the people in the series sees it.
+/// What the search for the people in a series reads from an `EKEvent`, so that tests can use their own events.
 protocol CalendarOccurrence {
     var eventIdentifier: String! { get }
     var startDate: Date! { get }
@@ -205,8 +201,6 @@ extension CalendarChange {
 
 extension OutboundConfirming {
     /// Runs `perform` after the person approves `change`, or right away when its event involves no one else.
-    ///
-    /// Call it as the last step before saving or removing the event, after anything that could fail on its own.
     func approve<T>(_ change: CalendarChange, then perform: () async throws -> T) async throws -> T {
         guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
             return try await perform()

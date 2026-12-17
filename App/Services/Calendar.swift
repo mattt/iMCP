@@ -20,7 +20,6 @@ final class CalendarService: Service {
 
     private let createdEvents = CreatedEvents()
 
-    /// Asks the person before a change to an event that involves other people.
     private let confirmer: any OutboundConfirming
 
     init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
@@ -1660,8 +1659,7 @@ final class CalendarService: Service {
         return calendarSelectionStore.selection.isSelected(calendar.calendarIdentifier)
     }
 
-    /// Describes deleting `event`, with the people in later occurrences when `span` includes them.
-    /// An update sets what the event becomes.
+    /// The result describes deleting `event`, until an update sets what the event becomes.
     private func change(
         to event: EKEvent,
         ofEventWithIdentifier identifier: String,
