@@ -378,16 +378,18 @@ private actor Counter {
 }
 
 /// Sends JSON-RPC requests and collects the responses by ID.
-private final class RawClient {
+///
+/// The Home helper tests use it over a network connection.
+final class RawClient {
     private struct StreamEnded: Error {}
 
-    private let transport: InMemoryTransport
+    private let transport: any Transport
     private var messages: AsyncThrowingStream<Data, Error>.AsyncIterator
     private var responses: [String: [String: Any]] = [:]
     /// The methods of the notifications received so far, in order.
     private(set) var notifications: [String] = []
 
-    init(transport: InMemoryTransport) async throws {
+    init(transport: any Transport) async throws {
         self.transport = transport
         try await transport.connect()
         self.messages = await transport.receive().makeAsyncIterator()
