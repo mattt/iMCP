@@ -96,7 +96,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/photos.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Photos</strong></td>
-    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out.</td>
+    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. With "Allow tools that make changes" on, save an image or a video to the library.</td>
   </tr>
   <tr>
     <th width="48">
@@ -1010,6 +1010,20 @@ is refused and not written through.
   between shared folders, and never replaces one that is there.
 - `files_trash` moves a file or folder to the Trash.
   iMCP never deletes anything for good.
+
+The Photos tool `photos_save` saves an image or a video
+that a client sends as base64 `data`,
+or that it reads from a shared folder as `path`,
+with the same rules for paths.
+`data` can be up to 7 MB after decoding,
+because `imcp-server` takes messages of up to 10 MB
+and base64 makes data about a third larger,
+so a larger file must come from a shared folder.
+Both need the Photos service's **Allow tools that make changes** setting,
+which is off by default.
+Only `path` needs the Files service on,
+and it doesn't need the Files service's **Allow tools that make changes** setting,
+because it doesn't change the file.
 
 ### Notes Database Access
 
