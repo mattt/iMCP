@@ -241,6 +241,37 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(try lines(CalendarChange(original: same, edited: same)).last, "Changes: None")
     }
 
+    func testNewAlarmsShowWhereTheySendEmail() throws {
+        func alarms(_ count: Int, _ addresses: [String]) throws -> String? {
+            let event = event([ana])
+            return try lines(
+                CalendarChange(original: event, edited: event, newAlarmCount: count, newAlarmAddresses: addresses)
+            ).last
+        }
+        XCTAssertEqual(try alarms(1, ["ben@example.com"]), "New Alarms: 1, sending email to ben@example.com")
+        XCTAssertEqual(
+            try alarms(4, ["ben@example.com", "", "a\nb@example.com", "ben@example.com"]),
+            "New Alarms: 4, sending email to ben@example.com, a b@example.com"
+        )
+
+        let long = (10 ..< 20).map { "\($0)" + String(repeating: "x", count: 240) + "@example.com" }
+        XCTAssertEqual(
+            try alarms(10, long),
+            "New Alarms: 10, sending email to \(long[0]), \(long[1]), and 8 more"
+        )
+    }
+
+    func testAnAlarmAddressAloneDoesNotAsk() {
+        let event = event([me])
+        let change = CalendarChange(
+            original: event,
+            edited: event,
+            newAlarmCount: 1,
+            newAlarmAddresses: ["ben@example.com"]
+        )
+        XCTAssertNil(change.confirmationRequest(clientName: nil))
+    }
+
     func testARecurringEventShowsHowFarTheChangeReaches() throws {
         var event = event([ana])
         XCTAssertFalse(try lines(CalendarChange(original: event)).contains { $0.hasPrefix("Applies To") })

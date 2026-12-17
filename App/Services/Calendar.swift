@@ -1300,6 +1300,7 @@ final class CalendarService: Service {
 
             change.edited = .init(event)
             change.newAlarmCount = newAlarms?.count ?? (clearAlarms ? 0 : nil)
+            change.newAlarmAddresses = newAlarms?.compactMap(\.emailAddress) ?? []
             try await self.confirmer.approve(change) {
                 try store.save(event, span: span)
             }

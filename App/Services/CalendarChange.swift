@@ -41,6 +41,8 @@ struct CalendarChange {
     var edited: Event?
     /// How many alarms replace the event's alarms, or `nil` when the change leaves them alone.
     var newAlarmCount: Int?
+    /// The addresses that the new alarms send email to.
+    var newAlarmAddresses: [String] = []
     var span: EKSpan = .thisEvent
     /// The people in the later occurrences that the change also reaches.
     var laterPeople: [Person] = []
@@ -106,13 +108,23 @@ struct CalendarChange {
             edits.append(Self.detail("New Availability", edited.availability?.capitalized))
         }
         if let newAlarmCount {
-            edits.append(Self.detail("New Alarms", newAlarmCount == 0 ? nil : "\(newAlarmCount)"))
+            edits.append(Self.detail("New Alarms", newAlarmCount == 0 ? nil : alarms(count: newAlarmCount)))
         }
         // The notes go last because their text is in the box below the details.
         if edited.notes != original.notes {
             edits.append(Self.detail("New Notes", edited.notes?.isEmpty == false ? "Shown below" : nil))
         }
         return edits
+    }
+
+    private func alarms(count: Int) -> String {
+        let addresses =
+            newAlarmAddresses
+            .map { OutboundConfirmationRequest.sanitized($0, maxLength: .max) }
+            .reduce(into: [String]()) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        guard !addresses.isEmpty else { return "\(count)" }
+        let prefix = "\(count), sending email to "
+        return prefix + Self.list(addresses, maxLength: 600 - prefix.count)
     }
 
     /// Returns a line that shows `placeholder` when `value` has no visible text.
@@ -125,13 +137,13 @@ struct CalendarChange {
         return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
     }
 
-    /// Lists the first entries that fit whole in the 600 characters of a detail, and counts the rest,
-    /// so that shortening the line can't hide an address or how many there are.
-    private static func list(_ entries: [String]) -> String {
+    /// Lists the first entries that fit whole, and counts the rest,
+    /// so that the 600 characters of a detail can't cut off an address or hide how many there are.
+    private static func list(_ entries: [String], maxLength: Int = 600) -> String {
         for count in stride(from: min(entries.count, 5), to: 0, by: -1) {
             let shown = entries.prefix(count).joined(separator: ", ")
             let line = entries.count > count ? "\(shown), and \(entries.count - count) more" : shown
-            if line.count <= 600 { return line }
+            if line.count <= maxLength { return line }
         }
         return "\(entries.count) with an address too long to show"
     }
