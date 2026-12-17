@@ -207,11 +207,14 @@ final class MusicService: Service {
                 Add Apple Music catalog items to the user's Music library. \
                 Pass the id and type of each item as music_catalog_search returns them; \
                 songs, albums, playlists, and music videos can be added. \
-                Returns one result for each item, in order, with status added, alreadyInLibrary, failed, or notSent, \
+                Returns one result for each item, in order, with status added, alreadyInLibrary, failed, unconfirmed, or notSent, \
                 and the item's title and artist when Apple Music returns them. \
+                added means Apple Music accepted the request; the item can take a moment to appear in the library. \
+                failed means Apple Music refused the item or the request was never sent, so nothing was added. \
+                unconfirmed means the request was sent but no answer came back, such as after a timeout, \
+                so the item may or may not have been added; calling again is safe. \
                 notSent means the call stopped before sending the item, \
                 because it was cancelled or "Allow tools that make changes" was turned off. \
-                added means Apple Music accepted the request; the item can take a moment to appear in the library. \
                 Adding an item that is already in the library changes nothing. \
                 Needs an Apple Music subscription with Sync Library on. \
                 Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
@@ -1105,12 +1108,18 @@ private let maximumLibraryAddItems = 50
 /// The result of adding one catalog item with `music_library_add`.
 struct MusicLibraryAddResult: Encodable, Equatable {
     enum Status: String, Encodable {
-        /// Apple Music accepted the request to add the item.
+        /// Apple Music accepted the request to add the item with a 2xx status, such as 202.
         case added
         /// The item was in the library before the call, so nothing changed.
         case alreadyInLibrary
-        /// The item wasn't added; `error` says why.
+        /// The item wasn't added, because Apple Music refused it or the request was never sent;
+        /// `error` says why.
         case failed
+        /// The request was sent, or may have been, but no answer came back,
+        /// such as after a timeout or a lost connection,
+        /// so Apple Music may or may not have added the item; `error` says what happened.
+        /// Adding an item twice changes nothing, so sending it again is safe.
+        case unconfirmed
         /// The call stopped before it sent this item,
         /// because the call was cancelled or "Allow tools that make changes" was turned off;
         /// `error` says which. Nothing was added, and sending the item again is safe.
@@ -1358,15 +1367,52 @@ extension MusicService {
         return message + ". Nothing was added."
     }
 
-    private static func libraryAddErrorMessage(_ error: any Error) -> String {
+    /// The result of an add request that answered with `status`.
+    static func libraryAddOutcome(httpStatus status: Int) -> (MusicLibraryAddResult.Status, error: String?) {
+        if (200 ..< 300).contains(status) {
+            return (.added, nil)
+        }
+        return (.failed, libraryAddErrorMessage(status: status, title: "", detail: ""))
+    }
+
+    /// The `URLError` codes that mean the request never reached Apple Music.
+    private static let unsentURLErrorCodes: Set<URLError.Code> = [
+        .badURL, .unsupportedURL, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+        .notConnectedToInternet, .internationalRoamingOff, .callIsActive, .dataNotAllowed,
+        .appTransportSecurityRequiresSecureConnection, .secureConnectionFailed,
+        .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+        .serverCertificateNotYetValid, .clientCertificateRejected, .clientCertificateRequired,
+    ]
+
+    /// The result of an add request that threw `error`.
+    ///
+    /// An error that shows that Apple Music refused the item,
+    /// or that the request was never sent, is `failed`.
+    /// MusicKit gets its tokens before it sends a request,
+    /// so a token error means that nothing was sent.
+    /// Any other error, such as a timeout or a lost connection,
+    /// can come after Apple Music received the request, so it's `unconfirmed`.
+    static func libraryAddOutcome(error: any Error) -> (MusicLibraryAddResult.Status, error: String) {
         if let error = error as? MusicDataRequest.Error {
-            return libraryAddErrorMessage(
-                status: error.status,
-                title: error.title,
-                detail: error.detailText
+            return (
+                .failed,
+                libraryAddErrorMessage(status: error.status, title: error.title, detail: error.detailText)
             )
         }
-        return "\(error.localizedDescription) Nothing was added."
+        if let error = error as? URLError, unsentURLErrorCodes.contains(error.code) {
+            return (.failed, "The request wasn't sent: \(error.localizedDescription) Nothing was added.")
+        }
+        if error is MusicTokenRequestError {
+            return (.failed, "The request wasn't sent: \(error.localizedDescription) Nothing was added.")
+        }
+        let nsError = error as NSError
+        if nsError.domain == "MusicServiceError" {
+            return (.failed, "\(error.localizedDescription) Nothing was added.")
+        }
+        return (
+            .unconfirmed,
+            "Couldn't confirm that this item was added: \(error.localizedDescription) It may or may not be in the library; calling again is safe."
+        )
     }
 
     /// Throws when the Apple Music account can't add catalog items to its library.
@@ -1528,11 +1574,11 @@ extension MusicService {
         }
 
         do {
-            _ = try await client.add(item)
-            log.debug("Added catalog \(item.type.resourceType) \(item.id) to the library")
-            result.status = .added
+            let status = try await client.add(item)
+            (result.status, result.error) = libraryAddOutcome(httpStatus: status)
+            log.debug("Adding catalog \(item.type.resourceType) \(item.id) answered HTTP \(status)")
         } catch {
-            result.error = libraryAddErrorMessage(error)
+            (result.status, result.error) = libraryAddOutcome(error: error)
         }
         return result
     }

@@ -1,4 +1,5 @@
 import Foundation
+import MusicKit
 import XCTest
 
 final class MusicTests: XCTestCase {
@@ -554,6 +555,47 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(results.map(\.id), ["A", "A", "B"])
         XCTAssertEqual(results.map(\.title), ["Album A", "Album A", "Album B"])
         XCTAssertEqual(results.map(\.status), [.added, .added, .added])
+    }
+
+    func testOnlyA2xxAnswerCountsAsAdded() async throws {
+        let library = FakeLibrary()
+        library.outcomes = ["1": .success(202), "2": .success(204), "3": .success(403), "4": .success(301)]
+
+        let results = try await addBatch(
+            [entry("1", "album"), entry("2", "album"), entry("3", "album"), entry("4", "album")],
+            to: library
+        )
+
+        XCTAssertEqual(results.map(\.status), [.added, .added, .failed, .failed])
+        XCTAssertNil(results[0].error)
+        XCTAssertTrue(results[2].error?.contains("HTTP 403") == true, results[2].error ?? "")
+        XCTAssertTrue(results[3].error?.contains("HTTP 301") == true, results[3].error ?? "")
+    }
+
+    func testATimeoutAfterAnAddIsUnconfirmedAndAffectsOnlyItsItem() async throws {
+        let library = FakeLibrary()
+        library.outcomes = ["2": .failure(URLError(.timedOut))]
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album"), entry("3", "album")], to: library)
+
+        XCTAssertEqual(library.posted, ["1", "2", "3"])
+        XCTAssertEqual(results.map(\.status), [.added, .unconfirmed, .added])
+        let message = try XCTUnwrap(results[1].error)
+        XCTAssertTrue(message.contains("Couldn't confirm"), message)
+        XCTAssertFalse(message.contains("Nothing was added"), message)
+    }
+
+    func testErrorsSayWhetherTheRequestWasSent() {
+        for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled, .badServerResponse] {
+            XCTAssertEqual(MusicService.libraryAddOutcome(error: URLError(code)).0, .unconfirmed, "\(code)")
+        }
+        XCTAssertEqual(MusicService.libraryAddOutcome(error: CancellationError()).0, .unconfirmed)
+        for code in [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost] {
+            let outcome = MusicService.libraryAddOutcome(error: URLError(code))
+            XCTAssertEqual(outcome.0, .failed, "\(code)")
+            XCTAssertTrue(outcome.error.contains("Nothing was added"), outcome.error)
+        }
+        XCTAssertEqual(MusicService.libraryAddOutcome(error: MusicTokenRequestError.userNotSignedIn).0, .failed)
     }
 
     func testTheLibraryToolAddsWithoutDestroyingAndRepeatsSafely() throws {
