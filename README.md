@@ -1011,15 +1011,19 @@ is refused and not written through.
 - `files_trash` moves a file or folder to the Trash.
   iMCP never deletes anything for good.
 
-The Photos tool `photos_save` can also read a file from a shared folder,
-with the same rules for paths,
-to save an image or a video that is too large to send as base64:
-it takes up to 7 MB as base64,
-because `imcp-server` takes messages of up to 10 MB.
-It needs the Files service on
-and the Photos service's **Allow tools that make changes** setting,
-which is off by default,
-but not the Files service's setting, because it doesn't change the file.
+The Photos tool `photos_save` saves an image or a video
+that a client sends as base64 `data`,
+or that it reads from a shared folder as `path`,
+with the same rules for paths.
+`data` can be up to 7 MB after decoding,
+because `imcp-server` takes messages of up to 10 MB
+and base64 makes data about a third larger,
+so a larger file must come from a shared folder.
+Both need the Photos service's **Allow tools that make changes** setting,
+which is off by default.
+Only `path` needs the Files service on,
+and it doesn't need the Files service's **Allow tools that make changes** setting,
+because it doesn't change the file.
 
 ### Notes Database Access
 
