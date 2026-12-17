@@ -422,14 +422,43 @@ final class MusicTests: XCTestCase {
         )
     }
 
-    func testLibraryAddErrorsNameTheStatusAndReason() {
+    func testRefusalsFailAndServerErrorsAreUnconfirmed() {
+        let refused = MusicService.libraryAddOutcome(httpStatus: 403, title: "Forbidden", detail: "No subscription")
+        XCTAssertEqual(refused.0, .failed)
         XCTAssertEqual(
-            MusicService.libraryAddErrorMessage(status: 403, title: "Forbidden", detail: "No subscription"),
-            "Apple Music refused to add the item (HTTP 403): Forbidden: No subscription. Nothing was added."
+            refused.error,
+            "Apple Music refused to add the item (HTTP 403: Forbidden: No subscription). Nothing was added."
         )
+
+        for status in [500, 502, 503, 504] {
+            let outcome = MusicService.libraryAddOutcome(httpStatus: status)
+            XCTAssertEqual(outcome.0, .unconfirmed, "\(status)")
+            let message = outcome.error ?? ""
+            XCTAssertTrue(message.contains("HTTP \(status)"), message)
+            XCTAssertFalse(message.contains("Nothing was added"), message)
+        }
+
+        let redirect = MusicService.libraryAddOutcome(httpStatus: 301)
+        XCTAssertEqual(redirect.0, .failed)
+        XCTAssertTrue(redirect.error?.contains("HTTP 301") == true, redirect.error ?? "")
+
+        XCTAssertEqual(MusicService.libraryAddOutcome(httpStatus: 102).0, .unconfirmed)
+        XCTAssertEqual(MusicService.libraryAddOutcome(httpStatus: 202).0, .added)
+        XCTAssertNil(MusicService.libraryAddOutcome(httpStatus: 202).error)
+    }
+
+    /// `MusicDataRequest.Error` has no public initializer,
+    /// so this checks the status rule that a thrown error goes through, with the fields it carries.
+    func testAThrown503IsUnconfirmedWithItsTitleAndDetail() {
+        let outcome = MusicService.libraryAddOutcome(
+            httpStatus: 503,
+            title: "Service Unavailable",
+            detail: "Try again later"
+        )
+        XCTAssertEqual(outcome.0, .unconfirmed)
         XCTAssertEqual(
-            MusicService.libraryAddErrorMessage(status: 500, title: "", detail: ""),
-            "Apple Music refused to add the item (HTTP 500). Nothing was added."
+            outcome.error,
+            "Couldn't confirm that this item was added: Apple Music answered HTTP 503: Service Unavailable: Try again later. It may or may not be in the library; calling again is safe."
         )
     }
 
@@ -570,6 +599,17 @@ final class MusicTests: XCTestCase {
         XCTAssertNil(results[0].error)
         XCTAssertTrue(results[2].error?.contains("HTTP 403") == true, results[2].error ?? "")
         XCTAssertTrue(results[3].error?.contains("HTTP 301") == true, results[3].error ?? "")
+    }
+
+    func testAGatewayTimeoutIsUnconfirmedAndAffectsOnlyItsItem() async throws {
+        let library = FakeLibrary()
+        library.outcomes = ["1": .success(202), "2": .success(504), "3": .success(202)]
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album"), entry("3", "album")], to: library)
+
+        XCTAssertEqual(library.posted, ["1", "2", "3"])
+        XCTAssertEqual(results.map(\.status), [.added, .unconfirmed, .added])
+        XCTAssertTrue(results[1].error?.contains("HTTP 504") == true, results[1].error ?? "")
     }
 
     func testATimeoutAfterAnAddIsUnconfirmedAndAffectsOnlyItsItem() async throws {

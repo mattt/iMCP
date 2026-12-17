@@ -211,7 +211,7 @@ final class MusicService: Service {
                 and the item's title and artist when Apple Music returns them. \
                 added means Apple Music accepted the request; the item can take a moment to appear in the library. \
                 failed means Apple Music refused the item or the request was never sent, so nothing was added. \
-                unconfirmed means the request was sent but no answer came back, such as after a timeout, \
+                unconfirmed means the outcome is unknown, such as after a timeout or a server error, \
                 so the item may or may not have been added; calling again is safe. \
                 notSent means the call stopped before sending the item, \
                 because it was cancelled or "Allow tools that make changes" was turned off. \
@@ -1115,9 +1115,9 @@ struct MusicLibraryAddResult: Encodable, Equatable {
         /// The item wasn't added, because Apple Music refused it or the request was never sent;
         /// `error` says why.
         case failed
-        /// The request was sent, or may have been, but no answer came back,
-        /// such as after a timeout or a lost connection,
-        /// so Apple Music may or may not have added the item; `error` says what happened.
+        /// The outcome is unknown, such as after a timeout, a lost connection,
+        /// or a 5xx server error that can come after Apple Music accepted the item,
+        /// so Apple Music may or may not have added it; `error` says what happened.
         /// Adding an item twice changes nothing, so sending it again is safe.
         case unconfirmed
         /// The call stopped before it sent this item,
@@ -1357,22 +1357,46 @@ extension MusicService {
         return nil
     }
 
-    /// Describes an error that the Apple Music API returned for one item.
-    static func libraryAddErrorMessage(status: Int, title: String, detail: String) -> String {
-        var message = "Apple Music refused to add the item (HTTP \(status))"
+    /// The result of an add request that answered with an HTTP status,
+    /// whether MusicKit returned the response or threw `MusicDataRequest.Error`.
+    ///
+    /// - A 2xx status, such as 202, is `added`.
+    /// - A 4xx status, such as 403, is a refusal, so it's `failed`.
+    /// - A 3xx status is `failed` too: a redirect asks the client to send the request elsewhere,
+    ///   so the server didn't act on it,
+    ///   and URLSession follows the redirects that it can before MusicKit sees the response.
+    /// - A 5xx status, such as 500, 502, 503, or 504, is `unconfirmed`,
+    ///   because Apple Music may have accepted the item before a gateway or server failed.
+    ///   Any other status is `unconfirmed` for the same reason: it doesn't say what happened.
+    ///
+    /// The message gives the status and the API's title and detail, if any.
+    static func libraryAddOutcome(
+        httpStatus status: Int,
+        title: String = "",
+        detail: String = ""
+    ) -> (MusicLibraryAddResult.Status, error: String?) {
+        var answer = "HTTP \(status)"
         let reason = [title, detail].filter { !$0.isEmpty }.joined(separator: ": ")
         if !reason.isEmpty {
-            message += ": \(reason)"
+            answer += ": \(reason)"
         }
-        return message + ". Nothing was added."
-    }
 
-    /// The result of an add request that answered with `status`.
-    static func libraryAddOutcome(httpStatus status: Int) -> (MusicLibraryAddResult.Status, error: String?) {
-        if (200 ..< 300).contains(status) {
+        switch status {
+        case 200 ..< 300:
             return (.added, nil)
+        case 400 ..< 500:
+            return (.failed, "Apple Music refused to add the item (\(answer)). Nothing was added.")
+        case 300 ..< 400:
+            return (
+                .failed,
+                "Apple Music answered with a redirect (\(answer)) instead of adding the item. Nothing was added."
+            )
+        default:
+            return (
+                .unconfirmed,
+                "Couldn't confirm that this item was added: Apple Music answered \(answer). It may or may not be in the library; calling again is safe."
+            )
         }
-        return (.failed, libraryAddErrorMessage(status: status, title: "", detail: ""))
     }
 
     /// The `URLError` codes that mean the request never reached Apple Music.
@@ -1386,18 +1410,24 @@ extension MusicService {
 
     /// The result of an add request that threw `error`.
     ///
-    /// An error that shows that Apple Music refused the item,
-    /// or that the request was never sent, is `failed`.
-    /// MusicKit gets its tokens before it sends a request,
-    /// so a token error means that nothing was sent.
+    /// An error with an HTTP status follows ``libraryAddOutcome(httpStatus:title:detail:)``.
+    /// An error that shows that the request was never sent is `failed`.
+    /// A token error is `failed` too, on the inference that MusicKit gets its tokens
+    /// before it sends a request; MusicKit's interface doesn't say so.
     /// Any other error, such as a timeout or a lost connection,
     /// can come after Apple Music received the request, so it's `unconfirmed`.
     static func libraryAddOutcome(error: any Error) -> (MusicLibraryAddResult.Status, error: String) {
         if let error = error as? MusicDataRequest.Error {
-            return (
-                .failed,
-                libraryAddErrorMessage(status: error.status, title: error.title, detail: error.detailText)
+            let (status, message) = libraryAddOutcome(
+                httpStatus: error.status,
+                title: error.title,
+                detail: error.detailText
             )
+            // A thrown error is never a 2xx status; treat one as unknown rather than as an add.
+            guard status != .added, let message else {
+                return (.unconfirmed, "Couldn't confirm that this item was added: \(error.description)")
+            }
+            return (status, message)
         }
         if let error = error as? URLError, unsentURLErrorCodes.contains(error.code) {
             return (.failed, "The request wasn't sent: \(error.localizedDescription) Nothing was added.")
