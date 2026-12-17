@@ -64,6 +64,22 @@ extension Tool {
     }
 }
 
+extension CallTool.Result {
+    /// Creates the result that reports a tool's error to the client,
+    /// or throws a `CancellationError` again if the call was cancelled.
+    ///
+    /// The MCP SDK sends no response to a request whose handler throws `CancellationError`,
+    /// as the MCP specification asks for a request that the client cancelled.
+    /// A `CancellationError` from a call that isn't cancelled is reported like any other error,
+    /// because a request without a response would wait for the client's timeout.
+    init(toolError error: any Error) throws {
+        if error is CancellationError, Task.isCancelled {
+            throw error
+        }
+        self.init(content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)], isError: true)
+    }
+}
+
 /// Information about the tool call in progress.
 public enum ToolCallContext {
     /// The client connection that made the call,

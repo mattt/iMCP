@@ -1496,13 +1496,14 @@ actor ServerNetworkManager {
                             )
                         }
                     } catch {
-                        log.error(
-                            "Error executing tool \(params.name): \(error.localizedDescription)"
-                        )
-                        return CallTool.Result(
-                            content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)],
-                            isError: true
-                        )
+                        if Task.isCancelled {
+                            log.notice("Tool \(params.name) was cancelled for \(connectionID)")
+                        } else {
+                            log.error(
+                                "Error executing tool \(params.name): \(error.localizedDescription)"
+                            )
+                        }
+                        return try CallTool.Result(toolError: error)
                     }
                 }
             }

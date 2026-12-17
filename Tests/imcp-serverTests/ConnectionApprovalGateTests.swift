@@ -199,6 +199,86 @@ final class ConnectionApprovalGateTests: XCTestCase {
     }
 }
 
+/// Tests that a tool error becomes an error result,
+/// and that a call the client cancelled gets no response.
+final class ToolErrorResultTests: XCTestCase {
+    private struct Refused: Error, CustomStringConvertible {
+        var description: String { "refused" }
+    }
+
+    func testAnErrorBecomesAnErrorResult() throws {
+        let result = try CallTool.Result(toolError: Refused())
+        XCTAssertEqual(result.isError, true)
+        XCTAssertEqual(result.content, [.text(text: "Error: refused", annotations: nil, _meta: nil)])
+    }
+
+    /// Without a response, the client would wait for its timeout,
+    /// so a `CancellationError` from a call that isn't cancelled is an error result.
+    func testACancellationErrorOfACallThatIsNotCancelledIsAnErrorResult() throws {
+        let result = try CallTool.Result(toolError: CancellationError())
+        XCTAssertEqual(result.isError, true)
+    }
+
+    func testACancellationErrorOfACancelledCallIsThrownAgain() async throws {
+        let call = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try CallTool.Result(toolError: CancellationError())
+        }
+        do {
+            _ = try await call.value
+            XCTFail("A cancelled call got a result")
+        } catch is CancellationError {}
+
+        // Another error of a cancelled call is still reported.
+        let other = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try CallTool.Result(toolError: Refused())
+        }
+        let result = try await other.value
+        XCTAssertEqual(result.isError, true)
+    }
+
+    /// The SDK sends nothing for a call that the client cancelled,
+    /// and goes on to answer other requests.
+    func testACancelledCallGetsNoResponse() async throws {
+        let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+        let started = AsyncStream<Void>.makeStream()
+        let finished = AsyncStream<Void>.makeStream()
+        let server = MCP.Server(name: "test", version: "1.0")
+        await server.withMethodHandler(CallTool.self) { _ in
+            defer { finished.continuation.yield() }
+            started.continuation.yield()
+            do {
+                try await Task.sleep(for: .seconds(60))
+                return CallTool.Result(content: [])
+            } catch {
+                return try CallTool.Result(toolError: error)
+            }
+        }
+        try await server.start(transport: serverTransport)
+        let client = try await RawClient(transport: clientTransport)
+
+        try await client.send(id: "call", method: CallTool.name, params: ["name": "probe"])
+        var startedEvents = started.stream.makeAsyncIterator()
+        await startedEvents.next()
+        try await client.notify(
+            method: CancelledNotification.name,
+            params: ["requestId": "call", "reason": "test"]
+        )
+        var finishedEvents = finished.stream.makeAsyncIterator()
+        await finishedEvents.next()
+
+        // The SDK answers each request in its own task, so two round trips give a response to the call time to arrive.
+        try await client.send(id: "ping", method: Ping.name)
+        try await client.assertResult(id: "ping")
+        try await client.send(id: "ping-again", method: Ping.name)
+        try await client.assertResult(id: "ping-again")
+        XCTAssertFalse(client.receivedResponse(to: "call"), "The cancelled call got a response")
+
+        await server.stop()
+    }
+}
+
 private let initializeParameters: [String: Any] = [
     "protocolVersion": "2025-06-18",
     "capabilities": [String: Any](),
@@ -316,6 +396,16 @@ private final class RawClient {
     func send(id: String, method: String, params: [String: Any] = [:]) async throws {
         let request: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         try await transport.send(JSONSerialization.data(withJSONObject: request))
+    }
+
+    func notify(method: String, params: [String: Any] = [:]) async throws {
+        let notification: [String: Any] = ["jsonrpc": "2.0", "method": method, "params": params]
+        try await transport.send(JSONSerialization.data(withJSONObject: notification))
+    }
+
+    /// Whether a response to `id` arrived while the client waited for other responses.
+    func receivedResponse(to id: String) -> Bool {
+        responses[id] != nil
     }
 
     func assertError(
