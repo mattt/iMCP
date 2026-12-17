@@ -6,6 +6,8 @@ import Foundation
 /// The server of a calendar can tell the people in an event about a change to it,
 /// such as by sending them a cancellation,
 /// so a change to an event that involves other people needs the person's approval.
+/// A change to all future events of a recurring event always needs it,
+/// because EventKit can't list everyone in the series.
 ///
 /// The values are copied from EventKit rather than read from it,
 /// because an event's participants can't be made outside EventKit, as tests need to.
@@ -41,10 +43,12 @@ struct CalendarChange {
     var newAlarmCount: Int?
     var newAlarmAddresses: [String] = []
     var span: EKSpan = .thisEvent
-    /// The people in the later occurrences that the change also reaches.
+    /// The people found in the later occurrences that the change also reaches.
     var laterPeople: [Person] = []
 
-    /// Everyone the event involves before or after the change, except the person using iMCP.
+    private var reachesLaterOccurrences: Bool { span == .futureEvents && original.isRecurring }
+
+    /// Everyone known to be in the event before or after the change, except the person using iMCP.
     ///
     /// Each address counts once, because an organizer is often an attendee as well.
     var otherPeople: [Person] {
@@ -53,20 +57,27 @@ struct CalendarChange {
             .filter { !$0.isCurrentUser && seen.insert($0.address.lowercased()).inserted }
     }
 
-    /// What to ask the person, or `nil` when the event involves no one else.
+    /// What to ask the person, or `nil` when iMCP knows of no one else that the change can reach.
     func confirmationRequest(clientName: String?) -> OutboundConfirmationRequest? {
         let people = otherPeople
-        guard !people.isEmpty else { return nil }
+        guard !people.isEmpty || reachesLaterOccurrences else { return nil }
 
         var details = [
             Self.detail("Event", original.title, placeholder: "Untitled"),
             Self.detail("When", original.when()),
             Self.detail("Calendar", original.calendar),
-            Self.detail("May Be Notified", Self.list(people.map(\.displayName))),
         ]
+        if !people.isEmpty {
+            details.append(Self.detail("May Be Notified", Self.list(people.map(\.displayName))))
+        }
         if original.isRecurring {
             details.append(
-                Self.detail("Applies To", span == .futureEvents ? "This and all future events" : "Only this event")
+                Self.detail(
+                    "Applies To",
+                    reachesLaterOccurrences
+                        ? "This and all future events, which may involve people who aren't listed here"
+                        : "Only this event"
+                )
             )
         }
         guard let edited else {
@@ -173,13 +184,13 @@ extension EKEvent: CalendarOccurrence {
 }
 
 extension CalendarChange {
-    /// The people in the occurrences after `event` that a change with `span` also reaches.
+    /// The people to name from the occurrences after `event` that a change with `span` also reaches.
     ///
     /// An occurrence that was edited on its own can have people that `event` doesn't.
+    /// An empty result doesn't mean that there are none:
     /// EventKit searches at most four years at a time,
-    /// so this covers the occurrences that start in the four years from `event`.
-    /// It misses someone who is only in an occurrence after that,
-    /// or only in one that was moved from after `event` to before it.
+    /// so this misses someone who is only in an occurrence that starts later than that,
+    /// or only in one that the series scheduled after `event` but that was moved to before it.
     static func laterPeople<Occurrence: CalendarOccurrence>(
         after event: Occurrence,
         ofEventWithIdentifier identifier: String,
@@ -200,7 +211,8 @@ extension CalendarChange {
 }
 
 extension OutboundConfirming {
-    /// Runs `perform` after the person approves `change`, or right away when its event involves no one else.
+    /// Runs `perform` after the person approves `change`,
+    /// or right away when iMCP knows of no one else that it can reach.
     func approve<T>(_ change: CalendarChange, then perform: () async throws -> T) async throws -> T {
         guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
             try Task.checkCancellation()

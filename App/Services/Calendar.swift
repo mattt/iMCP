@@ -584,7 +584,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_delete",
             description:
-                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete. If the event involves other people, the user must confirm in iMCP before it is deleted.",
+                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete. If the event involves other people or you delete all future events of a recurring event, the user must confirm in iMCP before it is deleted.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -738,7 +738,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people, the user must confirm in iMCP before it is updated.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people or the change applies to all future events of a recurring event, the user must confirm in iMCP before it is updated.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),

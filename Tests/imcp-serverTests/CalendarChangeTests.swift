@@ -99,7 +99,7 @@ final class CalendarChangeTests: XCTestCase {
             chosen, Occurrence("series", week: 3), Occurrence("series/RID=4", week: 4, people: [me, ana]),
         ]
         var change = CalendarChange(original: event([]), span: .futureEvents)
-        XCTAssertNil(change.confirmationRequest(clientName: nil))
+        change.original.isRecurring = true
         change.laterPeople = laterPeople(after: chosen, among: occurrences)
         XCTAssertEqual(change.otherPeople, [ana])
         XCTAssertTrue(try lines(change).contains("May Be Notified: Ana Diaz (ana@example.com)"))
@@ -127,6 +127,20 @@ final class CalendarChangeTests: XCTestCase {
             laterPeople(after: chosen, ofEventWithIdentifier: "series/RID=2", among: [chosen, other]),
             []
         )
+    }
+
+    func testAChangeToAllFutureEventsAlwaysAsks() throws {
+        let appliesTo =
+            "Applies To: This and all future events, which may involve people who aren't listed here"
+        var original = event([me])
+        XCTAssertNil(CalendarChange(original: original, span: .futureEvents).confirmationRequest(clientName: nil))
+        original.isRecurring = true
+        XCTAssertNil(CalendarChange(original: original).confirmationRequest(clientName: nil))
+        for edited in [nil, original] {
+            let lines = try lines(CalendarChange(original: original, edited: edited, span: .futureEvents))
+            XCTAssertTrue(lines.contains(appliesTo), "\(lines)")
+            XCTAssertFalse(lines.contains { $0.hasPrefix("May Be Notified") }, "\(lines)")
+        }
     }
 
     func testOnlyLaterOccurrencesOfTheSameSeriesCount() {
@@ -162,9 +176,10 @@ final class CalendarChangeTests: XCTestCase {
         let end = try XCTUnwrap(Calendar.current.date(byAdding: .year, value: 4, to: chosen.startDate))
         XCTAssertEqual(searched, [DateInterval(start: chosen.startDate, end: end)])
 
-        // The limit of EventKit's searches: someone who is only in a later occurrence than that isn't found.
+        // The limits of the search, which are why a change to all future events always asks.
         let late = Occurrence("series/RID=9", week: 4 * 53, people: [ana])
-        XCTAssertEqual(laterPeople(after: chosen, among: [late]), [])
+        let movedBefore = Occurrence("series/RID=3", week: 3, movedTo: -1, people: [ana])
+        XCTAssertEqual(laterPeople(after: chosen, among: [late, movedBefore]), [])
     }
 
     // MARK: - What the person sees
@@ -279,7 +294,7 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(try lines(CalendarChange(original: event)).last, "Applies To: Only this event")
         XCTAssertEqual(
             try lines(CalendarChange(original: event, span: .futureEvents)).last,
-            "Applies To: This and all future events"
+            "Applies To: This and all future events, which may involve people who aren't listed here"
         )
     }
 

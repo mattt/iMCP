@@ -246,7 +246,8 @@ a tool that sends a message or an email
 (none does yet; they arrive with their services)
 shows a window with the client's name, the recipient, and the full text,
 and sends only after you click its button.
-Calendar asks the same way before a client updates or deletes an event that involves other people,
+Calendar asks the same way before a client updates or deletes an event that involves other people
+or all future events of a recurring event,
 because the calendar's server can email them about it.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
