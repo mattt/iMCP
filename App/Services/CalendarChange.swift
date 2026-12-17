@@ -74,8 +74,8 @@ struct CalendarChange {
     /// What to ask the person, or `nil` when iMCP knows of no one else that the change can reach.
     func confirmationRequest(clientName: String?) -> OutboundConfirmationRequest? {
         let people = otherPeople
-        let sendsEmail = edited?.alarmAddresses.isEmpty == false
-        guard !people.isEmpty || reachesLaterOccurrences || sendsEmail, let event = original ?? edited else {
+        let addresses = edited?.alarmAddresses ?? []
+        guard !people.isEmpty || reachesLaterOccurrences || !addresses.isEmpty, let event = original ?? edited else {
             return nil
         }
 
@@ -84,11 +84,6 @@ struct CalendarChange {
             Self.detail("When", event.when()),
             Self.detail("Calendar", event.calendar),
         ]
-        if !people.isEmpty {
-            let names = people.map(\.displayName).joined(separator: ", ")
-            let list = people.count == 1 ? names : "\(people.count) people: \(names)"
-            details.append(Self.detail("May Be Notified", list, maxLength: .max))
-        }
         if original?.isRecurring == true {
             details.append(
                 Self.detail(
@@ -99,39 +94,41 @@ struct CalendarChange {
                 )
             )
         }
-        guard let edited else {
-            return OutboundConfirmationRequest(action: "Delete Event", clientName: clientName, details: details)
-        }
-
-        let notes = edited.notes?.isEmpty == false ? edited.notes : nil
-        guard let original else {
-            if let location = edited.location {
-                details.append(Self.detail("Location", location))
-            }
-            if let url = edited.url {
-                details.append(Self.detail("URL", url.absoluteString))
-            }
-            let frequency = edited.recurrence.first?.objectValue?["frequency"]?.stringValue
-            details.append(Self.detail("Repeats", frequency?.capitalized, placeholder: "No"))
-            details.append(Self.detail("Alarms", edited.alarmSummary, maxLength: .max))
-            return OutboundConfirmationRequest(
-                action: "Create Event",
-                clientName: clientName,
-                details: details,
-                body: notes
+        if !people.isEmpty {
+            details.append(
+                Self.detail(
+                    "May Be Notified",
+                    people.count == 1 ? people[0].displayName : "\(people.count) people",
+                    maxLength: .max
+                )
             )
         }
-
-        if sendsEmail, edited.hasSameAlarms(as: original) {
-            details.append(Self.detail("Alarms", edited.alarmSummary, maxLength: .max))
+        if !addresses.isEmpty {
+            details.append(
+                Self.detail(
+                    "Alarms Email",
+                    addresses.count == 1 ? addresses[0] : "\(addresses.count) addresses",
+                    maxLength: .max
+                )
+            )
         }
-        let edits = Self.edits(from: original, to: edited)
-        details += edits.isEmpty ? [Self.detail("Changes", nil)] : edits
+        if let edited {
+            details += original.map { Self.edits(from: $0, to: edited) } ?? Self.properties(of: edited)
+        }
+        // The lists go last, because they can be long enough to push the other lines out of sight.
+        if people.count > 1 {
+            details.append(
+                Self.detail("All People", people.map(\.displayName).joined(separator: ", "), maxLength: .max)
+            )
+        }
+        if addresses.count > 1 {
+            details.append(Self.detail("All Addresses", addresses.joined(separator: ", "), maxLength: .max))
+        }
         return OutboundConfirmationRequest(
-            action: "Update Event",
+            action: edited == nil ? "Delete Event" : original == nil ? "Create Event" : "Update Event",
             clientName: clientName,
             details: details,
-            body: edited.notes == original.notes ? nil : notes
+            body: edited?.notes == original?.notes || edited?.notes?.isEmpty == true ? nil : edited?.notes
         )
     }
 
@@ -146,6 +143,21 @@ struct CalendarChange {
     /// Whether the lists differ at most in their order, because EventKit doesn't promise one.
     fileprivate static func haveSameElements<Element: Hashable>(_ first: [Element], _ second: [Element]) -> Bool {
         first.count == second.count && Set(first) == Set(second)
+    }
+
+    /// What creating `event` sets besides its title, time, and calendar.
+    private static func properties(of event: Event) -> [OutboundConfirmationRequest.Detail] {
+        var properties: [OutboundConfirmationRequest.Detail] = []
+        if let location = event.location {
+            properties.append(detail("Location", location))
+        }
+        if let url = event.url {
+            properties.append(detail("URL", url.absoluteString))
+        }
+        let frequency = event.recurrence.first?.objectValue?["frequency"]?.stringValue
+        properties.append(detail("Repeats", frequency?.capitalized, placeholder: "No"))
+        properties.append(detail("Alarms", "\(event.alarms.count)"))
+        return properties
     }
 
     private static func edits(from original: Event, to edited: Event) -> [OutboundConfirmationRequest.Detail] {
@@ -169,20 +181,22 @@ struct CalendarChange {
             edits.append(Self.detail("New Availability", edited.availability?.capitalized))
         }
         if !edited.hasSameAlarms(as: original) {
-            edits.append(Self.detail("New Alarms", edited.alarmSummary, maxLength: .max))
+            edits.append(Self.detail("New Alarms", edited.alarms.isEmpty ? nil : "\(edited.alarms.count)"))
         }
         // The notes go last because their text is in the box below the details.
         if edited.notes != original.notes {
             edits.append(Self.detail("New Notes", edited.notes?.isEmpty == false ? "Shown below" : nil))
         }
-        return edits
+        return edits.isEmpty ? [Self.detail("Changes", nil)] : edits
     }
 
+    /// A line of the request, short enough that text that a client or an invitation chooses
+    /// can't push the other lines out of sight.
     private static func detail(
         _ label: String,
         _ value: String?,
         placeholder: String = "None",
-        maxLength: Int = 600
+        maxLength: Int = 100
     ) -> OutboundConfirmationRequest.Detail {
         let detail = OutboundConfirmationRequest.Detail(label: label, value: value ?? "", maxLength: maxLength)
         return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
@@ -287,12 +301,13 @@ extension CalendarChange.Person {
         return address.isEmpty ? url.absoluteString : address
     }
 
-    /// The name, shortened when it's long, and the whole address.
+    /// The name, shortened when it's long, and the address, whole unless it's longer than email allows.
     ///
     /// Whoever sends an invitation chooses the names in it, so a name alone doesn't say who someone is.
     /// A name with an "@" is left out, because it repeats the address or passes for another one.
     var displayName: String {
         let name = OutboundConfirmationRequest.sanitized(name ?? "", maxLength: 40)
+        let address = OutboundConfirmationRequest.sanitized(address, maxLength: CalendarChange.maxAddressLength)
         return name.isEmpty || name.contains("@") ? address : "\(name) (\(address))"
     }
 }
@@ -331,15 +346,13 @@ extension CalendarChange.Event {
     /// Where the alarms send email, with each address once.
     var alarmAddresses: [String] {
         alarms
-            .map { OutboundConfirmationRequest.sanitized($0.emailAddress ?? "", maxLength: .max) }
+            .map {
+                OutboundConfirmationRequest.sanitized(
+                    $0.emailAddress ?? "",
+                    maxLength: CalendarChange.maxAddressLength
+                )
+            }
             .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
-    }
-
-    /// How many alarms there are and where they send email, or `nil` without any.
-    fileprivate var alarmSummary: String? {
-        let addresses = alarmAddresses
-        guard !addresses.isEmpty else { return alarms.isEmpty ? nil : "\(alarms.count)" }
-        return "\(alarms.count), sending email to \(addresses.joined(separator: ", "))"
     }
 
     fileprivate func hasSameAlarms(as other: Self) -> Bool {
