@@ -1360,6 +1360,152 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(stagedFiles(fixture.staging), [])
     }
 
+    /// Shared folders whose access waits until the test lets it go on,
+    /// so that the test can cancel a call while its copy is running.
+    private final class GatedFolders: FilesRootProviding, @unchecked Sendable {
+        let access: FilesAccess
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        /// Whether the task that copies saw the cancellation when the folders opened.
+        private(set) var copySawCancellation = false
+
+        init(access: FilesAccess) { self.access = access }
+
+        func statuses() -> [FilesRootStatus] { [] }
+        func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T {
+            entered.signal()
+            proceed.wait()
+            copySawCancellation = Task.isCancelled
+            return try body(access)
+        }
+
+        func waitUntilEntered() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    self.entered.wait()
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    /// Records whether the step that changes the library ran.
+    private final class SubmitRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var files: [PhotosService.StagedFile] = []
+        func record(_ file: PhotosService.StagedFile) { lock.withLock { files.append(file) } }
+        var recorded: [PhotosService.StagedFile] { lock.withLock { files } }
+    }
+
+    func testCancellingDuringTheCopyRemovesTheFileAndSubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        var movie = ftyp("qt  ", ["qt  "])
+        movie.append(Data(count: 3_000_000))
+        try movie.write(to: fixture.shared.appendingPathComponent("clip.mov"))
+        let folders = GatedFolders(access: fixture.folders.access)
+        let recorder = SubmitRecorder()
+        let staging = fixture.staging
+
+        let call = Task {
+            try await PhotosService.withStagedFile(
+                .path("Shared/clip.mov"),
+                in: staging,
+                files: folders,
+                isFilesServiceOn: true,
+                areWritesEnabled: { true }
+            ) { file in
+                recorder.record(file)
+            }
+        }
+        await folders.waitUntilEntered()
+        call.cancel()
+        folders.proceed.signal()
+
+        do {
+            try await call.value
+            XCTFail("A cancelled call submitted the change")
+        } catch is CancellationError {}
+        XCTAssertTrue(folders.copySawCancellation, "The cancellation didn't reach the copy")
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        XCTAssertEqual(stagedFiles(staging), [])
+    }
+
+    func testACancelledCopyStopsBetweenPartsAndRemovesTheFile() throws {
+        let fixture = try saveFixture()
+        var movie = ftyp("qt  ", ["qt  "])
+        movie.append(Data(count: 3_000_000))
+        try movie.write(to: fixture.shared.appendingPathComponent("clip.mov"))
+        var checks = 0
+        XCTAssertThrowsError(
+            try PhotosService.stage(
+                .path("Shared/clip.mov"),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: true,
+                isCancelled: {
+                    checks += 1
+                    return checks > 1
+                }
+            )
+        ) { error in
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        // The copy wrote one part, then stopped at the next check.
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testTurningWritesOffDuringTheCopySubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        let recorder = SubmitRecorder()
+        do {
+            try await PhotosService.withStagedFile(
+                .data(Data([0xFF, 0xD8, 0xFF, 0xE0])),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: false,
+                areWritesEnabled: { false }
+            ) { file in
+                recorder.record(file)
+            }
+            XCTFail("The change was submitted while writes were off")
+        } catch let error as WritesDisabledError {
+            XCTAssertEqual(error.tool, "photos_save")
+        }
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testTheCopyIsRemovedAfterASubmitThatSucceedsOrFails() async throws {
+        let fixture = try saveFixture()
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
+        let size = try await PhotosService.withStagedFile(
+            .data(jpeg),
+            in: fixture.staging,
+            files: fixture.folders,
+            isFilesServiceOn: false,
+            areWritesEnabled: { true }
+        ) { file in
+            XCTAssertEqual(try Data(contentsOf: file.url), jpeg)
+            return file.size
+        }
+        XCTAssertEqual(size, jpeg.count)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+
+        struct Refused: Error {}
+        do {
+            try await PhotosService.withStagedFile(
+                .data(jpeg),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: false,
+                areWritesEnabled: { true }
+            ) { _ in throw Refused() }
+            XCTFail("The submit error was lost")
+        } catch is Refused {}
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
     func testSaveIsAWriteToolThatStartsOff() throws {
         let suite = "imcp-photos-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

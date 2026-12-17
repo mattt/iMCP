@@ -2469,11 +2469,14 @@ final class PhotosService: Service {
     /// A path goes through the Files service's rules, and its file is read through a descriptor
     /// that `FilesDirectory` opened without following links, while the shared folders are open.
     /// The copy is removed if anything fails; after success, the caller removes it.
+    /// `isCancelled` is checked before each part of a file that is copied from a path,
+    /// so that a cancelled call stops a long copy with `CancellationError`.
     static func stage(
         _ source: SaveRequest.Source,
         in directory: URL,
         files: any FilesRootProviding,
-        isFilesServiceOn: Bool
+        isFilesServiceOn: Bool,
+        isCancelled: () -> Bool = { false }
     ) throws -> StagedFile {
         switch source {
         case .data(let data):
@@ -2508,7 +2511,9 @@ final class PhotosService: Service {
                     defer { try? output.close() }
                     try output.write(contentsOf: header)
                     var size = header.count
-                    while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+                    while true {
+                        if isCancelled() { throw CancellationError() }
+                        guard let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
                         try output.write(contentsOf: chunk)
                         size += chunk.count
                     }
@@ -2541,23 +2546,60 @@ final class PhotosService: Service {
         }
     }
 
-    private func save(_ request: SaveRequest) async throws -> Value {
-        let source = request.source
-        let isFilesServiceOn = Self.isFilesServiceOn
-        let file = try await Task.detached {
+    /// Copies the file with ``stage(_:in:files:isFilesServiceOn:isCancelled:)``, runs `submit` with the copy,
+    /// and removes the copy in every case.
+    ///
+    /// The copy runs off the cooperative threads, and a cancelled call cancels it.
+    /// A copy can take a while, so right before `submit`,
+    /// a cancelled call and "Allow tools that make changes" are checked again,
+    /// and `submit` doesn't run if the call was cancelled or the setting was turned off.
+    static func withStagedFile<T>(
+        _ source: SaveRequest.Source,
+        in directory: URL,
+        files: any FilesRootProviding,
+        isFilesServiceOn: Bool,
+        areWritesEnabled: () -> Bool,
+        submit: (StagedFile) async throws -> T
+    ) async throws -> T {
+        let copy = Task.detached {
             try Self.stage(
                 source,
-                in: Self.saveStagingDirectory,
-                files: FilesRootStore.shared,
-                isFilesServiceOn: isFilesServiceOn
+                in: directory,
+                files: files,
+                isFilesServiceOn: isFilesServiceOn,
+                isCancelled: { Task.isCancelled }
             )
-        }.value
+        }
+        let file = try await withTaskCancellationHandler {
+            try await copy.value
+        } onCancel: {
+            copy.cancel()
+        }
         // PhotoKit copies the file into the library, so the copy goes whether or not the save succeeds.
         // `shouldMoveFile` would save that copy, but nothing says that it works from a sandboxed app's
         // temporary folder, and a failed move would leave the file behind.
-        defer { Self.removeStagedFile(file.url) }
+        defer { removeStagedFile(file.url) }
 
-        let filename = Self.originalFilename(request.filename ?? file.sourceName, format: file.format)
+        try Task.checkCancellation()
+        guard areWritesEnabled() else { throw WritesDisabledError(tool: "photos_save") }
+        return try await submit(file)
+    }
+
+    private func save(_ request: SaveRequest) async throws -> Value {
+        try await Self.withStagedFile(
+            request.source,
+            in: Self.saveStagingDirectory,
+            files: FilesRootStore.shared,
+            isFilesServiceOn: Self.isFilesServiceOn,
+            areWritesEnabled: { self.areWritesEnabled() }
+        ) { file in
+            try await Self.createAsset(from: file, for: request)
+        }
+    }
+
+    /// Adds the staged file to the library, and returns the new item as `photos_fetch` does.
+    private static func createAsset(from file: StagedFile, for request: SaveRequest) async throws -> Value {
+        let filename = originalFilename(request.filename ?? file.sourceName, format: file.format)
         let createdID = LockedValue<String?>(nil)
         do {
             try await PHPhotoLibrary.shared().performChanges {
@@ -2583,11 +2625,11 @@ final class PhotosService: Service {
 
         var object: [String: Value]
         if let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
-            let value = Self.value(
+            let item = value(
                 of: asset,
-                metadata: Self.metadata(of: asset, resource: Self.primaryResource(of: asset))
+                metadata: metadata(of: asset, resource: primaryResource(of: asset))
             )
-            object = value.objectValue ?? [:]
+            object = item.objectValue ?? [:]
         } else {
             object = [
                 "@type": file.format.isVideo ? "VideoObject" : "ImageObject",
