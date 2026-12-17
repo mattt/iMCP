@@ -368,6 +368,10 @@ final class PhotosService: Service {
                 Photos accepts JPEG, PNG, GIF, TIFF, HEIC, and HEIF images and MOV, MP4, and M4V videos; \
                 the type is read from the content, not from the file name. \
                 Returns the new item as photos_fetch does; pass its @id to photo_image_fetch to see it. \
+                If Photos saves the item without giving its identifier, \
+                the result has no @id, and its description says so; don't save the file again. \
+                photos_fetch lists items by creation date, newest first, \
+                so an item saved with an old dateCreated, or with an old date in the file, can be far down the list. \
                 Each call adds a new item, even for a file that is already in the library. \
                 Allowed only while "Allow tools that make changes" is on in iMCP's Photos settings.
                 """,
@@ -2551,7 +2555,9 @@ final class PhotosService: Service {
     /// Copies the file with ``stage(_:in:files:isFilesServiceOn:isCancelled:)``, runs `submit` with the copy,
     /// and removes the copy in every case.
     ///
-    /// The copy runs off the cooperative threads, and a cancelled call cancels it.
+    /// The copy runs in its own task, which a cancelled call cancels.
+    /// That task runs on the cooperative thread pool like the caller,
+    /// so a long copy keeps one of its threads busy until the copy ends or stops at a cancellation check.
     /// A copy can take a while, so right before `submit`,
     /// a cancelled call and "Allow tools that make changes" are checked again,
     /// and `submit` doesn't run if the call was cancelled or the setting was turned off.
@@ -2632,7 +2638,7 @@ final class PhotosService: Service {
     }
 
     static let unresolvedSavedItem =
-        "The file was saved to Photos, but PhotoKit did not give its identifier. Use photos_fetch to find it, newest first; don't save the file again."
+        "The file was saved to Photos, but PhotoKit did not give its identifier. Use photos_fetch to find it by its creation date, which can be dateCreated or the date in the file rather than the time of saving; don't save the file again."
 
     /// The result of a save that succeeded: the new item as `photos_fetch` returns it,
     /// with what iMCP knows of the file for anything the item lacks.

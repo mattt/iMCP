@@ -1465,25 +1465,81 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(stagedFiles(fixture.staging), [])
     }
 
-    func testTurningWritesOffDuringTheCopySubmitsNothing() async throws {
+    /// A call cancelled before a copy of `data`, which doesn't check for cancellation,
+    /// still makes the copy, so only the check right before the submit stops the change.
+    func testACallCancelledBeforeTheSubmitRemovesTheFileAndSubmitsNothing() async throws {
         let fixture = try saveFixture()
         let recorder = SubmitRecorder()
-        do {
+        let staging = fixture.staging
+        let folders = fixture.folders
+
+        let call = Task {
+            // Wait until the test cancels the call, so that the whole copy runs cancelled.
+            try? await Task.sleep(for: .seconds(60))
             try await PhotosService.withStagedFile(
                 .data(Data([0xFF, 0xD8, 0xFF, 0xE0])),
-                in: fixture.staging,
-                files: fixture.folders,
+                in: staging,
+                files: folders,
                 isFilesServiceOn: false,
-                areWritesEnabled: { false }
+                areWritesEnabled: { true }
             ) { file in
                 recorder.record(file)
             }
+        }
+        call.cancel()
+
+        do {
+            try await call.value
+            XCTFail("A cancelled call submitted the change")
+        } catch is CancellationError {}
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        // The staging folder exists only once a copy was made.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staging.path), "The copy was never made")
+        XCTAssertEqual(stagedFiles(staging), [])
+    }
+
+    /// The value of "Allow tools that make changes", which a test changes while a copy runs.
+    private final class WritesSetting: @unchecked Sendable {
+        private let lock = NSLock()
+        private var enabled = true
+        var isEnabled: Bool {
+            get { lock.withLock { enabled } }
+            set { lock.withLock { enabled = newValue } }
+        }
+    }
+
+    func testTurningWritesOffDuringTheCopySubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: fixture.shared.appendingPathComponent("a.jpg"))
+        let folders = GatedFolders(access: fixture.folders.access)
+        let setting = WritesSetting()
+        let recorder = SubmitRecorder()
+        let staging = fixture.staging
+
+        let call = Task {
+            try await PhotosService.withStagedFile(
+                .path("Shared/a.jpg"),
+                in: staging,
+                files: folders,
+                isFilesServiceOn: true,
+                areWritesEnabled: { setting.isEnabled }
+            ) { file in
+                recorder.record(file)
+            }
+        }
+        // The setting is on when the call starts, and goes off while the copy waits.
+        await folders.waitUntilEntered()
+        setting.isEnabled = false
+        folders.proceed.signal()
+
+        do {
+            try await call.value
             XCTFail("The change was submitted while writes were off")
         } catch let error as WritesDisabledError {
             XCTAssertEqual(error.tool, "photos_save")
         }
         XCTAssertTrue(recorder.recorded.isEmpty)
-        XCTAssertEqual(stagedFiles(fixture.staging), [])
+        XCTAssertEqual(stagedFiles(staging), [])
     }
 
     func testTheCopyIsRemovedAfterASubmitThatSucceedsOrFails() async throws {
@@ -1538,10 +1594,14 @@ final class PhotosTests: XCTestCase {
 
     func testSaveResultKeepsTheFetchedItemAndItsIdentifier() throws {
         let file = PhotosService.StagedFile(url: URL(fileURLWithPath: "/tmp/x.jpg"), format: .jpeg, size: 10)
-        let item: [String: Value] = ["@type": "ImageObject", "@id": "ABC/L0/001", "encodingFormat": "image/jpeg"]
+        let item: [String: Value] = [
+            "@type": "ImageObject", "@id": "ABC/L0/001", "encodingFormat": "image/jpeg", "width": 4032,
+        ]
         let result = try XCTUnwrap(
             PhotosService.saveResult(item: item, id: "ABC/L0/001", file: file, filename: nil).objectValue
         )
+        // Only the fetched item has a width.
+        XCTAssertEqual(result["width"], .int(4032))
         XCTAssertEqual(result["@id"], "ABC/L0/001")
         XCTAssertEqual(result["@context"], "https://schema.org")
         XCTAssertEqual(result["contentSize"], .int(10))
