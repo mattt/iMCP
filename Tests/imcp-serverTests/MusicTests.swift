@@ -263,4 +263,183 @@ final class MusicTests: XCTestCase {
             String(describing: errorInfo)
         )
     }
+
+    // MARK: - Library additions
+
+    private typealias AddRequest = MusicService.LibraryAddRequest
+    private typealias AddItem = MusicService.LibraryAddItem
+
+    private func entry(_ id: String, _ type: String) -> Value {
+        .object(["id": .string(id), "type": .string(type)])
+    }
+
+    func testLibraryAddItemsMustBeANonEmptyArrayOfAtMostFifty() {
+        XCTAssertThrowsError(try MusicService.libraryAddRequests(from: nil))
+        XCTAssertThrowsError(try MusicService.libraryAddRequests(from: .null))
+        XCTAssertThrowsError(try MusicService.libraryAddRequests(from: .array([])))
+        XCTAssertThrowsError(try MusicService.libraryAddRequests(from: entry("1", "album")))
+        let tooMany = Value.array((0 ... 50).map { entry("\($0)", "song") })
+        XCTAssertThrowsError(try MusicService.libraryAddRequests(from: tooMany)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Nothing was added"), error.localizedDescription)
+        }
+        let fifty = Value.array((0 ..< 50).map { entry("\($0)", "song") })
+        XCTAssertEqual(try MusicService.libraryAddRequests(from: fifty).count, 50)
+    }
+
+    func testLibraryAddParsesEachTypeThatSearchReturns() throws {
+        let requests = try MusicService.libraryAddRequests(
+            from: .array([
+                entry("1616728060", "album"),
+                entry("1616728064", "song"),
+                entry("pl.f4d106fed2bd41149aaacabb233eb5eb", "playlist"),
+                entry("1445817410", "musicVideo"),
+            ])
+        )
+        XCTAssertEqual(
+            requests,
+            [
+                .item(AddItem(id: "1616728060", type: .album)),
+                .item(AddItem(id: "1616728064", type: .song)),
+                .item(AddItem(id: "pl.f4d106fed2bd41149aaacabb233eb5eb", type: .playlist)),
+                .item(AddItem(id: "1445817410", type: .musicVideo)),
+            ]
+        )
+    }
+
+    func testABadEntryFailsAloneAndKeepsItsPlace() throws {
+        let requests = try MusicService.libraryAddRequests(
+            from: .array([
+                entry("1", "album"),
+                entry("2", "artist"),
+                entry("3/../me", "song"),
+                .string("4"),
+                entry("5", "song"),
+            ])
+        )
+        XCTAssertEqual(requests.count, 5)
+        XCTAssertEqual(requests[0], .item(AddItem(id: "1", type: .album)))
+        XCTAssertEqual(requests[4], .item(AddItem(id: "5", type: .song)))
+
+        for (index, request) in requests.enumerated() where (1 ... 3).contains(index) {
+            guard case .invalid(let result) = request else {
+                return XCTFail("Entry \(index) should be invalid: \(request)")
+            }
+            XCTAssertEqual(result.status, .failed)
+            XCTAssertNotNil(result.error)
+        }
+        if case .invalid(let artist) = requests[1] {
+            XCTAssertEqual(artist.id, "2")
+            XCTAssertEqual(artist.type, "artist")
+            XCTAssertTrue(artist.error?.contains("artists") == true, artist.error ?? "")
+        }
+    }
+
+    func testRepeatedItemsAreAddedOnce() throws {
+        let requests = try MusicService.libraryAddRequests(
+            from: .array([entry("1", "album"), entry("1", "song"), entry("1", "album")])
+        )
+        XCTAssertEqual(
+            requests,
+            [.item(AddItem(id: "1", type: .album)), .item(AddItem(id: "1", type: .song))]
+        )
+    }
+
+    func testCatalogIDsAreLimitedToURLSafeCharacters() {
+        XCTAssertTrue(MusicService.isCatalogID("1616728060"))
+        XCTAssertTrue(MusicService.isCatalogID("pl.u-AkAmPlyUxXxXxX"))
+        XCTAssertFalse(MusicService.isCatalogID(""))
+        XCTAssertFalse(MusicService.isCatalogID("1,2"))
+        XCTAssertFalse(MusicService.isCatalogID("1&ids[songs]=2"))
+        XCTAssertFalse(MusicService.isCatalogID("a/b"))
+        XCTAssertFalse(MusicService.isCatalogID("١٢٣"))
+        XCTAssertFalse(MusicService.isCatalogID(String(repeating: "1", count: 101)))
+    }
+
+    func testLibraryAddRequestsUseTheAppleMusicAPIResourceTypes() throws {
+        let add = try XCTUnwrap(MusicService.libraryAddURL(for: AddItem(id: "1445817410", type: .musicVideo)))
+        let components = try XCTUnwrap(URLComponents(url: add, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.host, "api.music.apple.com")
+        XCTAssertEqual(components.path, "/v1/me/library")
+        XCTAssertEqual(components.queryItems, [URLQueryItem(name: "ids[music-videos]", value: "1445817410")])
+
+        let lookup = try XCTUnwrap(
+            MusicService.catalogLookupURL(storefront: "us", type: .album, ids: ["1", "2"])
+        )
+        XCTAssertEqual(
+            lookup.absoluteString,
+            "https://api.music.apple.com/v1/catalog/us/albums?ids=1,2&relate=library"
+        )
+    }
+
+    func testCatalogLookupReadsTitlesArtistsAndLibraryRelationships() throws {
+        let json = """
+            {"data": [
+              {"id": "1", "type": "albums",
+               "attributes": {"name": "In Library", "artistName": "Artist"},
+               "relationships": {"library": {"data": [{"id": "l.abc", "type": "library-albums"}]}}},
+              {"id": "2", "type": "albums",
+               "attributes": {"name": "Not In Library", "artistName": "Artist"},
+               "relationships": {"library": {"data": []}}},
+              {"id": "pl.3", "type": "playlists",
+               "attributes": {"name": "Playlist", "curatorName": "Curator"}}
+            ]}
+            """
+        let entries = try MusicService.catalogLookupEntries(from: Data(json.utf8))
+        XCTAssertEqual(
+            entries,
+            [
+                "1": .init(title: "In Library", artistName: "Artist", isInLibrary: true),
+                "2": .init(title: "Not In Library", artistName: "Artist", isInLibrary: false),
+                "pl.3": .init(title: "Playlist", artistName: "Curator", isInLibrary: false),
+            ]
+        )
+    }
+
+    func testAccountsWithoutASubscriptionOrSyncLibraryGetAClearError() {
+        XCTAssertNil(
+            MusicService.libraryAddAccountError(canPlayCatalogContent: true, hasCloudLibraryEnabled: true)
+        )
+        let noSubscription = MusicService.libraryAddAccountError(
+            canPlayCatalogContent: false,
+            hasCloudLibraryEnabled: false
+        )
+        XCTAssertTrue(
+            noSubscription?.localizedDescription.contains("Apple Music subscription") == true,
+            noSubscription?.localizedDescription ?? ""
+        )
+        let noSync = MusicService.libraryAddAccountError(
+            canPlayCatalogContent: true,
+            hasCloudLibraryEnabled: false
+        )
+        XCTAssertTrue(
+            noSync?.localizedDescription.contains("Sync Library") == true,
+            noSync?.localizedDescription ?? ""
+        )
+    }
+
+    func testLibraryAddErrorsNameTheStatusAndReason() {
+        XCTAssertEqual(
+            MusicService.libraryAddErrorMessage(status: 403, title: "Forbidden", detail: "No subscription"),
+            "Apple Music refused to add the item (HTTP 403): Forbidden: No subscription. Nothing was added."
+        )
+        XCTAssertEqual(
+            MusicService.libraryAddErrorMessage(status: 500, title: "", detail: ""),
+            "Apple Music refused to add the item (HTTP 500). Nothing was added."
+        )
+    }
+
+    func testResultsOmitMissingFields() throws {
+        let result = MusicLibraryAddResult(id: "1", type: "album", status: .alreadyInLibrary)
+        let data = try JSONEncoder().encode(result)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["id", "type", "status"])
+        XCTAssertEqual(object["status"] as? String, "alreadyInLibrary")
+    }
+
+    func testTheLibraryToolAddsWithoutDestroyingAndRepeatsSafely() throws {
+        let tool = try XCTUnwrap(MusicService.shared.tools.first { $0.name == "music_library_add" })
+        XCTAssertEqual(tool.annotations.readOnlyHint, false)
+        XCTAssertEqual(tool.annotations.destructiveHint, false)
+        XCTAssertEqual(tool.annotations.idempotentHint, true)
+    }
 }

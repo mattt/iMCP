@@ -8,6 +8,15 @@ private let artworkSize = 512
 private let defaultPlaylistTrackLimit = 100
 private let maximumPlaylistTrackLimit = 500
 
+/// Reads and controls the Music app, searches the Apple Music catalog,
+/// and (when the person allows it) adds catalog items to the Music library.
+///
+/// The tools that change things, `music_control` and `music_library_add`,
+/// follow the service's "Allow tools that make changes" setting.
+/// It starts on, because `music_control` came before the setting existed.
+/// `music_library_add` only adds to the library;
+/// it uses the Apple Music API through MusicKit,
+/// because `MusicLibrary.add(_:)` is unavailable on macOS.
 final class MusicService: Service {
     static let shared = MusicService()
 
@@ -19,7 +28,7 @@ final class MusicService: Service {
 
     /// Asks for Apple Music access when someone turns on the service.
     ///
-    /// Only the catalog tools use MusicKit.
+    /// Only the catalog tools, `music_catalog_search` and `music_library_add`, use MusicKit.
     /// The playback tools send Apple events to Music,
     /// and macOS asks for Automation permission the first time they do.
     /// A MusicKit denial therefore leaves the service on with only the playback tools working.
@@ -99,7 +108,8 @@ final class MusicService: Service {
 
         Tool(
             name: "music_catalog_search",
-            description: "Search the Apple Music catalog",
+            description:
+                "Search the Apple Music catalog. To add a song, album, playlist, or music video to the user's library, pass its id and type to music_library_add.",
             inputSchema: .object(
                 properties: [
                     "term": .string(description: "Search term"),
@@ -189,6 +199,59 @@ final class MusicService: Service {
             let id = try Self.playlistID(from: arguments["id"])
             let (offset, limit) = try Self.playlistTrackPage(from: arguments)
             return try await self.fetchPlaylistTracks(id: id, offset: offset, limit: limit)
+        }
+
+        Tool(
+            name: "music_library_add",
+            description: """
+                Add Apple Music catalog items to the user's Music library. \
+                Pass the id and type of each item as music_catalog_search returns them; \
+                songs, albums, playlists, and music videos can be added. \
+                Returns one result for each item, in order, with status added, alreadyInLibrary, or failed, \
+                and the item's title and artist when Apple Music returns them. \
+                added means Apple Music accepted the request; the item can take a moment to appear in the library. \
+                Adding an item that is already in the library changes nothing. \
+                Needs an Apple Music subscription with Sync Library on. \
+                Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "items": .array(
+                        description: "The catalog items to add, 1 to \(maximumLibraryAddItems)",
+                        items: .object(
+                            properties: [
+                                "id": .string(
+                                    description: "The item's catalog ID, from music_catalog_search"
+                                ),
+                                "type": .string(
+                                    description: "The item's type, from music_catalog_search",
+                                    enum: LibraryAddType.allCases.map { .string($0.rawValue) }
+                                ),
+                            ],
+                            required: ["id", "type"],
+                            additionalProperties: false
+                        ),
+                        minItems: 1,
+                        maxItems: maximumLibraryAddItems
+                    )
+                ],
+                required: ["items"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Add to Library",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: true
+            )
+        ) { arguments in
+            // `Service.call` refuses the call first; this keeps the tool safe where it is called directly.
+            guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "music_library_add") }
+            let requests = try Self.libraryAddRequests(from: arguments["items"])
+            try await self.authorizeCatalogAccess()
+            try await self.requireLibraryAddAccount()
+            return await self.addToLibrary(requests)
         }
     }
 }
@@ -1029,5 +1092,379 @@ extension MusicService {
             nextOffset: Self.nextPlaylistTrackOffset(offset: offset, limit: limit, total: total),
             tracks: tracks
         )
+    }
+}
+
+// MARK: - Library additions
+
+/// The most items that `music_library_add` takes in one call.
+private let maximumLibraryAddItems = 50
+
+/// The result of adding one catalog item with `music_library_add`.
+struct MusicLibraryAddResult: Encodable, Equatable {
+    enum Status: String, Encodable {
+        /// Apple Music accepted the request to add the item.
+        case added
+        /// The item was in the library before the call, so nothing changed.
+        case alreadyInLibrary
+        /// The item wasn't added; `error` says why.
+        case failed
+    }
+
+    /// The catalog ID that the client gave.
+    let id: String
+    /// The type that the client gave.
+    let type: String
+    var status: Status
+    var title: String?
+    var artistName: String?
+    var error: String?
+}
+
+extension MusicService {
+    /// A type of catalog item that the Apple Music API can add to the library,
+    /// named as `music_catalog_search` names it.
+    enum LibraryAddType: String, CaseIterable, Sendable {
+        case song
+        case album
+        case playlist
+        case musicVideo
+
+        /// The resource type in Apple Music API paths and `ids[…]` parameters.
+        var resourceType: String {
+            switch self {
+            case .song: return "songs"
+            case .album: return "albums"
+            case .playlist: return "playlists"
+            case .musicVideo: return "music-videos"
+            }
+        }
+
+        /// The type's name in messages.
+        var noun: String {
+            switch self {
+            case .musicVideo: return "music video"
+            default: return rawValue
+            }
+        }
+    }
+
+    /// A catalog item to add to the library.
+    struct LibraryAddItem: Hashable, Sendable {
+        let id: String
+        let type: LibraryAddType
+    }
+
+    /// One entry of the `items` argument of `music_library_add`:
+    /// an item to add, or the result for an entry that can't be added.
+    enum LibraryAddRequest: Equatable {
+        case item(LibraryAddItem)
+        case invalid(MusicLibraryAddResult)
+
+        var item: LibraryAddItem? {
+            if case .item(let item) = self { return item }
+            return nil
+        }
+    }
+
+    /// Parses the `items` argument of `music_library_add`.
+    ///
+    /// An entry with a missing or unknown ID or type becomes an `invalid` request,
+    /// so that the call still adds the other entries and reports each one.
+    /// An entry that repeats an earlier entry's ID and type is dropped,
+    /// because adding the same item twice changes nothing.
+    ///
+    /// - Throws: An error when the argument isn't an array of 1 to 50 entries.
+    static func libraryAddRequests(from value: Value?) throws -> [LibraryAddRequest] {
+        guard let entries = value?.arrayValue,
+            (1 ... maximumLibraryAddItems).contains(entries.count)
+        else {
+            throw NSError(
+                domain: "MusicServiceError",
+                code: 19,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Items must be an array of 1 to \(maximumLibraryAddItems) objects, each with the id and type of a result from music_catalog_search. Nothing was added."
+                ]
+            )
+        }
+
+        var seen: Set<LibraryAddItem> = []
+        var requests: [LibraryAddRequest] = []
+        for entry in entries {
+            let request = libraryAddRequest(from: entry)
+            if let item = request.item {
+                guard seen.insert(item).inserted else { continue }
+            }
+            requests.append(request)
+        }
+        return requests
+    }
+
+    private static func libraryAddRequest(from entry: Value) -> LibraryAddRequest {
+        let object = entry.objectValue
+        let rawID = object?["id"]?.stringValue ?? ""
+        let rawType = object?["type"]?.stringValue ?? ""
+
+        func invalid(_ message: String) -> LibraryAddRequest {
+            .invalid(MusicLibraryAddResult(id: rawID, type: rawType, status: .failed, error: message))
+        }
+
+        guard isCatalogID(rawID) else {
+            return invalid("The id must be a catalog ID from music_catalog_search. Nothing was added.")
+        }
+        guard let type = LibraryAddType(rawValue: rawType) else {
+            let expected = LibraryAddType.allCases.map(\.rawValue).joined(separator: ", ")
+            return invalid(
+                "The type must be one of \(expected). Other catalog results, such as artists and stations, can't be added to the library. Nothing was added."
+            )
+        }
+        return .item(LibraryAddItem(id: rawID, type: type))
+    }
+
+    /// Whether a string can be an Apple Music catalog ID,
+    /// such as `1616728060` for an album or `pl.f4d106fed2bd41149aaacabb233eb5eb` for a playlist.
+    ///
+    /// Accepting only these characters keeps the ID safe to put in a URL.
+    static func isCatalogID(_ id: String) -> Bool {
+        guard (1 ... 100).contains(id.count) else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII
+                && (CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" || scalar == "_")
+        }
+    }
+
+    /// The Apple Music API request that reads catalog items of one type
+    /// with their relationship to the person's library.
+    ///
+    /// The response gives each item's title and artist,
+    /// and a `library` relationship with data when the item is in the library.
+    /// A catalog item that the storefront doesn't have is missing from the response.
+    static func catalogLookupURL(storefront: String, type: LibraryAddType, ids: [String]) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.music.apple.com"
+        components.path = "/v1/catalog/\(storefront)/\(type.resourceType)"
+        components.queryItems = [
+            URLQueryItem(name: "ids", value: ids.joined(separator: ",")),
+            URLQueryItem(name: "relate", value: "library"),
+        ]
+        return components.url
+    }
+
+    /// The Apple Music API request that adds one catalog item to the library.
+    ///
+    /// The API answers 202 with no body,
+    /// and it ignores an ID that it can't add instead of returning an error.
+    static func libraryAddURL(for item: LibraryAddItem) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.music.apple.com"
+        components.path = "/v1/me/library"
+        components.queryItems = [
+            URLQueryItem(name: "ids[\(item.type.resourceType)]", value: item.id)
+        ]
+        return components.url
+    }
+
+    /// What a catalog lookup says about one item.
+    struct CatalogLookupEntry: Equatable {
+        var title: String?
+        var artistName: String?
+        var isInLibrary: Bool
+    }
+
+    private struct CatalogLookupResponse: Decodable {
+        struct Resource: Decodable {
+            struct Attributes: Decodable {
+                var name: String?
+                var artistName: String?
+                var curatorName: String?
+            }
+
+            struct Relationships: Decodable {
+                struct Relationship: Decodable {
+                    struct Identifier: Decodable {
+                        var id: String
+                    }
+
+                    var data: [Identifier]?
+                }
+
+                var library: Relationship?
+            }
+
+            var id: String
+            var attributes: Attributes?
+            var relationships: Relationships?
+        }
+
+        var data: [Resource]
+    }
+
+    /// Reads a response to a request from ``catalogLookupURL(storefront:type:ids:)``.
+    ///
+    /// - Returns: The entries by catalog ID.
+    static func catalogLookupEntries(from data: Data) throws -> [String: CatalogLookupEntry] {
+        let response = try JSONDecoder().decode(CatalogLookupResponse.self, from: data)
+        var entries: [String: CatalogLookupEntry] = [:]
+        for resource in response.data {
+            let attributes = resource.attributes
+            entries[resource.id] = CatalogLookupEntry(
+                title: attributes?.name,
+                artistName: attributes?.artistName ?? attributes?.curatorName,
+                isInLibrary: !(resource.relationships?.library?.data ?? []).isEmpty
+            )
+        }
+        return entries
+    }
+
+    /// The error for an Apple Music account that can't add catalog items to its library,
+    /// or `nil` when it can.
+    ///
+    /// Adding catalog items needs an Apple Music subscription
+    /// and Sync Library, which keeps the library in iCloud.
+    static func libraryAddAccountError(
+        canPlayCatalogContent: Bool,
+        hasCloudLibraryEnabled: Bool
+    ) -> NSError? {
+        if !canPlayCatalogContent {
+            return NSError(
+                domain: "MusicServiceError",
+                code: 17,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Adding Apple Music catalog items to the library needs an Apple Music subscription, and this account doesn't have one. Nothing was added."
+                ]
+            )
+        }
+        if !hasCloudLibraryEnabled {
+            return NSError(
+                domain: "MusicServiceError",
+                code: 18,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Adding Apple Music catalog items to the library needs Sync Library, which is off. Turn it on in Music > Settings > General. Nothing was added."
+                ]
+            )
+        }
+        return nil
+    }
+
+    /// Describes an error that the Apple Music API returned for one item.
+    static func libraryAddErrorMessage(status: Int, title: String, detail: String) -> String {
+        var message = "Apple Music refused to add the item (HTTP \(status))"
+        let reason = [title, detail].filter { !$0.isEmpty }.joined(separator: ": ")
+        if !reason.isEmpty {
+            message += ": \(reason)"
+        }
+        return message + ". Nothing was added."
+    }
+
+    private static func libraryAddErrorMessage(_ error: any Error) -> String {
+        if let error = error as? MusicDataRequest.Error {
+            return libraryAddErrorMessage(
+                status: error.status,
+                title: error.title,
+                detail: error.detailText
+            )
+        }
+        return "\(error.localizedDescription) Nothing was added."
+    }
+
+    /// Throws when the Apple Music account can't add catalog items to its library.
+    private func requireLibraryAddAccount() async throws {
+        let subscription = try await MusicSubscription.current
+        if let error = Self.libraryAddAccountError(
+            canPlayCatalogContent: subscription.canPlayCatalogContent,
+            hasCloudLibraryEnabled: subscription.hasCloudLibraryEnabled
+        ) {
+            throw error
+        }
+    }
+
+    /// Reads each type's items from the catalog with their relationship to the library.
+    ///
+    /// A type whose request fails is missing from the result,
+    /// and its items are added without a title or a check for the library.
+    private func lookUpCatalogItems(
+        _ items: [LibraryAddItem]
+    ) async -> [LibraryAddType: [String: CatalogLookupEntry]] {
+        let storefront: String
+        do {
+            storefront = try await MusicDataRequest.currentCountryCode
+        } catch {
+            log.error("Couldn't read the Apple Music storefront: \(error.localizedDescription)")
+            return [:]
+        }
+
+        var lookups: [LibraryAddType: [String: CatalogLookupEntry]] = [:]
+        for type in LibraryAddType.allCases {
+            let ids = items.filter { $0.type == type }.map(\.id)
+            guard !ids.isEmpty,
+                let url = Self.catalogLookupURL(storefront: storefront, type: type, ids: ids)
+            else { continue }
+
+            do {
+                let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
+                lookups[type] = try Self.catalogLookupEntries(from: response.data)
+            } catch {
+                log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
+            }
+        }
+        return lookups
+    }
+
+    /// Adds catalog items to the library, one request for each,
+    /// so that one failure doesn't stop or hide the others.
+    ///
+    /// Items already in the library are skipped.
+    /// The results are in the order of `requests`.
+    private func addToLibrary(_ requests: [LibraryAddRequest]) async -> [MusicLibraryAddResult] {
+        let lookups = await lookUpCatalogItems(requests.compactMap(\.item))
+
+        var results: [MusicLibraryAddResult] = []
+        for request in requests {
+            guard let item = request.item else {
+                if case .invalid(let result) = request { results.append(result) }
+                continue
+            }
+
+            var result = MusicLibraryAddResult(id: item.id, type: item.type.rawValue, status: .failed)
+            if let entries = lookups[item.type] {
+                guard let entry = entries[item.id] else {
+                    result.error =
+                        "No \(item.type.noun) has this ID in the Apple Music catalog for this account's country or region. Nothing was added."
+                    results.append(result)
+                    continue
+                }
+                result.title = entry.title
+                result.artistName = entry.artistName
+                if entry.isInLibrary {
+                    result.status = .alreadyInLibrary
+                    results.append(result)
+                    continue
+                }
+            }
+
+            do {
+                guard let url = Self.libraryAddURL(for: item) else {
+                    throw NSError(
+                        domain: "MusicServiceError",
+                        code: 19,
+                        userInfo: [NSLocalizedDescriptionKey: "The catalog ID can't be put in a request."]
+                    )
+                }
+                var urlRequest = URLRequest(url: url)
+                urlRequest.httpMethod = "POST"
+                _ = try await MusicDataRequest(urlRequest: urlRequest).response()
+                log.debug("Added catalog \(item.type.resourceType) \(item.id) to the library")
+                result.status = .added
+            } catch {
+                result.error = Self.libraryAddErrorMessage(error)
+            }
+            results.append(result)
+        }
+        return results
     }
 }
