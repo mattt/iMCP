@@ -1352,7 +1352,7 @@ actor ServerNetworkManager {
         gate: ConnectionApprovalGate
     ) async {
         let clientDescription = client.logDescription
-        let toolNames = Set(services.flatMap { $0.tools.map(\.name) })
+        let loggableToolNames = LoggableToolNames(services: services)
 
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
             log.debug("Handling ListPrompts request for \(connectionID)")
@@ -1404,8 +1404,7 @@ actor ServerNetworkManager {
                 )
             }
 
-            // A client can send any text as a tool name, so only the name of a tool that iMCP has is logged.
-            let toolName = toolNames.contains(params.name) ? params.name : "unknown tool"
+            let toolName = loggableToolNames.label(for: params.name)
             log.notice(
                 "Tool call received from \(connectionID), client \(clientDescription, privacy: .public): \(toolName, privacy: .public)"
             )
