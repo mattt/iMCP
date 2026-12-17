@@ -203,6 +203,7 @@ extension OutboundConfirming {
     /// Runs `perform` after the person approves `change`, or right away when its event involves no one else.
     func approve<T>(_ change: CalendarChange, then perform: () async throws -> T) async throws -> T {
         guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
+            try Task.checkCancellation()
             return try await perform()
         }
         return try await approve(request, then: perform)

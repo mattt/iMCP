@@ -429,6 +429,23 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertFalse(isDeleted)
     }
 
+    func testACancelledCallLeavesAnEventThatInvolvesNoOneElseAlone() async {
+        let change = CalendarChange(original: event([me]))
+        let call = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            var isDeleted = false
+            do {
+                try await FakeConfirmer(.declined).approve(change) { isDeleted = true }
+                XCTFail("deleted after cancellation")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+            return isDeleted
+        }
+        let isDeleted = await call.value
+        XCTAssertFalse(isDeleted)
+    }
+
     func testAnApprovedChangeIsMadeAfterAskingOnceForTheClient() async throws {
         let confirmer = FakeConfirmer(.approved)
         let change = CalendarChange(original: event([ana]))
