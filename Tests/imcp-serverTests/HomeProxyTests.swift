@@ -892,7 +892,8 @@ private struct SlowHomeBackend: HomeBackend {
     }
 }
 
-/// A backend whose calls wait until they are cancelled.
+/// A backend whose calls wait until they are cancelled,
+/// and that wraps errors as `HomeKitBackend` does.
 private final class WaitingHomeBackend: HomeBackend, Sendable {
     private let started = AsyncStream<Void>.makeStream()
     private let finished = AsyncStream<Void>.makeStream()
@@ -900,8 +901,12 @@ private final class WaitingHomeBackend: HomeBackend, Sendable {
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
         defer { finished.continuation.yield() }
         started.continuation.yield()
-        try await Task.sleep(for: .seconds(60))
-        return .object(["homes": .array([])])
+        do {
+            try await Task.sleep(for: .seconds(60))
+            return .object(["homes": .array([])])
+        } catch {
+            throw HomeError.toolCallError(for: error) { "\($0)" }
+        }
     }
 
     /// Returns once a call has started.

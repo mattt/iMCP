@@ -8,6 +8,16 @@ struct HomeError: LocalizedError, CustomStringConvertible {
 }
 
 extension HomeError {
+    /// Returns the error that a Home tool call throws for `error`.
+    ///
+    /// A `CancellationError` passes through unchanged,
+    /// so that the server sends no response to a call that the client cancelled.
+    /// Any other error becomes a `HomeError` with the message that `message` gives for it.
+    static func toolCallError(for error: any Error, message: (any Error) -> String) -> any Error {
+        if error is CancellationError { return error }
+        return HomeError(message(error))
+    }
+
     /// Returns the error for a HomeKit call that HomeKit may have refused
     /// because iMCP Helper had no window on screen.
     ///
