@@ -84,10 +84,11 @@ final class CalendarChangeTests: XCTestCase {
 
     private func laterPeople(
         after event: Occurrence,
+        ofEventWithIdentifier identifier: String = "series",
         span: EKSpan = .futureEvents,
         among occurrences: [Occurrence]
     ) -> [Person] {
-        CalendarChange.laterPeople(after: event, ofEventWithIdentifier: "series", span: span) { interval in
+        CalendarChange.laterPeople(after: event, ofEventWithIdentifier: identifier, span: span) { interval in
             occurrences.filter { $0.startDate >= interval.start && $0.startDate <= interval.end }
         }
     }
@@ -107,6 +108,24 @@ final class CalendarChangeTests: XCTestCase {
             laterPeople(after: chosen, span: .thisEvent, among: occurrences),
             [],
             "a change to one occurrence doesn't reach the others"
+        )
+    }
+
+    func testTheIdentifierOfADetachedOccurrenceStandsForItsSeries() {
+        let chosen = Occurrence("series/RID=2", week: 2)
+        let laterOccurrences = [
+            Occurrence("series", week: 3, people: [ana]), Occurrence("series/RID=3", week: 3, people: [ana]),
+        ]
+        for later in laterOccurrences {
+            XCTAssertEqual(
+                laterPeople(after: chosen, ofEventWithIdentifier: "series/RID=2", among: [chosen, later]),
+                [ana]
+            )
+        }
+        let other = Occurrence("series-2", week: 3, people: [ana])
+        XCTAssertEqual(
+            laterPeople(after: chosen, ofEventWithIdentifier: "series/RID=2", among: [chosen, other]),
+            []
         )
     }
 

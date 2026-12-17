@@ -183,8 +183,10 @@ extension CalendarChange {
             let start = [event.startDate, event.occurrenceDate].compactMap({ $0 }).min(),
             let end = Calendar.current.date(byAdding: .year, value: 4, to: start)
         else { return [] }
+        // The identifier can be that of a detached occurrence, which would match only itself.
+        let seriesIdentifier = identifier.components(separatedBy: "/RID=")[0]
         return search(DateInterval(start: start, end: end))
-            .filter { $0.startDate >= start && $0.isOccurrence(ofEventWithIdentifier: identifier) }
+            .filter { $0.startDate >= start && $0.isOccurrence(ofEventWithIdentifier: seriesIdentifier) }
             .flatMap(\.people)
     }
 }
