@@ -980,14 +980,14 @@ Reading, listing, and searching are always allowed:
   It leaves out hidden files unless `includeHidden` is true.
 - `files_stat` describes a file or folder, and can include its SHA-256.
 - `files_read` returns text, decoded from UTF-8, UTF-16, or Windows text,
-  up to 256 KB at a time by default and 1 MB at most,
+  up to 256 KiB at a time by default and 1 MiB at most,
   and says when it was cut short.
-  A binary file comes back as base64 up to 256 KB, and is refused beyond that
+  A binary file comes back as base64 up to 256 KiB, and is refused beyond that
   unless you ask for it in pieces.
 - `files_search` finds files by name, and text inside them,
   and stops at a limit or after a time budget of 10 seconds by default,
   and says when it did.
-  It reads only text files up to 2 MB, and never follows a link out of a folder.
+  It reads only text files up to 2 MiB, and never follows a link out of a folder.
 
 Changing files needs the service's **Allow tools that make changes** setting
 in the Files settings, where it is off by default.
@@ -998,7 +998,7 @@ and does its work relative to that folder,
 so a folder or file that is swapped for a link after iMCP checked the path
 is refused and not written through.
 
-- `files_write` writes a text file of up to 1 MB.
+- `files_write` writes a text file of up to 1 MiB.
   It creates a new file, and replaces an existing one
   only if you pass the `expectedModified` or `expectedSha256`
   that `files_stat` or `files_read` returned and the file still matches,
@@ -1015,8 +1015,8 @@ The Photos tool `photos_save` saves an image or a video
 that a client sends as base64 `data`,
 or that it reads from a shared folder as `path`,
 with the same rules for paths.
-`data` can be up to 7 MB after decoding,
-because `imcp-server` takes messages of up to 10 MB
+`data` can be up to 7 MiB after decoding,
+because `imcp-server` takes messages of up to 10 MiB
 and base64 makes data about a third larger,
 so a larger file must come from a shared folder.
 Both need the Photos service's **Allow tools that make changes** setting,
