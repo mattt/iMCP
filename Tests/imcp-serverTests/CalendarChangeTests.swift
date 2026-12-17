@@ -316,6 +316,11 @@ final class CalendarChangeTests: XCTestCase {
             try lines(CalendarChange(original: event([Person(name: "Ana Diaz", url: url)]))).last,
             "May Be Notified: 1 with an address too long to show"
         )
+        XCTAssertEqual(
+            try lines(CalendarChange(original: event([Person(name: nil, url: url), ana, ben]))).last,
+            "May Be Notified: Ana Diaz (ana@example.com), ben@example.com, and 1 more",
+            "it doesn't hide the addresses that fit"
+        )
     }
 
     func testAStrangerWithAColleaguesNameShowsTheirOwnAddress() throws {

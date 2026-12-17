@@ -136,15 +136,17 @@ struct CalendarChange {
         return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
     }
 
-    /// Lists the first entries that fit whole, and counts the rest,
+    /// Lists up to five entries that fit whole, and counts the rest,
     /// so that the 600 characters of a detail can't cut off an address or hide how many there are.
     private static func list(_ entries: [String], maxLength: Int = 600) -> String {
-        for count in stride(from: min(entries.count, 5), to: 0, by: -1) {
-            let shown = entries.prefix(count).joined(separator: ", ")
-            let line = entries.count > count ? "\(shown), and \(entries.count - count) more" : shown
-            if line.count <= maxLength { return line }
+        func line(_ shown: [String]) -> String {
+            let others = entries.count - shown.count
+            return shown.joined(separator: ", ") + (others > 0 ? ", and \(others) more" : "")
         }
-        return "\(entries.count) with an address too long to show"
+        let shown = entries.reduce(into: [String]()) { shown, entry in
+            if shown.count < 5, line(shown + [entry]).count <= maxLength { shown.append(entry) }
+        }
+        return shown.isEmpty ? "\(entries.count) with an address too long to show" : line(shown)
     }
 }
 
