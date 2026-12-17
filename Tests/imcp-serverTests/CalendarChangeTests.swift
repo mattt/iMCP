@@ -47,7 +47,7 @@ final class CalendarChangeTests: XCTestCase {
     }
 
     func testPeopleBeforeAndAfterTheChangeCountOnce() {
-        // Moving an event to another calendar can drop its people.
+        // An edit, such as a move to another calendar, can't hide who was in the event.
         XCTAssertEqual(CalendarChange(original: event([me, ana]), edited: event([])).otherPeople, [ana])
         XCTAssertEqual(CalendarChange(original: event([]), edited: event([ben])).otherPeople, [ben])
         XCTAssertEqual(
@@ -198,21 +198,30 @@ final class CalendarChangeTests: XCTestCase {
         }
     }
 
-    func testARefusedDeletionLeavesTheEventAlone() async {
-        let cases: [(OutboundConfirmationAnswer, OutboundConfirmationError)] = [
-            (.declined, .declined(action: "Delete Event")),
-            (.timedOut, .timedOut(action: "Delete Event")),
-            (.busy, .busy(action: "Delete Event")),
+    func testARefusedChangeLeavesTheEventAlone() async {
+        let original = event([ana])
+        var edited = original
+        edited.title = "Budget"
+        let changes = [
+            ("Delete Event", CalendarChange(original: original)),
+            ("Update Event", CalendarChange(original: original, edited: edited)),
         ]
-        for (answer, expected) in cases {
-            var saved: CalendarChange.Event? = event([ana])
-            do {
-                try await FakeConfirmer(answer).approve(CalendarChange(original: event([ana]))) { saved = nil }
-                XCTFail("deleted after \(answer)")
-            } catch {
-                XCTAssertEqual(error as? OutboundConfirmationError, expected)
+        for (action, change) in changes {
+            let cases: [(OutboundConfirmationAnswer, OutboundConfirmationError)] = [
+                (.declined, .declined(action: action)),
+                (.timedOut, .timedOut(action: action)),
+                (.busy, .busy(action: action)),
+            ]
+            for (answer, expected) in cases {
+                var saved: CalendarChange.Event? = original
+                do {
+                    try await FakeConfirmer(answer).approve(change) { saved = change.edited }
+                    XCTFail("\(action) went ahead after \(answer)")
+                } catch {
+                    XCTAssertEqual(error as? OutboundConfirmationError, expected)
+                }
+                XCTAssertEqual(saved?.title, original.title, "\(action), \(answer)")
             }
-            XCTAssertNotNil(saved, "\(answer)")
         }
     }
 

@@ -739,7 +739,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people, the user must confirm in iMCP before it is updated.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -1214,6 +1214,9 @@ final class CalendarService: Service {
                 )
             }
 
+            // The people in the event now count, whatever the edits below do to them.
+            let original = CalendarChange.Event(event)
+
             if case .string(let title) = arguments["title"] {
                 event.title = title
             } else if case .null = arguments["title"] {
@@ -1295,7 +1298,15 @@ final class CalendarService: Service {
                 event.alarms = []
             }
 
-            try store.save(event, span: span)
+            let change = CalendarChange(
+                original: original,
+                edited: .init(event),
+                newAlarmCount: newAlarms?.count ?? (clearAlarms ? 0 : nil),
+                span: span
+            )
+            try await self.confirmer.approve(change) {
+                try store.save(event, span: span)
+            }
             if let oldKey, oldKey != self.key(for: event) {
                 self.createdEvents.record(self.key(for: event), replacing: oldKey)
             }
