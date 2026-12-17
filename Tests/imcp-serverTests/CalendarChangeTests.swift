@@ -101,7 +101,7 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertNil(change.confirmationRequest(clientName: nil))
         change.laterPeople = laterPeople(after: chosen, among: occurrences)
         XCTAssertEqual(change.otherPeople, [ana])
-        XCTAssertTrue(try lines(change).contains("People: Ana Diaz (ana@example.com)"))
+        XCTAssertTrue(try lines(change).contains("May Be Notified: Ana Diaz (ana@example.com)"))
 
         XCTAssertEqual(
             laterPeople(after: chosen, span: .thisEvent, among: occurrences),
@@ -162,7 +162,7 @@ final class CalendarChangeTests: XCTestCase {
             request.details.map { "\($0.label): \($0.value)" },
             [
                 "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)",
-                "People: Ana Diaz (ana@example.com), ben@example.com",
+                "May Be Notified: Ana Diaz (ana@example.com), ben@example.com",
             ]
         )
     }
@@ -236,7 +236,7 @@ final class CalendarChangeTests: XCTestCase {
     func testMissingTextHasAPlaceholder() throws {
         XCTAssertEqual(
             try lines(CalendarChange(original: CalendarChange.Event(title: " \n", people: [ana]))),
-            ["Event: Untitled", "When: None", "Calendar: None", "People: Ana Diaz (ana@example.com)"]
+            ["Event: Untitled", "When: None", "Calendar: None", "May Be Notified: Ana Diaz (ana@example.com)"]
         )
     }
 
@@ -264,7 +264,7 @@ final class CalendarChangeTests: XCTestCase {
         let url = URL(string: "https://example.com/" + String(repeating: "x", count: 600))!
         XCTAssertEqual(
             try lines(CalendarChange(original: event([Person(name: "Ana Diaz", url: url)]))).last,
-            "People: 1 with an address too long to show"
+            "May Be Notified: 1 with an address too long to show"
         )
     }
 
@@ -272,7 +272,7 @@ final class CalendarChangeTests: XCTestCase {
         let url = URL(string: "mailto:stranger@example.net")!
         XCTAssertEqual(
             try lines(CalendarChange(original: event([ana, Person(name: ana.name, url: url)]))).last,
-            "People: Ana Diaz (ana@example.com), Ana Diaz (stranger@example.net)"
+            "May Be Notified: Ana Diaz (ana@example.com), Ana Diaz (stranger@example.net)"
         )
         XCTAssertEqual(
             Person(name: "Ana Diaz (ana@example.com)", url: url).displayName,

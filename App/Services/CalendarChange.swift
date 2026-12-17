@@ -63,7 +63,7 @@ struct CalendarChange {
             Self.detail("Event", original.title, placeholder: "Untitled"),
             Self.detail("When", original.when()),
             Self.detail("Calendar", original.calendar),
-            Self.detail("People", Self.list(people.map(\.displayName))),
+            Self.detail("May Be Notified", Self.list(people.map(\.displayName))),
         ]
         if original.isRecurring {
             details.append(

@@ -248,7 +248,8 @@ and goes ahead only after you click its button.
 Calendar asks this way before `events_update` or `events_delete` changes an event that involves other people,
 because the calendar's server can tell them about the change.
 An event involves other people when an attendee or the organizer is someone other than you.
-The window shows the event, the people in it, and, for an update, what changes.
+The window shows the event, the people who may be notified, with their addresses,
+and, for an update, what changes.
 A change to this and all future events of a recurring event
 also counts the people in later occurrences, up to four years ahead.
 Other changes to your calendars don't ask.
