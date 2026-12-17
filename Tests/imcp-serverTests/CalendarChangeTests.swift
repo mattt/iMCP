@@ -1,0 +1,175 @@
+import EventKit
+import Foundation
+import XCTest
+
+/// These tests make no event store, so they can't reach the person's calendars.
+final class CalendarChangeTests: XCTestCase {
+    private typealias Person = CalendarChange.Person
+
+    private let me = Person(name: "Sam", url: URL(string: "mailto:sam@example.com")!, isCurrentUser: true)
+    private let ana = Person(name: "Ana Diaz", url: URL(string: "mailto:ana@example.com")!)
+    private let ben = Person(name: nil, url: URL(string: "mailto:ben@example.com")!)
+
+    private func event(_ people: [Person]) -> CalendarChange.Event {
+        CalendarChange.Event(
+            title: "Planning",
+            start: Date(timeIntervalSince1970: 1_797_606_000),
+            end: Date(timeIntervalSince1970: 1_797_609_600),
+            calendarIdentifier: "id-work",
+            calendar: "Work (iCloud)",
+            location: "Room 4",
+            notes: "Bring the budget.",
+            url: URL(string: "https://example.com/plan"),
+            availability: "busy",
+            people: people
+        )
+    }
+
+    private func lines(_ change: CalendarChange) throws -> [String] {
+        try XCTUnwrap(change.confirmationRequest(clientName: nil)).details.map { "\($0.label): \($0.value)" }
+    }
+
+    // MARK: - Who is involved
+
+    func testOnlyAnEventWithOtherPeopleNeedsApproval() {
+        for (people, isAsked) in [([], false), ([me], false), ([me, me], false), ([ana], true), ([me, ben], true)] {
+            let event = event(people)
+            for change in [CalendarChange(original: event), CalendarChange(original: event, edited: event)] {
+                XCTAssertEqual(change.confirmationRequest(clientName: nil) != nil, isAsked, "\(people)")
+            }
+        }
+    }
+
+    func testPeopleBeforeAndAfterTheChangeCountOnce() {
+        // Moving an event to another calendar can drop its people.
+        XCTAssertEqual(CalendarChange(original: event([me, ana]), edited: event([])).otherPeople, [ana])
+        XCTAssertEqual(CalendarChange(original: event([]), edited: event([ben])).otherPeople, [ben])
+        XCTAssertEqual(
+            CalendarChange(original: event([ana, me, ana]), edited: event([ana, ben])).otherPeople,
+            [ana, ben]
+        )
+    }
+
+    // MARK: - What the person sees
+
+    func testDeletingShowsTheEventAndItsPeople() throws {
+        let request = try XCTUnwrap(
+            CalendarChange(original: event([me, ana, ben])).confirmationRequest(clientName: "Claude")
+        )
+        XCTAssertEqual(request.action, "Delete Event")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertNil(request.body)
+        let when = OutboundConfirmationRequest.sanitized(try XCTUnwrap(event([]).when()), maxLength: 600)
+        XCTAssertEqual(
+            request.details.map { "\($0.label): \($0.value)" },
+            ["Event: Planning", "When: \(when)", "Calendar: Work (iCloud)", "People: Ana Diaz, ben@example.com"]
+        )
+    }
+
+    func testUpdatingShowsOnlyWhatChanges() throws {
+        let original = event([ana])
+        var edited = original
+        edited.title = "Budget"
+        edited.calendarIdentifier = "id-home"
+        edited.calendar = "Home (iCloud)"
+        edited.location = nil
+        edited.notes = "Line one\nLine two"
+        edited.url = URL(string: "https://example.com/budget")
+        edited.availability = "free"
+
+        let change = CalendarChange(original: original, edited: edited, newAlarmCount: 2)
+        let request = try XCTUnwrap(change.confirmationRequest(clientName: nil))
+        XCTAssertEqual(request.action, "Update Event")
+        XCTAssertEqual(request.body, "Line one\nLine two", "the notes are shown as they will be saved")
+        XCTAssertEqual(request.details.first?.value, "Planning", "the event is named as the person knows it")
+        XCTAssertEqual(
+            try lines(change).dropFirst(4),
+            [
+                "New Title: Budget", "New Calendar: Home (iCloud)", "New Location: None",
+                "New URL: https://example.com/budget", "New Availability: Free", "New Alarms: 2",
+                "New Notes: Shown below",
+            ]
+        )
+    }
+
+    func testEveryPropertyThatCanChangeIsShown() throws {
+        let edits: [(String, (inout CalendarChange.Event) -> Void)] = [
+            ("New Title", { $0.title = nil }),
+            ("New Time", { $0.start = $0.start?.addingTimeInterval(-60) }),
+            ("New Time", { $0.end = $0.end?.addingTimeInterval(60) }),
+            ("New Time", { $0.isAllDay = true }),
+            // Two accounts can have calendars with the same title.
+            ("New Calendar", { $0.calendarIdentifier = "id-work-2" }),
+            ("New Location", { $0.location = "Room 5" }),
+            ("New URL", { $0.url = nil }),
+            ("New Availability", { $0.availability = "free" }),
+            ("New Notes", { $0.notes = nil }),
+            ("New Notes", { $0.notes = "" }),
+        ]
+        for (label, edit) in edits {
+            var change = CalendarChange(original: event([ana]), edited: event([ana]))
+            edit(&change.edited!)
+            let request = try XCTUnwrap(change.confirmationRequest(clientName: nil))
+            XCTAssertEqual(request.details.dropFirst(4).map(\.label), [label])
+            XCTAssertNil(request.body, "only new notes are shown in full")
+        }
+        let same = event([ana])
+        XCTAssertEqual(
+            try lines(CalendarChange(original: same, edited: same, newAlarmCount: 0)).last,
+            "New Alarms: None"
+        )
+        XCTAssertEqual(try lines(CalendarChange(original: same, edited: same)).last, "Changes: None")
+    }
+
+    func testARecurringEventShowsHowFarTheChangeReaches() throws {
+        var event = event([ana])
+        XCTAssertFalse(try lines(CalendarChange(original: event)).contains { $0.hasPrefix("Applies To") })
+        event.isRecurring = true
+        XCTAssertEqual(try lines(CalendarChange(original: event)).last, "Applies To: Only this event")
+        XCTAssertEqual(
+            try lines(CalendarChange(original: event, span: .futureEvents)).last,
+            "Applies To: This and all future events"
+        )
+    }
+
+    func testMissingTextHasAPlaceholder() throws {
+        XCTAssertEqual(
+            try lines(CalendarChange(original: CalendarChange.Event(title: " \n", people: [ana]))),
+            ["Event: Untitled", "When: None", "Calendar: None", "People: Ana Diaz"]
+        )
+    }
+
+    func testALongListOfPeopleKeepsItsCount() throws {
+        let people = (1 ... 40).map {
+            Person(
+                name: "\($0)" + String(repeating: "x", count: 200),
+                url: URL(string: "mailto:\($0)@example.com")!
+            )
+        }
+        let line = try XCTUnwrap(lines(CalendarChange(original: event(people))).last)
+        XCTAssertTrue(line.hasPrefix("People: 1xxx"))
+        XCTAssertTrue(line.hasSuffix("…, and 30 more"), line)
+    }
+
+    func testPeopleWithoutANameShowTheirAddress() {
+        XCTAssertEqual(ana.displayName, "Ana Diaz")
+        XCTAssertEqual(ben.displayName, "ben@example.com")
+        XCTAssertEqual(Person(name: "\u{202E} ", url: ben.url).displayName, "ben@example.com")
+        XCTAssertEqual(Person(name: nil, url: URL(string: "urn:uuid:1")!).displayName, "urn:uuid:1")
+    }
+
+    func testDatesAreShownInTheCalendarsTimeZone() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "GMT"))
+        func when(_ event: CalendarChange.Event) -> String? {
+            event.when(locale: Locale(identifier: "en_US"), calendar: calendar)
+                .map { OutboundConfirmationRequest.sanitized($0, maxLength: 600) }
+        }
+        var event = event([])
+        XCTAssertEqual(when(event), "Dec 18, 2026, 3:00 – 4:00 PM")
+        event.isAllDay = true
+        XCTAssertEqual(when(event), "Dec 18, 2026, all day")
+        event.end = event.start?.addingTimeInterval(-1)
+        XCTAssertNil(when(event))
+    }
+}
