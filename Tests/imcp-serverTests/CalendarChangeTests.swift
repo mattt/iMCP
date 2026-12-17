@@ -56,6 +56,14 @@ final class CalendarChangeTests: XCTestCase {
         )
     }
 
+    func testAnOrganizerWhoAlsoAttendsCountsOnce() {
+        let organizer = Person(name: nil, url: URL(string: "MAILTO:Ana@Example.com")!)
+        XCTAssertEqual(CalendarChange(original: event([organizer, me, ana])).otherPeople, [organizer])
+
+        let namesake = Person(name: ana.name, url: URL(string: "mailto:ana@example.net")!)
+        XCTAssertEqual(CalendarChange(original: event([ana, namesake])).otherPeople, [ana, namesake])
+    }
+
     // MARK: - Series
 
     private struct Occurrence: CalendarOccurrence {
@@ -93,7 +101,7 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertNil(change.confirmationRequest(clientName: nil))
         change.laterPeople = laterPeople(after: chosen, among: occurrences)
         XCTAssertEqual(change.otherPeople, [ana])
-        XCTAssertTrue(try lines(change).contains("People: Ana Diaz"))
+        XCTAssertTrue(try lines(change).contains("People: Ana Diaz (ana@example.com)"))
 
         XCTAssertEqual(
             laterPeople(after: chosen, span: .thisEvent, among: occurrences),
@@ -152,7 +160,10 @@ final class CalendarChangeTests: XCTestCase {
         let when = OutboundConfirmationRequest.sanitized(try XCTUnwrap(event([]).when()), maxLength: 600)
         XCTAssertEqual(
             request.details.map { "\($0.label): \($0.value)" },
-            ["Event: Planning", "When: \(when)", "Calendar: Work (iCloud)", "People: Ana Diaz, ben@example.com"]
+            [
+                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)",
+                "People: Ana Diaz (ana@example.com), ben@example.com",
+            ]
         )
     }
 
@@ -225,27 +236,64 @@ final class CalendarChangeTests: XCTestCase {
     func testMissingTextHasAPlaceholder() throws {
         XCTAssertEqual(
             try lines(CalendarChange(original: CalendarChange.Event(title: " \n", people: [ana]))),
-            ["Event: Untitled", "When: None", "Calendar: None", "People: Ana Diaz"]
+            ["Event: Untitled", "When: None", "Calendar: None", "People: Ana Diaz (ana@example.com)"]
         )
     }
 
-    func testALongListOfPeopleKeepsItsCount() throws {
-        let people = (1 ... 40).map {
-            Person(
-                name: "\($0)" + String(repeating: "x", count: 200),
-                url: URL(string: "mailto:\($0)@example.com")!
+    func testALongListOfPeopleKeepsWholeAddressesAndItsCount() throws {
+        // The longest address that email allows has 254 characters.
+        for (addressLength, shown) in [(20, 5), (70, 5), (254, 1)] {
+            let people = (10 ..< 50).map { index in
+                let name = "\(index)" + String(repeating: "x", count: 200)
+                let address = "\(index)@example.com"
+                let padding = String(repeating: "y", count: addressLength - address.count)
+                return Person(name: name, url: URL(string: "mailto:\(padding)\(address)")!)
+            }
+            let detail = try XCTUnwrap(
+                CalendarChange(original: event(people)).confirmationRequest(clientName: nil)?.details.last
             )
+            XCTAssertLessThanOrEqual(detail.value.count, 600)
+            XCTAssertTrue(detail.value.hasSuffix(", and \(40 - shown) more"), detail.value)
+            for person in people.prefix(shown) {
+                XCTAssertTrue(detail.value.contains("… (\(person.address))"), detail.value)
+            }
         }
-        let line = try XCTUnwrap(lines(CalendarChange(original: event(people))).last)
-        XCTAssertTrue(line.hasPrefix("People: 1xxx"))
-        XCTAssertTrue(line.hasSuffix("…, and 30 more"), line)
+    }
+
+    func testAnAddressTooLongForTheLineIsNotShownInPart() throws {
+        let url = URL(string: "https://example.com/" + String(repeating: "x", count: 600))!
+        XCTAssertEqual(
+            try lines(CalendarChange(original: event([Person(name: "Ana Diaz", url: url)]))).last,
+            "People: 1 with an address too long to show"
+        )
+    }
+
+    func testAStrangerWithAColleaguesNameShowsTheirOwnAddress() throws {
+        let url = URL(string: "mailto:stranger@example.net")!
+        XCTAssertEqual(
+            try lines(CalendarChange(original: event([ana, Person(name: ana.name, url: url)]))).last,
+            "People: Ana Diaz (ana@example.com), Ana Diaz (stranger@example.net)"
+        )
+        XCTAssertEqual(
+            Person(name: "Ana Diaz (ana@example.com)", url: url).displayName,
+            "stranger@example.net",
+            "a name can't pass for an address"
+        )
+    }
+
+    func testALongNameIsShortenedInsteadOfTheAddress() {
+        XCTAssertEqual(
+            Person(name: String(repeating: "x", count: 1_000), url: ana.url).displayName,
+            String(repeating: "x", count: 39) + "… (ana@example.com)"
+        )
     }
 
     func testPeopleWithoutANameShowTheirAddress() {
-        XCTAssertEqual(ana.displayName, "Ana Diaz")
         XCTAssertEqual(ben.displayName, "ben@example.com")
         XCTAssertEqual(Person(name: "\u{202E} ", url: ben.url).displayName, "ben@example.com")
+        XCTAssertEqual(Person(name: "ben@example.com", url: ben.url).displayName, "ben@example.com")
         XCTAssertEqual(Person(name: nil, url: URL(string: "urn:uuid:1")!).displayName, "urn:uuid:1")
+        XCTAssertEqual(Person(name: nil, url: URL(string: "mailto:%20")!).displayName, "mailto:%20")
     }
 
     func testDatesAreShownInTheCalendarsTimeZone() throws {

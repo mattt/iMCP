@@ -11,7 +11,7 @@ import Foundation
 /// because an event's participants can't be made outside EventKit, as tests need to.
 struct CalendarChange {
     /// An attendee or the organizer of an event.
-    struct Person: Hashable {
+    struct Person: Equatable {
         var name: String?
         /// The participant's address, which is usually a `mailto:` URL.
         var url: URL
@@ -46,10 +46,12 @@ struct CalendarChange {
     var laterPeople: [Person] = []
 
     /// Everyone the event involves before or after the change, except the person using iMCP.
+    ///
+    /// Each address counts once, because an organizer is often an attendee as well.
     var otherPeople: [Person] {
-        var seen: Set<Person> = []
+        var seen: Set<String> = []
         return (original.people + (edited?.people ?? []) + laterPeople)
-            .filter { !$0.isCurrentUser && seen.insert($0).inserted }
+            .filter { !$0.isCurrentUser && seen.insert($0.address.lowercased()).inserted }
     }
 
     /// What to ask the person, or `nil` when the event involves no one else.
@@ -61,7 +63,7 @@ struct CalendarChange {
             Self.detail("Event", original.title, placeholder: "Untitled"),
             Self.detail("When", original.when()),
             Self.detail("Calendar", original.calendar),
-            Self.detail("People", Self.list(people)),
+            Self.detail("People", Self.list(people.map(\.displayName))),
         ]
         if original.isRecurring {
             details.append(
@@ -123,10 +125,15 @@ struct CalendarChange {
         return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
     }
 
-    /// Names the first people and counts the rest, so that shortening a long list can't hide how many there are.
-    private static func list(_ people: [Person]) -> String {
-        let shown = people.prefix(10).map(\.displayName).joined(separator: ", ")
-        return people.count > 10 ? "\(shown), and \(people.count - 10) more" : shown
+    /// Lists the first entries that fit whole in the 600 characters of a detail, and counts the rest,
+    /// so that shortening the line can't hide an address or how many there are.
+    private static func list(_ entries: [String]) -> String {
+        for count in stride(from: min(entries.count, 5), to: 0, by: -1) {
+            let shown = entries.prefix(count).joined(separator: ", ")
+            let line = entries.count > count ? "\(shown), and \(entries.count - count) more" : shown
+            if line.count <= 600 { return line }
+        }
+        return "\(entries.count) with an address too long to show"
     }
 }
 
@@ -199,15 +206,21 @@ extension CalendarChange.Person {
         self.init(name: participant.name, url: participant.url, isCurrentUser: participant.isCurrentUser)
     }
 
-    /// The name, or else the address, on one short line.
+    /// The email address, or the whole URL when it has none.
+    var address: String {
+        let isEmail = url.scheme?.lowercased() == "mailto"
+        let path = isEmail ? URLComponents(url: url, resolvingAgainstBaseURL: false)?.path : nil
+        let address = OutboundConfirmationRequest.sanitized(path ?? "", maxLength: .max)
+        return address.isEmpty ? url.absoluteString : address
+    }
+
+    /// The name, shortened when it's long, and the whole address.
+    ///
+    /// Whoever sends an invitation chooses the names in it, so a name alone doesn't say who someone is.
+    /// A name with an "@" is left out, because it repeats the address or passes for another one.
     var displayName: String {
-        let name = OutboundConfirmationRequest.sanitized(name ?? "", maxLength: 50)
-        guard name.isEmpty else { return name }
-        let address = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? ""
-        return OutboundConfirmationRequest.sanitized(
-            url.scheme?.lowercased() == "mailto" && !address.isEmpty ? address : url.absoluteString,
-            maxLength: 50
-        )
+        let name = OutboundConfirmationRequest.sanitized(name ?? "", maxLength: 40)
+        return name.isEmpty || name.contains("@") ? address : "\(name) (\(address))"
     }
 }
 
