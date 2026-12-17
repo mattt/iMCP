@@ -128,7 +128,23 @@ struct CalendarChange {
     }
 }
 
+extension OutboundConfirming {
+    /// Runs `perform` after the person approves `change`, or right away when its event involves no one else.
+    ///
+    /// Call it as the last step before saving or removing the event, after anything that could fail on its own.
+    func approve<T>(_ change: CalendarChange, then perform: () async throws -> T) async throws -> T {
+        guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
+            return try await perform()
+        }
+        return try await approve(request, then: perform)
+    }
+}
+
 extension CalendarChange.Person {
+    init(_ participant: EKParticipant) {
+        self.init(name: participant.name, url: participant.url, isCurrentUser: participant.isCurrentUser)
+    }
+
     /// The name, or else the address, on one short line.
     var displayName: String {
         let name = OutboundConfirmationRequest.sanitized(name ?? "", maxLength: 50)
@@ -142,6 +158,23 @@ extension CalendarChange.Person {
 }
 
 extension CalendarChange.Event {
+    init(_ event: EKEvent) {
+        self.init(
+            title: event.title,
+            start: event.startDate,
+            end: event.endDate,
+            isAllDay: event.isAllDay,
+            isRecurring: event.hasRecurrenceRules || event.isDetached,
+            calendarIdentifier: event.calendar?.calendarIdentifier,
+            calendar: event.calendar.map { "\($0.title) (\($0.source.title))" },
+            location: event.location,
+            notes: event.notes,
+            url: event.url,
+            availability: event.availability.stringValue,
+            people: ([event.organizer] + (event.attendees ?? [])).compactMap { $0.map(CalendarChange.Person.init) }
+        )
+    }
+
     /// When the event takes place, or `nil` if its dates are missing or out of order.
     func when(locale: Locale = .current, calendar: Calendar = .current) -> String? {
         guard let start, let end, start <= end else { return nil }

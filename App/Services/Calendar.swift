@@ -20,6 +20,13 @@ final class CalendarService: Service {
 
     private let createdEvents = CreatedEvents()
 
+    /// Asks the person before a change to an event that involves other people.
+    private let confirmer: any OutboundConfirming
+
+    init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
+        self.confirmer = confirmer
+    }
+
     private func key(for event: EKEvent) -> CreatedEvents.Key? {
         .init(
             calendar: event.calendar?.calendarIdentifier,
@@ -578,7 +585,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_delete",
             description:
-                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete.",
+                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete. If the event involves other people, the user must confirm in iMCP before it is deleted.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -717,7 +724,10 @@ final class CalendarService: Service {
             // Check write access in the calendar of the event that is actually removed.
             try self.requireWrite(event)
             let oldKey = self.key(for: event)
-            try store.remove(event, span: span, commit: true)
+            let change = CalendarChange(original: .init(event), span: span)
+            try await self.confirmer.approve(change) {
+                try store.remove(event, span: span, commit: true)
+            }
             if let oldKey { self.createdEvents.record(nil, replacing: oldKey) }
 
             return Value.object([

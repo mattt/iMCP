@@ -2,6 +2,12 @@ import EventKit
 import Foundation
 import XCTest
 
+/// Takes the place of the app's confirmer, because this target doesn't include its window.
+/// It declines, so no test can approve a change by leaving the confirmer out.
+struct MacOutboundConfirmer: OutboundConfirming {
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer { .declined }
+}
+
 /// These tests make no event store, so they can't reach the person's calendars.
 final class CalendarChangeTests: XCTestCase {
     private typealias Person = CalendarChange.Person
@@ -171,5 +177,78 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(when(event), "Dec 18, 2026, all day")
         event.end = event.start?.addingTimeInterval(-1)
         XCTAssertNil(when(event))
+    }
+
+    // MARK: - Asking before the change
+
+    private actor FakeConfirmer: OutboundConfirming {
+        private let answer: OutboundConfirmationAnswer
+        private let cancelsCaller: Bool
+        private(set) var requests: [OutboundConfirmationRequest] = []
+
+        init(_ answer: OutboundConfirmationAnswer, cancelsCaller: Bool = false) {
+            self.answer = answer
+            self.cancelsCaller = cancelsCaller
+        }
+
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            requests.append(request)
+            if cancelsCaller { withUnsafeCurrentTask { $0?.cancel() } }
+            return answer
+        }
+    }
+
+    func testARefusedDeletionLeavesTheEventAlone() async {
+        let cases: [(OutboundConfirmationAnswer, OutboundConfirmationError)] = [
+            (.declined, .declined(action: "Delete Event")),
+            (.timedOut, .timedOut(action: "Delete Event")),
+            (.busy, .busy(action: "Delete Event")),
+        ]
+        for (answer, expected) in cases {
+            var saved: CalendarChange.Event? = event([ana])
+            do {
+                try await FakeConfirmer(answer).approve(CalendarChange(original: event([ana]))) { saved = nil }
+                XCTFail("deleted after \(answer)")
+            } catch {
+                XCTAssertEqual(error as? OutboundConfirmationError, expected)
+            }
+            XCTAssertNotNil(saved, "\(answer)")
+        }
+    }
+
+    func testACancelledCallLeavesTheEventAlone() async {
+        let confirmer = FakeConfirmer(.approved, cancelsCaller: true)
+        let change = CalendarChange(original: event([ana]))
+        let call = Task {
+            var isDeleted = false
+            do {
+                try await confirmer.approve(change) { isDeleted = true }
+                XCTFail("deleted after cancellation")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+            return isDeleted
+        }
+        let isDeleted = await call.value
+        XCTAssertFalse(isDeleted)
+    }
+
+    func testAnApprovedChangeIsMadeAfterAskingOnceForTheClient() async throws {
+        let confirmer = FakeConfirmer(.approved)
+        let change = CalendarChange(original: event([ana]))
+        let result = try await ToolCallContext.$clientName.withValue("com.example.client") {
+            try await confirmer.approve(change) { "deleted" }
+        }
+        XCTAssertEqual(result, "deleted")
+        let requests = await confirmer.requests
+        XCTAssertEqual(requests, [change.confirmationRequest(clientName: "com.example.client")])
+    }
+
+    func testAChangeThatInvolvesNoOneElseIsMadeWithoutAsking() async throws {
+        let confirmer = FakeConfirmer(.declined)
+        let result = try await confirmer.approve(CalendarChange(original: event([me]))) { "deleted" }
+        XCTAssertEqual(result, "deleted")
+        let requests = await confirmer.requests
+        XCTAssertEqual(requests, [])
     }
 }
