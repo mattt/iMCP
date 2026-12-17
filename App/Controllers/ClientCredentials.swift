@@ -154,18 +154,20 @@ struct ClientAdmission: Equatable, Sendable {
     /// which the approval dialog, the "Client Connected" notification, and Settings show.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
-    func toolCallClient(reportedName: String?) -> ToolCallClient {
-        if let verifiedIdentifier {
-            ToolCallClient(name: verifiedIdentifier, isVerified: true)
-        } else {
-            ToolCallClient(name: reportedName, isVerified: false)
-        }
+    ///
+    /// `claimedName` is the `name` that the client sends there, even if it also sends a title.
+    func toolCallClient(reportedName: String?, claimedName: String?) -> ToolCallClient {
+        ToolCallClient(
+            name: verifiedIdentifier ?? reportedName,
+            isVerified: verifiedIdentifier != nil,
+            claimedName: claimedName
+        )
     }
 }
 
 /// The client name that a connection's tool calls show, and whether iMCP verified it.
 ///
-/// See ``ClientAdmission/toolCallClient(reportedName:)``.
+/// See ``ClientAdmission/toolCallClient(reportedName:claimedName:)``.
 struct ToolCallClient: Equatable, Sendable {
     /// The signing identifier of a verified client, or else the name that the client reports.
     var name: String?
@@ -173,16 +175,22 @@ struct ToolCallClient: Equatable, Sendable {
     /// that a verified code signature admitted.
     var isVerified: Bool
 
-    /// How the log names the client.
+    /// The `name` that the client sends in its `initialize` request, not its title.
+    var claimedName: String?
+
+    /// The client in the log, for anyone who can read the log.
     ///
-    /// A client chooses the name that it reports,
-    /// so that name is made safe to show and marked as not verified.
-    var logDescription: String {
-        if isVerified, let name { return name }
-        // The system cuts a long log entry, which could remove "(not verified)".
-        // One character can hold any number of combining marks, so limit the scalars as well.
-        let reportedName = ClientName.sanitized(name ?? "").unicodeScalars.prefix(ClientName.maximumLength)
-        return "\(String(reportedName)) (not verified)"
+    /// A client that isn't verified can put anything in its names,
+    /// including personal information, so the label leaves them out.
+    var logLabel: String {
+        guard isVerified, let name else { return "(not verified)" }
+        return name
+    }
+
+    /// ``claimedName`` on one short line, which the log must keep private.
+    var privateLogName: String {
+        // Sanitizing reads the whole name, which can be very long, so cut it first.
+        ClientName.sanitized(String((claimedName ?? "").unicodeScalars.prefix(ClientName.maximumLength)))
     }
 }
 
