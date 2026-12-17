@@ -31,6 +31,10 @@ final class CalendarChangeTests: XCTestCase {
         )
     }
 
+    private func alarm(minutes: Int, emailAddress: String? = nil) -> CalendarChange.Alarm {
+        CalendarChange.Alarm(emailAddress: emailAddress, trigger: .int(minutes))
+    }
+
     private func lines(_ change: CalendarChange) throws -> [String] {
         try XCTUnwrap(change.confirmationRequest(clientName: nil)).details.map { "\($0.label): \($0.value)" }
     }
@@ -99,7 +103,7 @@ final class CalendarChangeTests: XCTestCase {
             chosen, Occurrence("series", week: 3), Occurrence("series/RID=4", week: 4, people: [me, ana]),
         ]
         var change = CalendarChange(original: event([]), span: .futureEvents)
-        change.original.isRecurring = true
+        change.original?.isRecurring = true
         change.laterPeople = laterPeople(after: chosen, among: occurrences)
         XCTAssertEqual(change.otherPeople, [ana])
         XCTAssertTrue(try lines(change).contains("May Be Notified: Ana Diaz (ana@example.com)"))
@@ -211,8 +215,9 @@ final class CalendarChangeTests: XCTestCase {
         edited.notes = "Line one\nLine two"
         edited.url = URL(string: "https://example.com/budget")
         edited.availability = "free"
+        edited.alarms = [alarm(minutes: 10), alarm(minutes: 20)]
 
-        let change = CalendarChange(original: original, edited: edited, newAlarmCount: 2)
+        let change = CalendarChange(original: original, edited: edited)
         let request = try XCTUnwrap(change.confirmationRequest(clientName: nil))
         XCTAssertEqual(request.action, "Update Event")
         XCTAssertEqual(request.body, "Line one\nLine two", "the notes are shown as they will be saved")
@@ -238,6 +243,7 @@ final class CalendarChangeTests: XCTestCase {
             ("New Location", { $0.location = "Room 5" }),
             ("New URL", { $0.url = nil }),
             ("New Availability", { $0.availability = "free" }),
+            ("New Alarms", { $0.alarms = [self.alarm(minutes: 10)] }),
             ("New Notes", { $0.notes = nil }),
             ("New Notes", { $0.notes = "" }),
         ]
@@ -249,42 +255,101 @@ final class CalendarChangeTests: XCTestCase {
             XCTAssertNil(request.body, "only new notes are shown in full")
         }
         let same = event([ana])
-        XCTAssertEqual(
-            try lines(CalendarChange(original: same, edited: same, newAlarmCount: 0)).last,
-            "New Alarms: None"
-        )
+        var withAlarm = same
+        withAlarm.alarms = [alarm(minutes: 10)]
+        XCTAssertEqual(try lines(CalendarChange(original: withAlarm, edited: same)).last, "New Alarms: None")
         XCTAssertEqual(try lines(CalendarChange(original: same, edited: same)).last, "Changes: None")
     }
 
     func testNewAlarmsShowWhereTheySendEmail() throws {
-        func alarms(_ count: Int, _ addresses: [String]) throws -> String? {
-            let event = event([ana])
-            return try lines(
-                CalendarChange(original: event, edited: event, newAlarmCount: count, newAlarmAddresses: addresses)
-            ).last
+        func alarms(_ addresses: [String]) throws -> String? {
+            let original = event([ana])
+            var edited = original
+            edited.alarms = addresses.map { alarm(minutes: 10, emailAddress: $0) }
+            return try lines(CalendarChange(original: original, edited: edited)).last
         }
-        XCTAssertEqual(try alarms(1, ["ben@example.com"]), "New Alarms: 1, sending email to ben@example.com")
+        XCTAssertEqual(try alarms(["ben@example.com"]), "New Alarms: 1, sending email to ben@example.com")
         XCTAssertEqual(
-            try alarms(4, ["ben@example.com", "", "a\nb@example.com", "ben@example.com"]),
+            try alarms(["ben@example.com", "", "a\nb@example.com", "ben@example.com"]),
             "New Alarms: 4, sending email to ben@example.com, a b@example.com"
         )
 
         let long = (10 ..< 20).map { "\($0)" + String(repeating: "x", count: 240) + "@example.com" }
         XCTAssertEqual(
-            try alarms(10, long),
+            try alarms(long),
             "New Alarms: 10, sending email to \(long[0]), \(long[1]), and 8 more"
         )
     }
 
-    func testAnAlarmAddressAloneDoesNotAsk() {
-        let event = event([me])
-        let change = CalendarChange(
-            original: event,
-            edited: event,
-            newAlarmCount: 1,
-            newAlarmAddresses: ["ben@example.com"]
+    func testSavingAnEventWithAnAlarmThatSendsEmailAsks() throws {
+        let plain = event([me])
+        var emailing = plain
+        emailing.alarms = [alarm(minutes: 10), alarm(minutes: 20, emailAddress: "ben@example.com")]
+
+        XCTAssertEqual(
+            try lines(CalendarChange(original: plain, edited: emailing)).dropFirst(3),
+            ["New Alarms: 2, sending email to ben@example.com"]
         )
-        XCTAssertNil(change.confirmationRequest(clientName: nil))
+        // An alarm that the event already had sends what the update changes.
+        var edited = emailing
+        edited.title = "Budget"
+        edited.alarms.reverse()
+        XCTAssertEqual(
+            try lines(CalendarChange(original: emailing, edited: edited)).dropFirst(3),
+            ["Alarms: 2, sending email to ben@example.com", "New Title: Budget"]
+        )
+
+        XCTAssertNil(CalendarChange(original: emailing, edited: plain).confirmationRequest(clientName: nil))
+        XCTAssertNil(CalendarChange(original: emailing).confirmationRequest(clientName: nil))
+        emailing.alarms = [alarm(minutes: 10, emailAddress: "\u{202E} ")]
+        XCTAssertNil(CalendarChange(edited: emailing).confirmationRequest(clientName: nil))
+    }
+
+    func testCreatingShowsWhatWillBeSaved() throws {
+        var new = event([])
+        XCTAssertNil(CalendarChange(edited: new).confirmationRequest(clientName: nil))
+        new.alarms = [alarm(minutes: 10, emailAddress: "ben@example.com")]
+        new.isRecurring = true
+        new.recurrence = [RemindersService.value(for: EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil))]
+        let request = try XCTUnwrap(CalendarChange(edited: new).confirmationRequest(clientName: "Claude"))
+        XCTAssertEqual(request.action, "Create Event")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertEqual(request.body, "Bring the budget.")
+        let when = OutboundConfirmationRequest.sanitized(try XCTUnwrap(new.when()), maxLength: 600)
+        XCTAssertEqual(
+            request.details.map { "\($0.label): \($0.value)" },
+            [
+                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)", "Location: Room 4",
+                "URL: https://example.com/plan", "Repeats: Weekly", "Alarms: 1, sending email to ben@example.com",
+            ]
+        )
+
+        let bare = CalendarChange.Event(title: "Planning", notes: "", alarms: new.alarms)
+        XCTAssertEqual(
+            try lines(CalendarChange(edited: bare)),
+            [
+                "Event: Planning", "When: None", "Calendar: None", "Repeats: No",
+                "Alarms: 1, sending email to ben@example.com",
+            ]
+        )
+        XCTAssertNil(CalendarChange(edited: bare).confirmationRequest(clientName: nil)?.body)
+    }
+
+    func testAnAlarmIsCopiedFromEventKit() {
+        let alarm = EKAlarm(relativeOffset: -600)
+        XCTAssertEqual(CalendarChange.Alarm(alarm), CalendarChange.Alarm(EKAlarm(relativeOffset: -600)))
+        XCTAssertNotEqual(CalendarChange.Alarm(alarm), CalendarChange.Alarm(EKAlarm(relativeOffset: -1200)))
+        alarm.emailAddress = "ben@example.com"
+        XCTAssertEqual(CalendarChange.Alarm(alarm).emailAddress, "ben@example.com")
+    }
+
+    func testAnAlarmAddressLongerThanEmailAllowsIsRefused() throws {
+        func alarm(addressLength: Int) throws -> EKAlarm {
+            let address = String(repeating: "x", count: addressLength)
+            return try CalendarService.alarm(from: ["minutes": 10, "emailAddress": .string(address)])
+        }
+        XCTAssertEqual(try alarm(addressLength: 254).emailAddress?.count, 254)
+        XCTAssertThrowsError(try alarm(addressLength: 255))
     }
 
     func testARecurringEventShowsHowFarTheChangeReaches() throws {
@@ -404,7 +469,10 @@ final class CalendarChangeTests: XCTestCase {
         let original = event([ana])
         var edited = original
         edited.title = "Budget"
+        var emailing = event([])
+        emailing.alarms = [alarm(minutes: 10, emailAddress: "ben@example.com")]
         let changes = [
+            ("Create Event", CalendarChange(edited: emailing)),
             ("Delete Event", CalendarChange(original: original)),
             ("Update Event", CalendarChange(original: original, edited: edited)),
         ]
@@ -474,7 +542,7 @@ final class CalendarChangeTests: XCTestCase {
 
     func testOnlyToolsThatCanReachOtherPeopleAreOpenWorld() {
         let openWorld = CalendarService().tools.filter { $0.annotations.openWorldHint != false }.map(\.name)
-        XCTAssertEqual(openWorld, ["events_delete", "events_update"])
+        XCTAssertEqual(openWorld, ["events_create", "events_delete", "events_update"])
     }
 
     func testAChangeThatInvolvesNoOneElseIsMadeWithoutAsking() async throws {

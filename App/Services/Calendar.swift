@@ -269,7 +269,8 @@ final class CalendarService: Service {
         }
         Tool(
             name: "events_create",
-            description: "Create a new calendar event with specified properties",
+            description:
+                "Create a new calendar event with specified properties. If the event has an alarm that sends email, the user must confirm in iMCP before it is created.",
             inputSchema: .object(
                 properties: [
                     "title": .string(),
@@ -408,7 +409,7 @@ final class CalendarService: Service {
             annotations: .init(
                 title: "Create Event",
                 destructiveHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.
@@ -572,8 +573,9 @@ final class CalendarService: Service {
                 event.recurrenceRules = [recurrenceRule]
             }
 
-            // Save the event
-            try store.save(event, span: .thisEvent)
+            try await self.confirmer.approve(CalendarChange(edited: .init(event))) {
+                try store.save(event, span: .thisEvent)
+            }
             self.createdEvents.record(self.key(for: event))
 
             var result = Event(event)
@@ -738,7 +740,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people or the change applies to all future events of a recurring event, the user must confirm in iMCP before it is updated.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people or has an alarm that sends email, or the change applies to all future events of a recurring event, the user must confirm in iMCP before it is updated.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -1298,8 +1300,6 @@ final class CalendarService: Service {
             }
 
             change.edited = .init(event)
-            change.newAlarmCount = newAlarms?.count ?? (clearAlarms ? 0 : nil)
-            change.newAlarmAddresses = newAlarms?.compactMap(\.emailAddress) ?? []
             try await self.confirmer.approve(change) {
                 try store.save(event, span: span)
             }
@@ -1367,7 +1367,7 @@ final class CalendarService: Service {
     /// Builds an alarm from an alarm configuration object, throwing on any
     /// malformed entry: a silent nil would drop out of compactMap and
     /// replace an event's alarms with a shorter, partial list.
-    private static func alarm(from value: Value) throws -> EKAlarm {
+    static func alarm(from value: Value) throws -> EKAlarm {
         guard case .object(let config) = value else {
             throw NSError(
                 domain: "CalendarError",
@@ -1581,7 +1581,17 @@ final class CalendarService: Service {
 
         switch config["emailAddress"] {
         case nil: break
-        case .string(let email): alarm.emailAddress = email
+        case .string(let email) where email.utf8.count <= CalendarChange.maxAddressLength:
+            alarm.emailAddress = email
+        case .string:
+            throw NSError(
+                domain: "CalendarError",
+                code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Alarm emailAddress must be at most \(CalendarChange.maxAddressLength) characters long."
+                ]
+            )
         default:
             throw NSError(
                 domain: "CalendarError",
