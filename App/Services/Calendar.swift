@@ -1214,7 +1214,7 @@ final class CalendarService: Service {
                 )
             }
 
-            // The people in the event now count, whatever the edits below do to them.
+            // Capture the people before the edits, which could remove them.
             var change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
 
             if case .string(let title) = arguments["title"] {

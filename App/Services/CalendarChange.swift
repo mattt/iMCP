@@ -35,7 +35,6 @@ struct CalendarChange {
         var people: [Person] = []
     }
 
-    /// The event before the change.
     var original: Event
     /// The event after the change, or `nil` when the change deletes it.
     var edited: Event?
@@ -155,7 +154,6 @@ protocol CalendarOccurrence {
     var startDate: Date! { get }
     /// When the series scheduled the occurrence, which stays the same when the occurrence is moved.
     var occurrenceDate: Date! { get }
-    /// The organizer and the attendees.
     var people: [CalendarChange.Person] { get }
 }
 
