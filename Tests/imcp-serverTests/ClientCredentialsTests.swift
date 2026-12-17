@@ -677,6 +677,25 @@ final class ClientCredentialsTests: XCTestCase {
         )
     }
 
+    /// The log shows a client's name as readable text,
+    /// so a reported name can't add lines or pass for a verified client.
+    func testLogMarksAndSanitizesReportedNames() {
+        let identifier = "com.anthropic.claude-code"
+        XCTAssertEqual(ToolCallClient(name: identifier, isVerified: true).logDescription, identifier)
+        XCTAssertEqual(
+            ToolCallClient(name: identifier, isVerified: false).logDescription,
+            "com.anthropic.claude-code (not verified)"
+        )
+        XCTAssertEqual(
+            ToolCallClient(name: "Claude\nTool call received", isVerified: false).logDescription,
+            "Claude Tool call received (not verified)"
+        )
+        XCTAssertEqual(
+            ToolCallClient(name: nil, isVerified: false).logDescription,
+            "Unnamed Client (not verified)"
+        )
+    }
+
     // MARK: - Sessions
 
     func testRevokingCredentialReturnsItsConnections() {

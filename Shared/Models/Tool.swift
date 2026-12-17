@@ -86,16 +86,24 @@ extension CallTool.Result {
     /// audio or image content for audio or image data, JSON text for any other value,
     /// and for an error, the result that ``init(toolError:)`` makes.
     ///
+    /// - Parameters:
+    ///   - name: The tool, as anyone who can read the log sees it.
+    ///   - connectionID: The client connection that made the call.
+    ///   - clientLabel: The client, as anyone who can read the log sees it.
+    ///   - operation: Runs the tool.
     /// - Returns: `nil` if `operation` returns `nil` because the service doesn't have the tool.
     /// - Throws: The `CancellationError` of a call that was cancelled.
     static func forToolCall(
         named name: String,
         connectionID: UUID,
+        clientLabel: String = "(not verified)",
         operation: () async throws -> Value?
     ) async throws -> CallTool.Result? {
         do {
             guard let value = try await operation() else { return nil }
-            log.notice("Tool \(name) executed successfully for \(connectionID)")
+            log.notice(
+                "Tool \(name, privacy: .public) executed successfully for \(connectionID), client \(clientLabel, privacy: .public)"
+            )
             switch value {
             case .data(let mimeType?, let data) where mimeType.hasPrefix("audio/"):
                 return CallTool.Result(
@@ -124,10 +132,14 @@ extension CallTool.Result {
             do {
                 result = try CallTool.Result(toolError: error)
             } catch {
-                log.notice("Tool \(name) was cancelled for \(connectionID)")
+                log.notice(
+                    "Tool \(name, privacy: .public) was cancelled for \(connectionID), client \(clientLabel, privacy: .public)"
+                )
                 throw error
             }
-            log.error("Error executing tool \(name): \(error.localizedDescription)")
+            log.error(
+                "Error executing tool \(name, privacy: .public) for \(connectionID), client \(clientLabel, privacy: .public): \(error.localizedDescription, privacy: .private)"
+            )
             return result
         }
     }

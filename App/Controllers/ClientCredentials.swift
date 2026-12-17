@@ -172,6 +172,17 @@ struct ToolCallClient: Equatable, Sendable {
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
     var isVerified: Bool
+
+    /// How the log names the client.
+    ///
+    /// A client chooses the name that it reports,
+    /// so that name is made safe to show and marked as not verified.
+    var logDescription: String {
+        guard isVerified, let name else {
+            return "\(ClientName.sanitized(name ?? "")) (not verified)"
+        }
+        return name
+    }
 }
 
 extension ToolCallContext {

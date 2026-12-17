@@ -1351,6 +1351,9 @@ actor ServerNetworkManager {
         client: ToolCallClient,
         gate: ConnectionApprovalGate
     ) async {
+        let clientDescription = client.logDescription
+        let toolNames = Set(services.flatMap { $0.tools.map(\.name) })
+
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
             log.debug("Handling ListPrompts request for \(connectionID)")
             return ListPrompts.Result(prompts: [])
@@ -1401,7 +1404,11 @@ actor ServerNetworkManager {
                 )
             }
 
-            log.notice("Tool call received from \(connectionID): \(params.name)")
+            // A client can send any text as a tool name, so only the name of a tool that iMCP has is logged.
+            let toolName = toolNames.contains(params.name) ? params.name : "unknown tool"
+            log.notice(
+                "Tool call received from \(connectionID), client \(clientDescription, privacy: .public): \(toolName, privacy: .public)"
+            )
 
             guard await self.isEnabledState else {
                 log.notice("Tool call rejected: iMCP is disabled")
@@ -1418,7 +1425,7 @@ actor ServerNetworkManager {
             }
 
             if await self.disabledTools.contains(params.name) {
-                log.notice("Tool call rejected: \(params.name) is disabled")
+                log.notice("Tool call rejected: \(toolName, privacy: .public) is disabled")
                 return CallTool.Result(
                     content: [
                         .text(
@@ -1440,8 +1447,9 @@ actor ServerNetworkManager {
                 {
                     guard
                         let result = try await CallTool.Result.forToolCall(
-                            named: params.name,
+                            named: toolName,
                             connectionID: connectionID,
+                            clientLabel: clientDescription,
                             operation: {
                                 try await ToolCallContext.withCall(
                                     connectionID: connectionID,
