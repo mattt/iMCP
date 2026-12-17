@@ -2338,12 +2338,12 @@ final class PhotosService: Service {
     }
 
     static func saveRequest(from arguments: [String: Value]) throws -> SaveRequest {
-        let data = try argument("data", in: arguments, as: \.stringValue)
+        let data = try saveData(in: arguments)
         let path = try argument("path", in: arguments, as: \.stringValue)
         let source: SaveRequest.Source
         switch (data, path) {
         case (let data?, nil):
-            source = .data(try saveData(fromBase64: data))
+            source = .data(data)
         case (nil, let path?):
             guard !path.isEmpty else {
                 throw PhotosError.invalidArgument("path must not be empty")
@@ -2389,6 +2389,24 @@ final class PhotosService: Service {
         return request
     }
 
+    /// The `data` argument, decoded and checked, or nil if it is absent.
+    ///
+    /// The MCP SDK decodes a JSON string that is a valid data URL as `Value.data`,
+    /// and leaves other strings, such as plain base64, as `Value.string`,
+    /// so `data` can arrive as either.
+    static func saveData(in arguments: [String: Value]) throws -> Data? {
+        switch arguments["data"] {
+        case nil, .null?:
+            return nil
+        case .string(let text)?:
+            return try saveData(fromBase64: text)
+        case .data(_, let data)?:
+            return try checkedSaveData(data)
+        default:
+            throw PhotosError.invalidArgument("data must be a string of base64, or a data URL")
+        }
+    }
+
     /// Decodes `data`, which is base64 or a data URL with base64 content,
     /// and checks that it is within ``maxSaveDataBytes``.
     static func saveData(fromBase64 text: String) throws -> Data {
@@ -2401,8 +2419,15 @@ final class PhotosService: Service {
             }
             encoded = encoded[encoded.index(after: comma)...]
         }
-        guard let data = Data(base64Encoded: String(encoded), options: .ignoreUnknownCharacters), !data.isEmpty
-        else {
+        guard let data = Data(base64Encoded: String(encoded), options: .ignoreUnknownCharacters) else {
+            throw PhotosError.invalidArgument("data must be the file's content in base64")
+        }
+        return try checkedSaveData(data)
+    }
+
+    /// Checks that decoded data is not empty and is within ``maxSaveDataBytes``.
+    private static func checkedSaveData(_ data: Data) throws -> Data {
+        guard !data.isEmpty else {
             throw PhotosError.invalidArgument("data must be the file's content in base64")
         }
         guard data.count <= maxSaveDataBytes else {

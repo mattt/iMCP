@@ -1132,6 +1132,51 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(fromPath, PhotosService.SaveRequest(source: .path("Downloads/sunset.heic")))
     }
 
+    /// Arguments decoded from JSON text by the MCP SDK, as a client's tool call arrives.
+    private func decodedArguments(_ json: String) throws -> [String: Value] {
+        try JSONDecoder().decode([String: Value].self, from: Data(json.utf8))
+    }
+
+    func testSaveArgumentsDecodedFromJSONAcceptDataURLsAndBase64() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        let base64 = png.base64EncodedString()
+        let inputs = [
+            "data:image/png;base64,\(base64)",
+            "data:image/png;charset=utf-8;base64,\(base64)",
+            "data:image/png;name=a.png;base64,\(base64)",
+            "data:;base64,\(base64)",
+            base64,
+        ]
+        for input in inputs {
+            let arguments = try decodedArguments(#"{"data": "\#(input)"}"#)
+            let request = try PhotosService.saveRequest(from: arguments)
+            XCTAssertEqual(request.source, .data(png), input)
+        }
+        // The SDK turns a valid data URL into data, so the tool must take both kinds of value.
+        let decoded = try decodedArguments(#"{"data": "data:image/png;base64,\#(base64)"}"#)
+        XCTAssertEqual(decoded["data"]?.dataValue?.1, png)
+    }
+
+    func testSaveArgumentsDecodedFromJSONApplyTheSameChecks() throws {
+        let empty = try decodedArguments(#"{"data": "data:image/png;base64,"}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: empty)) { error in
+            XCTAssertTrue("\(error)".contains("data must be the file's content in base64"), "\(error)")
+        }
+
+        let over = Data(count: maxSaveDataBytes + 1).base64EncodedString()
+        for input in ["data:image/png;base64,\(over)", over] {
+            let arguments = try decodedArguments(#"{"data": "\#(input)"}"#)
+            XCTAssertThrowsError(try PhotosService.saveRequest(from: arguments)) { error in
+                XCTAssertTrue("\(error)".contains("\(maxSaveDataBytes + 1) bytes"), "\(error)")
+            }
+        }
+
+        let both = try decodedArguments(#"{"data": "data:image/png;base64,iVBORw0KGgo=", "path": "Shared/a.png"}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: both))
+        let number = try decodedArguments(#"{"data": 1}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: number))
+    }
+
     func testInvalidSaveArgumentsAreErrors() {
         let data = Value.string(Data([0xFF, 0xD8, 0xFF]).base64EncodedString())
         let invalid: [[String: Value]] = [
