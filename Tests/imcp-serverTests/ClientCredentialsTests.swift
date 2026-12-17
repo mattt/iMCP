@@ -694,6 +694,11 @@ final class ClientCredentialsTests: XCTestCase {
             ToolCallClient(name: nil, isVerified: false).logDescription,
             "Unnamed Client (not verified)"
         )
+
+        let padded = identifier + String(repeating: "\u{FE0F}", count: 500)
+        let description = ToolCallClient(name: padded, isVerified: false).logDescription
+        XCTAssertTrue(description.hasSuffix(" (not verified)"))
+        XCTAssertLessThan(description.utf8.count, 300)
     }
 
     // MARK: - Sessions

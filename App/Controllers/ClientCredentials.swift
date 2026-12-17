@@ -178,10 +178,11 @@ struct ToolCallClient: Equatable, Sendable {
     /// A client chooses the name that it reports,
     /// so that name is made safe to show and marked as not verified.
     var logDescription: String {
-        guard isVerified, let name else {
-            return "\(ClientName.sanitized(name ?? "")) (not verified)"
-        }
-        return name
+        if isVerified, let name { return name }
+        // One character can hold any number of combining marks, so limit the scalars as well.
+        // The system cuts a long log entry, which could remove the mark after the name.
+        let reportedName = ClientName.sanitized(name ?? "").unicodeScalars.prefix(ClientName.maximumLength)
+        return "\(String(reportedName)) (not verified)"
     }
 }
 

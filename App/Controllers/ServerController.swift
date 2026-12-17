@@ -1411,7 +1411,9 @@ actor ServerNetworkManager {
             )
 
             guard await self.isEnabledState else {
-                log.notice("Tool call rejected: iMCP is disabled")
+                log.notice(
+                    "Tool call rejected: \(toolName, privacy: .public) for client \(clientDescription, privacy: .public), iMCP is disabled"
+                )
                 return CallTool.Result(
                     content: [
                         .text(
@@ -1425,7 +1427,9 @@ actor ServerNetworkManager {
             }
 
             if await self.disabledTools.contains(params.name) {
-                log.notice("Tool call rejected: \(toolName, privacy: .public) is disabled")
+                log.notice(
+                    "Tool call rejected: \(toolName, privacy: .public) for client \(clientDescription, privacy: .public), the tool is disabled"
+                )
                 return CallTool.Result(
                     content: [
                         .text(
@@ -1479,7 +1483,9 @@ actor ServerNetworkManager {
                     "Tool \(params.name, privacy: .public) belongs to \(serviceId, privacy: .public), whose binding is \(state, privacy: .public)"
                 )
             }
-            log.error("Tool not found or service not enabled: \(params.name)")
+            log.error(
+                "Tool not found or service not enabled: \(toolName, privacy: .public) for client \(clientDescription, privacy: .public)"
+            )
             return CallTool.Result(
                 content: [
                     .text(text: "Tool not found or service not enabled: \(params.name)", annotations: nil, _meta: nil)
