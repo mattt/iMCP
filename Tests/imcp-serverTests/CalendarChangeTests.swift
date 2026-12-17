@@ -56,6 +56,90 @@ final class CalendarChangeTests: XCTestCase {
         )
     }
 
+    // MARK: - Series
+
+    private struct Occurrence: CalendarOccurrence {
+        var eventIdentifier: String!
+        var startDate: Date!
+        var occurrenceDate: Date!
+        var people: [Person] = []
+
+        /// An occurrence `week` weeks after the first, unless it was moved to another week.
+        init(_ identifier: String?, week: Int, movedTo movedWeek: Int? = nil, people: [Person] = []) {
+            func date(_ week: Int) -> Date { Date(timeIntervalSince1970: 1_797_606_000 + Double(week) * 604_800) }
+            eventIdentifier = identifier
+            startDate = date(movedWeek ?? week)
+            occurrenceDate = date(week)
+            self.people = people
+        }
+    }
+
+    private func laterPeople(
+        after event: Occurrence,
+        span: EKSpan = .futureEvents,
+        among occurrences: [Occurrence]
+    ) -> [Person] {
+        CalendarChange.laterPeople(after: event, ofEventWithIdentifier: "series", span: span) { interval in
+            occurrences.filter { $0.startDate >= interval.start && $0.startDate <= interval.end }
+        }
+    }
+
+    func testPeopleInALaterOccurrenceCountForAllFutureEvents() throws {
+        let chosen = Occurrence("series", week: 2)
+        let occurrences = [
+            chosen, Occurrence("series", week: 3), Occurrence("series/RID=4", week: 4, people: [me, ana]),
+        ]
+        var change = CalendarChange(original: event([]), span: .futureEvents)
+        XCTAssertNil(change.confirmationRequest(clientName: nil))
+        change.laterPeople = laterPeople(after: chosen, among: occurrences)
+        XCTAssertEqual(change.otherPeople, [ana])
+        XCTAssertTrue(try lines(change).contains("People: Ana Diaz"))
+
+        XCTAssertEqual(
+            laterPeople(after: chosen, span: .thisEvent, among: occurrences),
+            [],
+            "a change to one occurrence doesn't reach the others"
+        )
+    }
+
+    func testOnlyLaterOccurrencesOfTheSameSeriesCount() {
+        let chosen = Occurrence("series", week: 2)
+        let others = [
+            Occurrence("series/RID=1", week: 1, people: [ana]),
+            Occurrence("series-2", week: 3, people: [ana]),
+            Occurrence("other", week: 3, people: [ana]),
+            Occurrence(nil, week: 3, people: [ana]),
+        ]
+        // EventKit also returns an earlier occurrence that is still going on when the search starts.
+        let found = CalendarChange.laterPeople(
+            after: chosen,
+            ofEventWithIdentifier: "series",
+            span: .futureEvents
+        ) { _ in others }
+        XCTAssertEqual(found, [])
+    }
+
+    func testAMovedOccurrenceIsFollowedByThoseItWasScheduledBefore() {
+        let chosen = Occurrence("series/RID=2", week: 2, movedTo: 6)
+        let between = Occurrence("series/RID=3", week: 3, people: [ana])
+        XCTAssertEqual(laterPeople(after: chosen, among: [between, chosen]), [ana])
+    }
+
+    func testTheSearchCoversFourYears() throws {
+        let chosen = Occurrence("series", week: 0)
+        var searched: [DateInterval] = []
+        _ = CalendarChange.laterPeople(after: chosen, ofEventWithIdentifier: "series", span: .futureEvents) {
+            searched.append($0)
+            return []
+        }
+        let end = try XCTUnwrap(Calendar.current.date(byAdding: .year, value: 4, to: chosen.startDate))
+        XCTAssertEqual(searched, [DateInterval(start: chosen.startDate, end: end)])
+
+        // The limit of EventKit's searches: someone who is only in a later occurrence than that isn't found.
+        let late = Occurrence("series/RID=9", week: 4 * 53, people: [ana])
+        XCTAssertEqual(laterPeople(after: chosen, among: [late]), [])
+    }
+
     // MARK: - What the person sees
 
     func testDeletingShowsTheEventAndItsPeople() throws {

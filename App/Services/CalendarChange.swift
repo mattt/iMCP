@@ -42,11 +42,13 @@ struct CalendarChange {
     /// How many alarms replace the event's alarms, or `nil` when the change leaves them alone.
     var newAlarmCount: Int?
     var span: EKSpan = .thisEvent
+    /// The people in the later occurrences that the change also reaches.
+    var laterPeople: [Person] = []
 
     /// Everyone the event involves before or after the change, except the person using iMCP.
     var otherPeople: [Person] {
         var seen: Set<Person> = []
-        return (original.people + (edited?.people ?? []))
+        return (original.people + (edited?.people ?? []) + laterPeople)
             .filter { !$0.isCurrentUser && seen.insert($0).inserted }
     }
 
@@ -128,6 +130,58 @@ struct CalendarChange {
     }
 }
 
+/// An event that can be one of a series, as the search for the people in the series sees it.
+protocol CalendarOccurrence {
+    var eventIdentifier: String! { get }
+    var startDate: Date! { get }
+    /// When the series scheduled the occurrence, which stays the same when the occurrence is moved.
+    var occurrenceDate: Date! { get }
+    /// The organizer and the attendees.
+    var people: [CalendarChange.Person] { get }
+}
+
+extension CalendarOccurrence {
+    /// Whether this is the event with `identifier` or an occurrence of it.
+    ///
+    /// Detached exceptions from earlier `thisEvent` edits carry `<series-id>/RID=<n>` instead of
+    /// the series identifier, so match that prefix as well.
+    func isOccurrence(ofEventWithIdentifier identifier: String) -> Bool {
+        guard let eventIdentifier else { return false }
+        return eventIdentifier == identifier || eventIdentifier.hasPrefix(identifier + "/")
+    }
+}
+
+extension EKEvent: CalendarOccurrence {
+    var people: [CalendarChange.Person] {
+        ([organizer] + (attendees ?? [])).compactMap { $0.map(CalendarChange.Person.init) }
+    }
+}
+
+extension CalendarChange {
+    /// The people in the occurrences after `event` that a change with `span` also reaches.
+    ///
+    /// An occurrence that was edited on its own can have people that `event` doesn't.
+    /// EventKit searches at most four years at a time,
+    /// so this covers the occurrences that start in the four years from `event`.
+    /// It misses someone who is only in an occurrence after that,
+    /// or only in one that was moved from after `event` to before it.
+    static func laterPeople<Occurrence: CalendarOccurrence>(
+        after event: Occurrence,
+        ofEventWithIdentifier identifier: String,
+        span: EKSpan,
+        search: (DateInterval) -> [Occurrence]
+    ) -> [Person] {
+        // An occurrence that was moved to a later date still comes before those it was scheduled before.
+        guard span == .futureEvents,
+            let start = [event.startDate, event.occurrenceDate].compactMap({ $0 }).min(),
+            let end = Calendar.current.date(byAdding: .year, value: 4, to: start)
+        else { return [] }
+        return search(DateInterval(start: start, end: end))
+            .filter { $0.startDate >= start && $0.isOccurrence(ofEventWithIdentifier: identifier) }
+            .flatMap(\.people)
+    }
+}
+
 extension OutboundConfirming {
     /// Runs `perform` after the person approves `change`, or right away when its event involves no one else.
     ///
@@ -171,7 +225,7 @@ extension CalendarChange.Event {
             notes: event.notes,
             url: event.url,
             availability: event.availability.stringValue,
-            people: ([event.organizer] + (event.attendees ?? [])).compactMap { $0.map(CalendarChange.Person.init) }
+            people: event.people
         )
     }
 

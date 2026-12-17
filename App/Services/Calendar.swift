@@ -724,7 +724,7 @@ final class CalendarService: Service {
             // Check write access in the calendar of the event that is actually removed.
             try self.requireWrite(event)
             let oldKey = self.key(for: event)
-            let change = CalendarChange(original: .init(event), span: span)
+            let change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
             try await self.confirmer.approve(change) {
                 try store.remove(event, span: span, commit: true)
             }
@@ -1215,7 +1215,7 @@ final class CalendarService: Service {
             }
 
             // The people in the event now count, whatever the edits below do to them.
-            let original = CalendarChange.Event(event)
+            var change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
 
             if case .string(let title) = arguments["title"] {
                 event.title = title
@@ -1298,12 +1298,8 @@ final class CalendarService: Service {
                 event.alarms = []
             }
 
-            let change = CalendarChange(
-                original: original,
-                edited: .init(event),
-                newAlarmCount: newAlarms?.count ?? (clearAlarms ? 0 : nil),
-                span: span
-            )
+            change.edited = .init(event)
+            change.newAlarmCount = newAlarms?.count ?? (clearAlarms ? 0 : nil)
             try await self.confirmer.approve(change) {
                 try store.save(event, span: span)
             }
@@ -1636,9 +1632,7 @@ final class CalendarService: Service {
             .sorted(byLocalizedName: \.name, tieBreaker: \.name)
     }
 
-    /// Resolves the exact occurrence of a recurring event at a start date. Detached
-    /// exceptions from earlier `thisEvent` edits carry `<series-id>/RID=<n>` instead of
-    /// the series identifier, so match that prefix as well.
+    /// Resolves the exact occurrence of a recurring event at a start date.
     private func occurrence(
         in eventStore: EKEventStore,
         ofEventWithIdentifier identifier: String,
@@ -1650,9 +1644,8 @@ final class CalendarService: Service {
             calendars: nil
         )
         return eventStore.events(matching: predicate).first {
-            guard let occurrenceIdentifier = $0.eventIdentifier, isShared($0) else { return false }
-            return
-                (occurrenceIdentifier == identifier || occurrenceIdentifier.hasPrefix(identifier + "/"))
+            guard isShared($0) else { return false }
+            return $0.isOccurrence(ofEventWithIdentifier: identifier)
                 && abs($0.startDate.timeIntervalSince(date)) < 1
         }
     }
@@ -1664,6 +1657,33 @@ final class CalendarService: Service {
     private func isShared(_ event: EKEvent) -> Bool {
         guard let calendar = event.calendar else { return false }
         return calendarSelectionStore.selection.isSelected(calendar.calendarIdentifier)
+    }
+
+    /// Describes deleting `event`, with the people in later occurrences when `span` includes them.
+    /// An update sets what the event becomes.
+    private func change(
+        to event: EKEvent,
+        ofEventWithIdentifier identifier: String,
+        span: EKSpan,
+        in eventStore: EKEventStore
+    ) -> CalendarChange {
+        CalendarChange(
+            original: .init(event),
+            span: span,
+            laterPeople: CalendarChange.laterPeople(
+                after: event,
+                ofEventWithIdentifier: identifier,
+                span: span
+            ) {
+                eventStore.events(
+                    matching: eventStore.predicateForEvents(
+                        withStart: $0.start,
+                        end: $0.end,
+                        calendars: [event.calendar]
+                    )
+                )
+            }
+        )
     }
 
     /// Resolves an event identifier that may carry a detached-exception
