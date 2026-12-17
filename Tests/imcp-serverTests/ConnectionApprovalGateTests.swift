@@ -238,8 +238,39 @@ final class ToolErrorResultTests: XCTestCase {
         XCTAssertEqual(result.isError, true)
     }
 
+    func testAToolCallReturnsItsValueAsTextOrMediaAndNilForAnotherService() async throws {
+        let id = UUID()
+        let text = try await CallTool.Result.forToolCall(named: "probe", connectionID: id) {
+            .object(["b": 2, "a": "/"])
+        }
+        XCTAssertEqual(text?.isError, false)
+        XCTAssertEqual(text?.content, [.text(text: #"{"a":"/","b":2}"#, annotations: nil, _meta: nil)])
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        let image = try await CallTool.Result.forToolCall(named: "probe", connectionID: id) {
+            .data(mimeType: "image/png", png)
+        }
+        XCTAssertEqual(
+            image?.content,
+            [.image(data: png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil)]
+        )
+
+        let other = try await CallTool.Result.forToolCall(named: "probe", connectionID: id) { nil }
+        XCTAssertNil(other)
+    }
+
+    func testAToolCallThatThrowsReturnsAnErrorResult() async throws {
+        let result = try await CallTool.Result.forToolCall(named: "probe", connectionID: UUID()) {
+            throw Refused()
+        }
+        XCTAssertEqual(result?.isError, true)
+        XCTAssertEqual(result?.content, [.text(text: "Error: refused", annotations: nil, _meta: nil)])
+    }
+
     /// The SDK sends nothing for a call that the client cancelled,
     /// and goes on to answer other requests.
+    ///
+    /// The handler runs the tool with `CallTool.Result.forToolCall`, as `ServerController`'s handler does.
     func testACancelledCallGetsNoResponse() async throws {
         let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
         let started = AsyncStream<Void>.makeStream()
@@ -248,12 +279,11 @@ final class ToolErrorResultTests: XCTestCase {
         await server.withMethodHandler(CallTool.self) { _ in
             defer { finished.continuation.yield() }
             started.continuation.yield()
-            do {
+            let result = try await CallTool.Result.forToolCall(named: "probe", connectionID: UUID()) {
                 try await Task.sleep(for: .seconds(60))
-                return CallTool.Result(content: [])
-            } catch {
-                return try CallTool.Result(toolError: error)
+                return .null
             }
+            return try XCTUnwrap(result)
         }
         try await server.start(transport: serverTransport)
         let client = try await RawClient(transport: clientTransport)
