@@ -125,8 +125,13 @@ final class ConnectionApprovalGateTests: XCTestCase {
     /// The log gets the client's name, not its title.
     func testToolCallsGetTheClientThatTheApprovalAdmitted() async throws {
         let cases: [(ClientAdmission, expected: String)] = [
-            (ClientAdmission(verifiedIdentifier: "com.anthropic.claude-code"), "com.anthropic.claude-code|true"),
-            (ClientAdmission(verifiedIdentifier: nil), "Claude Code|false"),
+            (
+                ClientAdmission(
+                    verifiedSignature: ClientSignature(identifier: "com.anthropic.claude-code", team: "Q6L2SF6YDW")
+                ),
+                "com.anthropic.claude-code|true"
+            ),
+            (ClientAdmission(verifiedSignature: nil), "Claude Code|false"),
         ]
         for (admission, expected) in cases {
             let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()

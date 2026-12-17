@@ -619,7 +619,7 @@ final class ClientCredentialsTests: XCTestCase {
         else { return XCTFail("An untrusted signature must ask") }
         XCTAssertEqual(
             request.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
 
         _ = try store.alwaysTrust(request)
@@ -632,11 +632,11 @@ final class ClientCredentialsTests: XCTestCase {
         else { return XCTFail("A trusted signature must approve") }
         XCTAssertEqual(
             record.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
         XCTAssertEqual(
             record.admission.toolCallClient(reportedName: nil, claimedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
     }
 
@@ -677,16 +677,16 @@ final class ClientCredentialsTests: XCTestCase {
         )
     }
 
-    /// The log's public text names a verified client,
+    /// The log's public text names a verified client and its team,
     /// and nothing that an unverified client says about itself.
     func testLogLabelLeavesOutTheNamesOfAnUnverifiedClient() {
         XCTAssertEqual(
-            ClientAdmission(verifiedIdentifier: "com.anthropic.claude-code")
+            ClientAdmission(verifiedSignature: Self.claudeCode)
                 .toolCallClient(reportedName: "Alice", claimedName: "alice@example.com").logLabel,
-            "com.anthropic.claude-code"
+            "com.anthropic.claude-code (team Q6L2SF6YDW)"
         )
 
-        let client = ClientAdmission(verifiedIdentifier: nil)
+        let client = ClientAdmission(verifiedSignature: nil)
             .toolCallClient(reportedName: "alice@example.com", claimedName: "inventory-script")
         XCTAssertEqual(client.name, "alice@example.com")
         XCTAssertEqual(client.logLabel, "(not verified)")
@@ -695,7 +695,7 @@ final class ClientCredentialsTests: XCTestCase {
 
     func testPrivateLogNameIsShortAndOnOneLine() {
         func privateLogName(_ claimedName: String?) -> String {
-            ClientAdmission(verifiedIdentifier: nil)
+            ClientAdmission(verifiedSignature: nil)
                 .toolCallClient(reportedName: nil, claimedName: claimedName).privateLogName
         }
         XCTAssertEqual(privateLogName("Claude\nTool call received"), "Claude Tool call received")
