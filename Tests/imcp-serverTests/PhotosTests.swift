@@ -1198,6 +1198,16 @@ final class PhotosTests: XCTestCase {
         }
     }
 
+    func testBase64AllowsWhitespaceButNoOtherCharacters() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: "iVBORw0KGgo="), png)
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: " iVBO\r\nRw0K\tGgo=\n"), png)
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: "data:image/png;base64,iVBORw0K\nGgo="), png)
+        for text in ["iVB!ORw0KGgo=", "iVBORw0KGgo=.", "data:image/png;base64,iVB*ORw0KGgo=", "iVBORw0KGgo"] {
+            XCTAssertThrowsError(try PhotosService.saveData(fromBase64: text), text)
+        }
+    }
+
     func testDataOverTheLimitIsRefusedWithAClearError() throws {
         let atLimit = Data(count: maxSaveDataBytes)
         XCTAssertEqual(try PhotosService.saveData(fromBase64: atLimit.base64EncodedString()).count, maxSaveDataBytes)

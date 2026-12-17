@@ -2419,7 +2419,9 @@ final class PhotosService: Service {
             }
             encoded = encoded[encoded.index(after: comma)...]
         }
-        guard let data = Data(base64Encoded: String(encoded), options: .ignoreUnknownCharacters) else {
+        // Base64 can be wrapped onto lines, so whitespace is removed; any other character is an error.
+        let characters = encoded.utf8.filter { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D }
+        guard let data = Data(base64Encoded: Data(characters)) else {
             throw PhotosError.invalidArgument("data must be the file's content in base64")
         }
         return try checkedSaveData(data)
