@@ -353,6 +353,14 @@ enum MusicPlaylistScripts {
             end tell
         end trackids
 
+        on tracktitles(playlistID)
+            tell application id "com.apple.Music"
+                set thePlaylist to my findplaylist(playlistID)
+                if (count of tracks of thePlaylist) is 0 then return {(name of thePlaylist) as text, {}}
+                return {(name of thePlaylist) as text, (name of every track of thePlaylist) as list}
+            end tell
+        end tracktitles
+
         on requireorder(thePlaylist, expectedIDs)
             -- Positions are only good for the order they were read from: refuse if the playlist changed since.
             tell application id "com.apple.Music"
@@ -497,6 +505,10 @@ enum MusicPlaylistScripts {
 
     static func removeTracks(playlistID: String, trackIDs: [String]) -> NSAppleScript.Subroutine {
         .init("removetracks", [.string(playlistID), .strings(trackIDs)])
+    }
+
+    static func trackTitles(playlistID: String) -> NSAppleScript.Subroutine {
+        .init("tracktitles", [.string(playlistID)])
     }
 
     static func trackIDs(playlistID: String) -> NSAppleScript.Subroutine {

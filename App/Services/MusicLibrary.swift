@@ -531,24 +531,26 @@ enum MusicCloudLibrary {
         return id
     }
 
+    /// Why Apple Music's web service won't add catalog songs to a playlist, and the way that works.
     static func notEditableMessage(_ name: String) -> String {
-        "Apple Music doesn't let other apps change the songs in \"\(name)\": it's shared for collaboration, or someone else made it. Music would show the change and then undo it when it syncs, so nothing was changed. The user can add or remove the songs in Music itself, or turn off collaboration for the playlist while iMCP changes it."
+        "Apple Music's web service doesn't add catalog songs to \"\(name)\", because it's shared or someone else made it. Music itself can change a shared playlist: add the songs to a new playlist by catalogIDs, then add them to this one by the trackIDs they have there, a few at a time."
     }
 
-    /// When each playlist was last seen to take changes, so that a run of edits looks it up once.
-    private static let editable = OSAllocatedUnfairLock<[String: ContinuousClock.Instant]>(initialState: [:])
+    /// When each playlist was last looked up, and whether it is shared.
+    private static let shared = OSAllocatedUnfairLock<[String: (at: ContinuousClock.Instant, shared: Bool)]>(
+        initialState: [:]
+    )
 
-    /// Refuses a playlist whose songs a script can't change for good. Music takes such an edit to a collaborative
-    /// playlist but sends Apple only its details, never the songs, and the next sync puts the old songs back.
-    /// When Apple Music can't be asked, the edit goes ahead.
-    static func requireEditable(_ id: String) async throws {
-        let recent = editable.withLock { $0[id].map { $0.duration(to: .now) < .seconds(300) } ?? false }
-        if recent { return }
+    /// Whether other people can have a say in a playlist, which Apple Music reports as one its API can't edit.
+    /// Music matches each edit of such a playlist to the copy it last got from Apple, so it needs more care.
+    /// False when Apple Music can't be asked.
+    static func isShared(_ id: String) async -> Bool {
+        if let known = shared.withLock({ $0[id] }), known.at.duration(to: .now) < .seconds(300) { return known.shared }
         guard let playlist = try? await MusicLibraryIndex.read().playlist(id),
             let candidates = try? await allPlaylists(), let found = match(playlist, in: candidates)
-        else { return }
-        guard found.canEdit else { throw MusicPlaylistWriteError.notEditable(notEditableMessage(playlist.name)) }
-        editable.withLock { $0[id] = .now }
+        else { return false }
+        shared.withLock { $0[id] = (.now, !found.canEdit) }
+        return !found.canEdit
     }
 
     /// The cloud ID of a library playlist. A playlist made a moment ago reaches Apple Music after some

@@ -504,7 +504,9 @@ extension MusicService {
         guard let target = MusicPlaylistScripts.wakeTarget(of: call) else {
             return try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
         }
-        if await MusicCloudEdits.shared.mayHaveLostConnection() {
+        // Waking iCloud edits the playlist's description, which makes Music fetch a shared playlist again and
+        // can undo a song edit made meanwhile.
+        if await MusicCloudEdits.shared.mayHaveLostConnection(), await !MusicCloudLibrary.isShared(target) {
             // The change itself reports what is wrong with the playlist, if anything is.
             _ = try? await executeAppleScript(
                 MusicPlaylistScripts.source,
@@ -532,10 +534,36 @@ extension MusicService {
                 "Apple Music is still adding \(waiting) catalog song\(waiting == 1 ? "" : "s") to this playlist, and a change made before they arrive can be lost. Try again once music_playlist_tracks shows them, or after a few minutes."
             )
         }
-        if changesTracks { try await MusicCloudLibrary.requireEditable(playlistID) }
         let result = try await runPlaylistScript(call)
-        if changesTracks { await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID) }
+        if changesTracks {
+            await MusicCatalogAdd.PlaylistEdits.shared.edited(playlistID)
+            if await MusicCloudLibrary.isShared(playlistID) { try await requireKept(playlistID) }
+        }
         return result
+    }
+
+    /// Watches a shared playlist through the sync that follows an edit. When Music's copy of the playlist is out of
+    /// date, it takes the edit, sends Apple nothing and puts the old songs back seconds later.
+    private func requireKept(_ playlistID: String) async throws {
+        let edited = try await playlistTitles(playlistID)
+        for _ in 0 ..< 5 {
+            try await Task.sleep(for: .seconds(2))
+            let now = try await playlistTitles(playlistID).titles
+            guard now == edited.titles else {
+                throw MusicPlaylistWriteError.failed(
+                    "\"\(edited.name)\" is a shared playlist, and its songs changed again when Music synced: it had \(edited.titles.count) after the edit and has \(now.count) now. Music may have undone the edit, which happens when its copy of a shared playlist is out of date. Read the playlist to see what it has. If the edit is gone, ask the user to quit and reopen Music, then try again."
+                )
+            }
+        }
+    }
+
+    /// A playlist's songs by title. Apple can swap a song for its own edition after an edit, which changes the
+    /// track ID and the album but not the title.
+    private func playlistTitles(_ id: String) async throws -> (name: String, titles: [String]) {
+        let read = try MusicPlaylistResults.trackIDs(
+            from: try await runPlaylistScript(MusicPlaylistScripts.trackTitles(playlistID: id))
+        )
+        return (read.name, read.ids)
     }
 
     /// A playlist's track IDs in order, as Music's scripting numbers positions.
