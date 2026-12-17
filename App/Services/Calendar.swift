@@ -608,7 +608,7 @@ final class CalendarService: Service {
                 readOnlyHint: false,
                 destructiveHint: true,
                 idempotentHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.
@@ -893,7 +893,7 @@ final class CalendarService: Service {
                 title: "Update Event",
                 readOnlyHint: false,
                 destructiveHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.

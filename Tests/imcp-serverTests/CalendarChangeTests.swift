@@ -337,6 +337,11 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(requests, [change.confirmationRequest(clientName: "com.example.client")])
     }
 
+    func testOnlyToolsThatCanReachOtherPeopleAreOpenWorld() {
+        let openWorld = CalendarService().tools.filter { $0.annotations.openWorldHint != false }.map(\.name)
+        XCTAssertEqual(openWorld, ["events_delete", "events_update"])
+    }
+
     func testAChangeThatInvolvesNoOneElseIsMadeWithoutAsking() async throws {
         let confirmer = FakeConfirmer(.declined)
         let result = try await confirmer.approve(CalendarChange(original: event([me]))) { "deleted" }
