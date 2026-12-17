@@ -555,6 +555,27 @@ extension MusicService {
                 )
             }
         }
+        // Music can also make a change on this Mac only, when it has no record of the one song, and say nothing.
+        guard let playlist = try? await MusicLibraryIndex.read().playlist(playlistID),
+            let cloudID = try? await MusicCloudLibrary.cloudPlaylist(for: playlist, wait: .zero).id
+        else { return }
+        var counts: (here: Int, apple: Int)?
+        for attempt in 0 ..< 6 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(5)) }
+            let order = try await playlistOrder(playlistID).ids
+            let tracks = try await MusicLibraryIndex.read().tracks
+            guard let apple = try? await MusicCloudLibrary.trackCatalogIDs(cloudPlaylistID: cloudID).count
+            else { return }
+            // Songs that aren't from the catalog have no ID in either list.
+            let here = order.count { tracks[$0]?.catalogID != nil }
+            if here == apple { return }
+            counts = (here, apple)
+        }
+        if let counts {
+            throw MusicPlaylistWriteError.failed(
+                "Music made the change to the shared playlist \"\(edited.name)\" on this Mac, but Apple's copy doesn't match yet: it has \(counts.apple) catalog songs and this Mac has \(counts.here). Don't repeat the change, which could apply it twice. Read the playlist again in a few minutes. If a song came back, the user can remove it in Music's own window."
+            )
+        }
     }
 
     /// A playlist's songs by title. Apple can swap a song for its own edition after an edit, which changes the

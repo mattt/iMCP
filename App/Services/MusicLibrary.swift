@@ -558,18 +558,23 @@ enum MusicCloudLibrary {
     static func playlistID(for playlist: MusicLibrarySnapshot.Playlist, wait: Duration = .seconds(45)) async throws
         -> String
     {
-        if let id = await IDs.shared.id(for: playlist.id) { return id }
+        let found = try await cloudPlaylist(for: playlist, wait: wait)
+        guard found.canEdit else { throw MusicPlaylistWriteError.notEditable(notEditableMessage(playlist.name)) }
+        return found.id
+    }
+
+    /// The cloud copy of a library playlist, also one that Apple Music marks as not editable.
+    static func cloudPlaylist(
+        for playlist: MusicLibrarySnapshot.Playlist,
+        wait: Duration = .seconds(45)
+    ) async throws -> (id: String, canEdit: Bool) {
+        if let id = await IDs.shared.id(for: playlist.id) { return (id, true) }
         let deadline = ContinuousClock.now + wait
         while true {
             let candidates = try await allPlaylists()
             if let found = match(playlist, in: candidates) {
-                guard found.canEdit else {
-                    throw MusicPlaylistWriteError.notEditable(
-                        notEditableMessage(playlist.name)
-                    )
-                }
-                await IDs.shared.set(found.id, for: playlist.id)
-                return found.id
+                if found.canEdit { await IDs.shared.set(found.id, for: playlist.id) }
+                return (found.id, found.canEdit)
             }
             guard ContinuousClock.now < deadline else {
                 let named = candidates.filter { $0.name == playlist.name }
