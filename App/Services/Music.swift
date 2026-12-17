@@ -207,8 +207,10 @@ final class MusicService: Service {
                 Add Apple Music catalog items to the user's Music library. \
                 Pass the id and type of each item as music_catalog_search returns them; \
                 songs, albums, playlists, and music videos can be added. \
-                Returns one result for each item, in order, with status added, alreadyInLibrary, or failed, \
+                Returns one result for each item, in order, with status added, alreadyInLibrary, failed, or notSent, \
                 and the item's title and artist when Apple Music returns them. \
+                notSent means the call stopped before sending the item, \
+                because it was cancelled or "Allow tools that make changes" was turned off. \
                 added means Apple Music accepted the request; the item can take a moment to appear in the library. \
                 Adding an item that is already in the library changes nothing. \
                 Needs an Apple Music subscription with Sync Library on. \
@@ -1109,6 +1111,10 @@ struct MusicLibraryAddResult: Encodable, Equatable {
         case alreadyInLibrary
         /// The item wasn't added; `error` says why.
         case failed
+        /// The call stopped before it sent this item,
+        /// because the call was cancelled or "Allow tools that make changes" was turned off;
+        /// `error` says which. Nothing was added, and sending the item again is safe.
+        case notSent
     }
 
     /// The catalog ID that the client gave.
@@ -1460,6 +1466,9 @@ extension MusicService {
     /// so that one failure doesn't stop or hide the others.
     ///
     /// Items already in the library are skipped.
+    /// Right before each add request, the call stops if it was cancelled
+    /// or if "Allow tools that make changes" was turned off,
+    /// and the items it hasn't sent are reported as `notSent`.
     /// The results are in the order of `requests`.
     static func addToLibrary(
         _ requests: [LibraryAddRequest],
@@ -1468,6 +1477,7 @@ extension MusicService {
         let lookups = await client.lookUp(requests.compactMap(\.item))
 
         var results: [MusicLibraryAddResult] = []
+        var stopReason: String?
         for request in requests {
             guard let item = request.item else {
                 if case .invalid(let result) = request { results.append(result) }
@@ -1489,6 +1499,24 @@ extension MusicService {
                     results.append(result)
                     continue
                 }
+            }
+
+            if stopReason == nil {
+                do {
+                    try Task.checkCancellation()
+                    if !client.areWritesEnabled() {
+                        stopReason =
+                            "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
+                    }
+                } catch {
+                    stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
+                }
+            }
+            if let stopReason {
+                result.status = .notSent
+                result.error = stopReason
+                results.append(result)
+                continue
             }
 
             do {

@@ -506,6 +506,40 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(library.posted, ["1"])
     }
 
+    func testTurningWritesOffStopsTheRemainingAdds() async throws {
+        let library = FakeLibrary()
+        library.afterAdd = { _ in library.writesEnabled = false }
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album"), entry("3", "song")], to: library)
+
+        XCTAssertEqual(library.posted, ["1"])
+        XCTAssertEqual(results.map(\.id), ["1", "2", "3"])
+        XCTAssertEqual(results.map(\.status), [.added, .notSent, .notSent])
+        XCTAssertTrue(results[1].error?.contains("turned off") == true, results[1].error ?? "")
+    }
+
+    func testCancellingStopsTheRemainingAdds() async throws {
+        let library = FakeLibrary()
+        library.afterAdd = { _ in withUnsafeCurrentTask { $0?.cancel() } }
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album")], to: library)
+
+        XCTAssertEqual(library.posted, ["1"])
+        XCTAssertEqual(results.map(\.status), [.added, .notSent])
+        XCTAssertTrue(results[1].error?.contains("cancelled") == true, results[1].error ?? "")
+    }
+
+    func testItemsAlreadyInTheLibraryAreReportedAfterAStop() async throws {
+        let library = FakeLibrary()
+        library.catalog = [.album: ["1": album("New"), "2": album("Owned", inLibrary: true), "3": album("Next")]]
+        library.afterAdd = { _ in library.writesEnabled = false }
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album"), entry("3", "album")], to: library)
+
+        XCTAssertEqual(results.map(\.status), [.added, .alreadyInLibrary, .notSent])
+        XCTAssertEqual(results[2].title, "Next")
+    }
+
     func testTheLibraryToolAddsWithoutDestroyingAndRepeatsSafely() throws {
         let tool = try XCTUnwrap(MusicService.shared.tools.first { $0.name == "music_library_add" })
         XCTAssertEqual(tool.annotations.readOnlyHint, false)
