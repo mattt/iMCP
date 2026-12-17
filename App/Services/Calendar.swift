@@ -574,6 +574,14 @@ final class CalendarService: Service {
             }
 
             try await self.confirmer.approve(CalendarChange(edited: .init(event))) {
+                let store = try self.storeForRecheck(by: "events_create")
+                let target = target.flatMap { store.calendar(withIdentifier: $0.calendarIdentifier) }
+                try self.calendarSelectionStore.selection.requireWrite(
+                    target,
+                    editable: target?.allowsContentModifications == true,
+                    creating: true
+                )
+            } then: {
                 try store.save(event, span: .thisEvent)
             }
             self.createdEvents.record(self.key(for: event))
@@ -727,6 +735,8 @@ final class CalendarService: Service {
             let oldKey = self.key(for: event)
             let change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
             try await self.confirmer.approve(change) {
+                try self.recheck(change, toEventWithIdentifier: seriesIdentifier, by: "events_delete")
+            } then: {
                 try store.remove(event, span: span, commit: true)
             }
             if let oldKey { self.createdEvents.record(nil, replacing: oldKey) }
@@ -1301,6 +1311,13 @@ final class CalendarService: Service {
 
             change.edited = .init(event)
             try await self.confirmer.approve(change) {
+                try self.recheck(
+                    change,
+                    toEventWithIdentifier: seriesIdentifier,
+                    movingTo: targetCalendar,
+                    by: "events_update"
+                )
+            } then: {
                 try store.save(event, span: span)
             }
             if let oldKey, oldKey != self.key(for: event) {
@@ -1693,6 +1710,43 @@ final class CalendarService: Service {
                 )
             }
         )
+    }
+
+    /// Throws unless `tool` can still make `change`, and the event is still what the person was shown.
+    private func recheck(
+        _ change: CalendarChange,
+        toEventWithIdentifier identifier: String,
+        movingTo target: EKCalendar? = nil,
+        by tool: String
+    ) throws {
+        let store = try storeForRecheck(by: tool)
+        // `event(withIdentifier:)` always returns the first occurrence of a recurring event.
+        let event =
+            change.original?.isRecurring == true
+            ? change.original?.start.flatMap {
+                occurrence(in: store, ofEventWithIdentifier: identifier, startingAt: $0)
+            }
+            : store.event(withIdentifier: identifier)
+        try change.requireUnchanged(
+            in: event.map { self.change(to: $0, ofEventWithIdentifier: identifier, span: change.span, in: store) }
+        )
+        guard let event else { return }
+        try requireWrite(event)
+        if let target {
+            let target = store.calendar(withIdentifier: target.calendarIdentifier)
+            try calendarSelectionStore.selection.requireWrite(
+                target,
+                editable: target?.allowsContentModifications == true,
+                owned: createdEvents.contains(key(for: event))
+            )
+        }
+    }
+
+    /// Makes an event store that holds nothing from before the person was asked,
+    /// after checking that `tool` may still make changes.
+    private func storeForRecheck(by tool: String) throws -> EKEventStore {
+        guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+        return EKEventStore()
     }
 
     /// Resolves an event identifier that may carry a detached-exception

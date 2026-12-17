@@ -18,7 +18,7 @@ struct CalendarChange {
     static let maxAddressLength = 254
 
     /// An attendee or the organizer of an event.
-    struct Person: Equatable {
+    struct Person: Hashable {
         var name: String?
         /// Usually a `mailto:` URL.
         var url: URL
@@ -32,7 +32,7 @@ struct CalendarChange {
         var trigger: Value = .null
     }
 
-    struct Event {
+    struct Event: Equatable {
         var title: String?
         var start: Date?
         var end: Date?
@@ -49,6 +49,7 @@ struct CalendarChange {
         var alarms: [Alarm] = []
         /// The recurrence rules, as the reminders tools describe them.
         var recurrence: [Value] = []
+        var lastModified: Date?
     }
 
     /// The event before the change, or `nil` when the change creates it.
@@ -132,6 +133,19 @@ struct CalendarChange {
         )
     }
 
+    /// Throws unless `current`, a later look at the same event and its series, finds what this change describes.
+    func requireUnchanged(in current: CalendarChange?) throws {
+        guard let original, let current, let event = current.original,
+            original.isSame(as: event),
+            Self.haveSameElements(laterPeople, current.laterPeople)
+        else { throw CalendarChangedError() }
+    }
+
+    /// Whether the lists differ at most in their order, because EventKit doesn't promise one.
+    fileprivate static func haveSameElements<Element: Hashable>(_ first: [Element], _ second: [Element]) -> Bool {
+        first.count == second.count && Set(first) == Set(second)
+    }
+
     private static func edits(from original: Event, to edited: Event) -> [OutboundConfirmationRequest.Detail] {
         var edits: [OutboundConfirmationRequest.Detail] = []
         if edited.title != original.title {
@@ -183,6 +197,15 @@ struct CalendarChange {
         }
         return shown.isEmpty ? "\(entries.count) with an address too long to show" : line(shown)
     }
+}
+
+/// An event that changed or was deleted while the person was asked about it. Nothing was done.
+struct CalendarChangedError: LocalizedError, CustomStringConvertible, Equatable {
+    var description: String {
+        "The event changed while the confirmation was open in iMCP. Nothing was done. Fetch the event and try again."
+    }
+
+    var errorDescription: String? { description }
 }
 
 /// What the search for the people in a series reads from an `EKEvent`, so that tests can use their own events.
@@ -241,12 +264,23 @@ extension CalendarChange {
 extension OutboundConfirming {
     /// Runs `perform` after the person approves `change`,
     /// or right away when iMCP knows of no one else that it can reach.
-    func approve<T>(_ change: CalendarChange, then perform: () async throws -> T) async throws -> T {
+    ///
+    /// `recheck` runs between the approval and `perform`.
+    /// It throws if what the person approved has changed or isn't allowed anymore.
+    func approve<T>(
+        _ change: CalendarChange,
+        recheck: () async throws -> Void,
+        then perform: () async throws -> T
+    ) async throws -> T {
         guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
             try Task.checkCancellation()
             return try await perform()
         }
-        return try await approve(request, then: perform)
+        return try await approve(request) {
+            try await recheck()
+            try Task.checkCancellation()
+            return try await perform()
+        }
     }
 }
 
@@ -299,7 +333,8 @@ extension CalendarChange.Event {
             availability: event.availability.stringValue,
             people: event.people,
             alarms: (event.alarms ?? []).map(CalendarChange.Alarm.init),
-            recurrence: (event.recurrenceRules ?? []).map(RemindersService.value(for:))
+            recurrence: (event.recurrenceRules ?? []).map(RemindersService.value(for:)),
+            lastModified: event.lastModifiedDate
         )
     }
 
@@ -318,9 +353,16 @@ extension CalendarChange.Event {
         return prefix + CalendarChange.list(addresses, maxLength: 600 - prefix.count)
     }
 
-    /// EventKit doesn't promise an order for an event's alarms, so this ignores it.
     fileprivate func hasSameAlarms(as other: Self) -> Bool {
-        alarms.count == other.alarms.count && Set(alarms) == Set(other.alarms)
+        CalendarChange.haveSameElements(alarms, other.alarms)
+    }
+
+    fileprivate func isSame(as other: Self) -> Bool {
+        guard CalendarChange.haveSameElements(people, other.people), hasSameAlarms(as: other) else { return false }
+        var other = other
+        other.people = people
+        other.alarms = alarms
+        return self == other
     }
 
     /// When the event takes place, or `nil` if its dates are missing or out of order.

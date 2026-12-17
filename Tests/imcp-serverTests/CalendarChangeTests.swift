@@ -485,7 +485,7 @@ final class CalendarChangeTests: XCTestCase {
             for (answer, expected) in cases {
                 var saved: CalendarChange.Event? = original
                 do {
-                    try await FakeConfirmer(answer).approve(change) { saved = change.edited }
+                    try await FakeConfirmer(answer).approve(change, recheck: {}) { saved = change.edited }
                     XCTFail("\(action) went ahead after \(answer)")
                 } catch {
                     XCTAssertEqual(error as? OutboundConfirmationError, expected)
@@ -501,7 +501,7 @@ final class CalendarChangeTests: XCTestCase {
         let call = Task {
             var isDeleted = false
             do {
-                try await confirmer.approve(change) { isDeleted = true }
+                try await confirmer.approve(change, recheck: {}) { isDeleted = true }
                 XCTFail("deleted after cancellation")
             } catch {
                 XCTAssertTrue(error is CancellationError, "\(error)")
@@ -518,7 +518,7 @@ final class CalendarChangeTests: XCTestCase {
             withUnsafeCurrentTask { $0?.cancel() }
             var isDeleted = false
             do {
-                try await FakeConfirmer(.declined).approve(change) { isDeleted = true }
+                try await FakeConfirmer(.declined).approve(change, recheck: {}) { isDeleted = true }
                 XCTFail("deleted after cancellation")
             } catch {
                 XCTAssertTrue(error is CancellationError, "\(error)")
@@ -533,11 +533,105 @@ final class CalendarChangeTests: XCTestCase {
         let confirmer = FakeConfirmer(.approved)
         let change = CalendarChange(original: event([ana]))
         let result = try await ToolCallContext.$clientName.withValue("com.example.client") {
-            try await confirmer.approve(change) { "deleted" }
+            try await confirmer.approve(change, recheck: {}) { "deleted" }
         }
         XCTAssertEqual(result, "deleted")
         let requests = await confirmer.requests
         XCTAssertEqual(requests, [change.confirmationRequest(clientName: "com.example.client")])
+    }
+
+    // MARK: - Looking again after the approval
+
+    func testAnEventThatChangedWhileAskingIsLeftAlone() async throws {
+        var original = event([me, ana])
+        original.alarms = [alarm(minutes: 10), alarm(minutes: 20)]
+        original.recurrence = [.string("weekly")]
+        original.isRecurring = true
+        original.lastModified = Date(timeIntervalSince1970: 1_797_000_000)
+        let change = CalendarChange(original: original, span: .futureEvents, laterPeople: [ben, ana])
+
+        func isMade(finding current: CalendarChange?) async -> Bool {
+            var isMade = false
+            do {
+                try await FakeConfirmer(.approved).approve(
+                    change,
+                    recheck: { try change.requireUnchanged(in: current) },
+                    then: { isMade = true }
+                )
+            } catch {
+                XCTAssertEqual(error as? CalendarChangedError, CalendarChangedError())
+            }
+            return isMade
+        }
+
+        var reordered = change
+        reordered.original?.people.reverse()
+        reordered.original?.alarms.reverse()
+        reordered.laterPeople.reverse()
+        for same in [change, reordered] {
+            let isMade = await isMade(finding: same)
+            XCTAssertTrue(isMade, "the order doesn't matter")
+        }
+
+        let edits: [(String, (inout CalendarChange) -> Void)] = [
+            ("title", { $0.original?.title = "Budget" }),
+            ("start", { $0.original?.start? += 60 }),
+            ("end", { $0.original?.end? += 60 }),
+            ("all day", { $0.original?.isAllDay = true }),
+            ("calendar", { $0.original?.calendarIdentifier = "id-home" }),
+            ("location", { $0.original?.location = nil }),
+            ("notes", { $0.original?.notes = nil }),
+            ("URL", { $0.original?.url = nil }),
+            ("availability", { $0.original?.availability = "free" }),
+            ("new guest", { $0.original?.people.append(self.ben) }),
+            ("other guest", { $0.original?.people = [self.me, self.ben] }),
+            ("alarm", { $0.original?.alarms[0].emailAddress = "ben@example.com" }),
+            ("recurrence", { $0.original?.recurrence = [.string("daily")] }),
+            ("series", { $0.original?.isRecurring = false }),
+            ("modification date", { $0.original?.lastModified? += 1 }),
+            ("later guest", { $0.laterPeople = [self.ben] }),
+        ]
+        for (label, edit) in edits {
+            var current = change
+            edit(&current)
+            let isMade = await isMade(finding: current)
+            XCTAssertFalse(isMade, label)
+        }
+        let isMadeWhenGone = await isMade(finding: nil)
+        XCTAssertFalse(isMadeWhenGone, "the event is gone")
+    }
+
+    func testTheEventIsCheckedOnlyAfterAnApproval() async throws {
+        struct NotAllowed: Error {}
+        let change = CalendarChange(original: event([ana]))
+        for (answer, isChecked) in [(OutboundConfirmationAnswer.approved, true), (.declined, false)] {
+            var wasChecked = false
+            do {
+                try await FakeConfirmer(answer).approve(change) {
+                    wasChecked = true
+                    throw NotAllowed()
+                } then: {
+                    XCTFail("made after \(answer)")
+                }
+                XCTFail("no error after \(answer)")
+            } catch {
+                XCTAssertEqual(error is NotAllowed, isChecked)
+            }
+            XCTAssertEqual(wasChecked, isChecked)
+        }
+    }
+
+    func testACallCancelledDuringTheCheckLeavesTheEventAlone() async {
+        let change = CalendarChange(original: event([ana]))
+        let call = Task {
+            try await FakeConfirmer(.approved).approve(change) {
+                withUnsafeCurrentTask { $0?.cancel() }
+            } then: {
+                XCTFail("deleted after cancellation")
+            }
+        }
+        let result = await call.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
     }
 
     func testOnlyToolsThatCanReachOtherPeopleAreOpenWorld() {
@@ -547,7 +641,10 @@ final class CalendarChangeTests: XCTestCase {
 
     func testAChangeThatInvolvesNoOneElseIsMadeWithoutAsking() async throws {
         let confirmer = FakeConfirmer(.declined)
-        let result = try await confirmer.approve(CalendarChange(original: event([me]))) { "deleted" }
+        let result = try await confirmer.approve(
+            CalendarChange(original: event([me])),
+            recheck: { XCTFail("checked again") }
+        ) { "deleted" }
         XCTAssertEqual(result, "deleted")
         let requests = await confirmer.requests
         XCTAssertEqual(requests, [])
