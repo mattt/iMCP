@@ -436,6 +436,76 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(object["status"] as? String, "alreadyInLibrary")
     }
 
+    // MARK: - Library add batches
+
+    /// A stand-in for Apple Music and the write setting that records each add request.
+    private final class FakeLibrary: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _posted: [String] = []
+        private var _writesEnabled = true
+
+        /// Catalog entries by type and ID; a type that's missing fails its lookup.
+        var catalog: [MusicService.LibraryAddType: [String: MusicService.CatalogLookupEntry]] = [:]
+        /// The outcome of adding each ID; an ID that's missing answers 202.
+        var outcomes: [String: Result<Int, any Error>] = [:]
+        /// Runs after each add request, with the ID it sent.
+        var afterAdd: (@Sendable (String) -> Void)?
+
+        var posted: [String] { lock.withLock { _posted } }
+
+        var writesEnabled: Bool {
+            get { lock.withLock { _writesEnabled } }
+            set { lock.withLock { _writesEnabled = newValue } }
+        }
+
+        var client: MusicService.LibraryAddClient {
+            MusicService.LibraryAddClient(
+                lookUp: { _ in self.catalog },
+                add: { item in
+                    self.lock.withLock { self._posted.append(item.id) }
+                    defer { self.afterAdd?(item.id) }
+                    return try (self.outcomes[item.id] ?? .success(202)).get()
+                },
+                areWritesEnabled: { self.writesEnabled }
+            )
+        }
+    }
+
+    private func album(_ title: String, inLibrary: Bool = false) -> MusicService.CatalogLookupEntry {
+        .init(title: title, artistName: "Artist", isInLibrary: inLibrary)
+    }
+
+    private func addBatch(_ entries: [Value], to library: FakeLibrary) async throws -> [MusicLibraryAddResult] {
+        let requests = try MusicService.libraryAddRequests(from: .array(entries))
+        return await MusicService.addToLibrary(requests, using: library.client)
+    }
+
+    func testABatchReportsEachItemInOrder() async throws {
+        let library = FakeLibrary()
+        library.catalog = [.album: ["1": album("Owned", inLibrary: true), "2": album("New"), "4": album("Refused")]]
+        library.outcomes["4"] = .failure(URLError(.notConnectedToInternet))
+
+        let results = try await addBatch(
+            [entry("1", "album"), entry("2", "album"), entry("3", "album"), entry("4", "album"), entry("5", "artist")],
+            to: library
+        )
+
+        XCTAssertEqual(results.map(\.id), ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(results.map(\.status), [.alreadyInLibrary, .added, .failed, .failed, .failed])
+        XCTAssertEqual(results[1].title, "New")
+        XCTAssertEqual(results[1].artistName, "Artist")
+        XCTAssertTrue(results[2].error?.contains("No album has this ID") == true, results[2].error ?? "")
+        XCTAssertEqual(library.posted, ["2", "4"])
+    }
+
+    func testItemsWhoseLookupFailedAreStillSent() async throws {
+        let library = FakeLibrary()
+        let results = try await addBatch([entry("1", "song")], to: library)
+        XCTAssertEqual(results.map(\.status), [.added])
+        XCTAssertNil(results[0].title)
+        XCTAssertEqual(library.posted, ["1"])
+    }
+
     func testTheLibraryToolAddsWithoutDestroyingAndRepeatsSafely() throws {
         let tool = try XCTUnwrap(MusicService.shared.tools.first { $0.name == "music_library_add" })
         XCTAssertEqual(tool.annotations.readOnlyHint, false)

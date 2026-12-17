@@ -251,7 +251,7 @@ final class MusicService: Service {
             let requests = try Self.libraryAddRequests(from: arguments["items"])
             try await self.authorizeCatalogAccess()
             try await self.requireLibraryAddAccount()
-            return await self.addToLibrary(requests)
+            return await Self.addToLibrary(requests, using: self.libraryAddClient)
         }
     }
 }
@@ -1383,11 +1383,32 @@ extension MusicService {
         }
     }
 
+    /// The steps of `music_library_add` that reach Apple Music or the settings,
+    /// so that tests can run a whole batch without MusicKit.
+    struct LibraryAddClient: Sendable {
+        /// Reads each type's items from the catalog with their relationship to the library.
+        /// A type whose request fails is missing from the result.
+        var lookUp: @Sendable ([LibraryAddItem]) async -> [LibraryAddType: [String: CatalogLookupEntry]]
+        /// Sends the request that adds one item, and returns the response's HTTP status.
+        var add: @Sendable (LibraryAddItem) async throws -> Int
+        /// Whether Music's "Allow tools that make changes" setting is on.
+        var areWritesEnabled: @Sendable () -> Bool
+    }
+
+    /// The client that uses MusicKit and the person's settings.
+    private var libraryAddClient: LibraryAddClient {
+        LibraryAddClient(
+            lookUp: { items in await Self.lookUpCatalogItems(items) },
+            add: { item in try await Self.sendLibraryAdd(item) },
+            areWritesEnabled: { self.areWritesEnabled() }
+        )
+    }
+
     /// Reads each type's items from the catalog with their relationship to the library.
     ///
     /// A type whose request fails is missing from the result,
     /// and its items are added without a title or a check for the library.
-    private func lookUpCatalogItems(
+    private static func lookUpCatalogItems(
         _ items: [LibraryAddItem]
     ) async -> [LibraryAddType: [String: CatalogLookupEntry]] {
         let storefront: String
@@ -1400,14 +1421,17 @@ extension MusicService {
 
         var lookups: [LibraryAddType: [String: CatalogLookupEntry]] = [:]
         for type in LibraryAddType.allCases {
-            let ids = items.filter { $0.type == type }.map(\.id)
+            var ids: [String] = []
+            for item in items where item.type == type && !ids.contains(item.id) {
+                ids.append(item.id)
+            }
             guard !ids.isEmpty,
-                let url = Self.catalogLookupURL(storefront: storefront, type: type, ids: ids)
+                let url = catalogLookupURL(storefront: storefront, type: type, ids: ids)
             else { continue }
 
             do {
                 let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-                lookups[type] = try Self.catalogLookupEntries(from: response.data)
+                lookups[type] = try catalogLookupEntries(from: response.data)
             } catch {
                 log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
             }
@@ -1415,13 +1439,33 @@ extension MusicService {
         return lookups
     }
 
+    /// Sends the request that adds one item to the library.
+    ///
+    /// - Returns: The HTTP status of the response.
+    private static func sendLibraryAdd(_ item: LibraryAddItem) async throws -> Int {
+        guard let url = libraryAddURL(for: item) else {
+            throw NSError(
+                domain: "MusicServiceError",
+                code: 19,
+                userInfo: [NSLocalizedDescriptionKey: "The catalog ID can't be put in a request."]
+            )
+        }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        let response = try await MusicDataRequest(urlRequest: urlRequest).response()
+        return response.urlResponse.statusCode
+    }
+
     /// Adds catalog items to the library, one request for each,
     /// so that one failure doesn't stop or hide the others.
     ///
     /// Items already in the library are skipped.
     /// The results are in the order of `requests`.
-    private func addToLibrary(_ requests: [LibraryAddRequest]) async -> [MusicLibraryAddResult] {
-        let lookups = await lookUpCatalogItems(requests.compactMap(\.item))
+    static func addToLibrary(
+        _ requests: [LibraryAddRequest],
+        using client: LibraryAddClient
+    ) async -> [MusicLibraryAddResult] {
+        let lookups = await client.lookUp(requests.compactMap(\.item))
 
         var results: [MusicLibraryAddResult] = []
         for request in requests {
@@ -1448,20 +1492,11 @@ extension MusicService {
             }
 
             do {
-                guard let url = Self.libraryAddURL(for: item) else {
-                    throw NSError(
-                        domain: "MusicServiceError",
-                        code: 19,
-                        userInfo: [NSLocalizedDescriptionKey: "The catalog ID can't be put in a request."]
-                    )
-                }
-                var urlRequest = URLRequest(url: url)
-                urlRequest.httpMethod = "POST"
-                _ = try await MusicDataRequest(urlRequest: urlRequest).response()
+                _ = try await client.add(item)
                 log.debug("Added catalog \(item.type.resourceType) \(item.id) to the library")
                 result.status = .added
             } catch {
-                result.error = Self.libraryAddErrorMessage(error)
+                result.error = libraryAddErrorMessage(error)
             }
             results.append(result)
         }
