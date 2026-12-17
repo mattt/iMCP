@@ -85,7 +85,9 @@ struct CalendarChange {
             Self.detail("Calendar", event.calendar),
         ]
         if !people.isEmpty {
-            details.append(Self.detail("May Be Notified", Self.list(people.map(\.displayName))))
+            let names = people.map(\.displayName).joined(separator: ", ")
+            let list = people.count == 1 ? names : "\(people.count) people: \(names)"
+            details.append(Self.detail("May Be Notified", list, maxLength: .max))
         }
         if original?.isRecurring == true {
             details.append(
@@ -111,7 +113,7 @@ struct CalendarChange {
             }
             let frequency = edited.recurrence.first?.objectValue?["frequency"]?.stringValue
             details.append(Self.detail("Repeats", frequency?.capitalized, placeholder: "No"))
-            details.append(Self.detail("Alarms", edited.alarmSummary))
+            details.append(Self.detail("Alarms", edited.alarmSummary, maxLength: .max))
             return OutboundConfirmationRequest(
                 action: "Create Event",
                 clientName: clientName,
@@ -121,7 +123,7 @@ struct CalendarChange {
         }
 
         if sendsEmail, edited.hasSameAlarms(as: original) {
-            details.append(Self.detail("Alarms", edited.alarmSummary))
+            details.append(Self.detail("Alarms", edited.alarmSummary, maxLength: .max))
         }
         let edits = Self.edits(from: original, to: edited)
         details += edits.isEmpty ? [Self.detail("Changes", nil)] : edits
@@ -167,7 +169,7 @@ struct CalendarChange {
             edits.append(Self.detail("New Availability", edited.availability?.capitalized))
         }
         if !edited.hasSameAlarms(as: original) {
-            edits.append(Self.detail("New Alarms", edited.alarmSummary))
+            edits.append(Self.detail("New Alarms", edited.alarmSummary, maxLength: .max))
         }
         // The notes go last because their text is in the box below the details.
         if edited.notes != original.notes {
@@ -179,23 +181,11 @@ struct CalendarChange {
     private static func detail(
         _ label: String,
         _ value: String?,
-        placeholder: String = "None"
+        placeholder: String = "None",
+        maxLength: Int = 600
     ) -> OutboundConfirmationRequest.Detail {
-        let detail = OutboundConfirmationRequest.Detail(label: label, value: value ?? "")
+        let detail = OutboundConfirmationRequest.Detail(label: label, value: value ?? "", maxLength: maxLength)
         return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
-    }
-
-    /// Lists up to five entries that fit whole, and counts the rest,
-    /// so that the 600 characters of a detail can't cut off an address or hide how many there are.
-    fileprivate static func list(_ entries: [String], maxLength: Int = 600) -> String {
-        func line(_ shown: [String]) -> String {
-            let others = entries.count - shown.count
-            return shown.joined(separator: ", ") + (others > 0 ? ", and \(others) more" : "")
-        }
-        let shown = entries.reduce(into: [String]()) { shown, entry in
-            if shown.count < 5, line(shown + [entry]).count <= maxLength { shown.append(entry) }
-        }
-        return shown.isEmpty ? "\(entries.count) with an address too long to show" : line(shown)
     }
 }
 
@@ -349,8 +339,7 @@ extension CalendarChange.Event {
     fileprivate var alarmSummary: String? {
         let addresses = alarmAddresses
         guard !addresses.isEmpty else { return alarms.isEmpty ? nil : "\(alarms.count)" }
-        let prefix = "\(alarms.count), sending email to "
-        return prefix + CalendarChange.list(addresses, maxLength: 600 - prefix.count)
+        return "\(alarms.count), sending email to \(addresses.joined(separator: ", "))"
     }
 
     fileprivate func hasSameAlarms(as other: Self) -> Bool {

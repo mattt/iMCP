@@ -31,18 +31,19 @@ struct OutboundConfirmationView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
-                ForEach(Array(request.details.enumerated()), id: \.offset) { _, detail in
-                    GridRow {
-                        Text("\(detail.label):")
-                            .foregroundColor(.secondary)
-                        Text(detail.value)
-                            .font(detail.isIdentifier ? .caption.monospaced() : .body)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .vertical) {
+                details
+                VStack(alignment: .leading, spacing: 8) {
+                    ScrollView {
+                        details
                     }
+                    Text("Scroll to see all details.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
             }
+            .frame(maxHeight: 240)
+            .fixedSize(horizontal: false, vertical: true)
 
             if let body = request.body {
                 ScrollView {
@@ -95,6 +96,22 @@ struct OutboundConfirmationView: View {
             try? await Task.sleep(for: OutboundConfirmation.approveDelay)
             isApproveEnabled = true
         }
+    }
+
+    private var details: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 6) {
+            ForEach(Array(request.details.enumerated()), id: \.offset) { _, detail in
+                GridRow {
+                    Text("\(detail.label):")
+                        .foregroundColor(.secondary)
+                    Text(detail.value)
+                        .font(detail.isIdentifier ? .caption.monospaced() : .body)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
