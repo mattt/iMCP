@@ -242,10 +242,20 @@ can start with the switch off until you turn it on.
 
 Sending something to another person needs one more step.
 Even with **Allow tools that make changes** on,
-a tool that sends a message or an email
-(none does yet; they arrive with their services)
-shows a window with the client's name, the recipient, and the full text,
-and sends only after you click its button.
+a tool that does so shows a window with the client's name and what is about to happen,
+and goes ahead only after you click its button.
+
+Calendar asks this way before `events_update` or `events_delete` changes an event that involves other people,
+because the calendar's server can tell them about the change.
+An event involves other people when an attendee or the organizer is someone other than you.
+The window shows the event, the people in it, and, for an update, what changes.
+A change to this and all future events of a recurring event
+also counts the people in later occurrences, up to four years ahead.
+Other changes to your calendars don't ask.
+
+Tools that send a message or an email will ask too, when they arrive with their services,
+and show the recipient and the full text.
+
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
@@ -255,7 +265,7 @@ the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
-so each send needs its own click.
+so each send or change needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
 
