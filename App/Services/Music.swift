@@ -1177,8 +1177,8 @@ extension MusicService {
     ///
     /// An entry with a missing or unknown ID or type becomes an `invalid` request,
     /// so that the call still adds the other entries and reports each one.
-    /// An entry that repeats an earlier entry's ID and type is dropped,
-    /// because adding the same item twice changes nothing.
+    /// Every entry stays in place, including one that repeats an earlier entry,
+    /// so that the results match the entries one for one.
     ///
     /// - Throws: An error when the argument isn't an array of 1 to 50 entries.
     static func libraryAddRequests(from value: Value?) throws -> [LibraryAddRequest] {
@@ -1195,16 +1195,7 @@ extension MusicService {
             )
         }
 
-        var seen: Set<LibraryAddItem> = []
-        var requests: [LibraryAddRequest] = []
-        for entry in entries {
-            let request = libraryAddRequest(from: entry)
-            if let item = request.item {
-                guard seen.insert(item).inserted else { continue }
-            }
-            requests.append(request)
-        }
-        return requests
+        return entries.map(libraryAddRequest(from:))
     }
 
     private static func libraryAddRequest(from entry: Value) -> LibraryAddRequest {
@@ -1469,7 +1460,9 @@ extension MusicService {
     /// Right before each add request, the call stops if it was cancelled
     /// or if "Allow tools that make changes" was turned off,
     /// and the items it hasn't sent are reported as `notSent`.
-    /// The results are in the order of `requests`.
+    /// The results are in the order of `requests`, one for each.
+    /// An item that repeats an earlier one is sent at most once,
+    /// and its result is the earlier one's.
     static func addToLibrary(
         _ requests: [LibraryAddRequest],
         using client: LibraryAddClient
@@ -1478,56 +1471,69 @@ extension MusicService {
 
         var results: [MusicLibraryAddResult] = []
         var stopReason: String?
+        var earlierResults: [LibraryAddItem: MusicLibraryAddResult] = [:]
         for request in requests {
             guard let item = request.item else {
                 if case .invalid(let result) = request { results.append(result) }
                 continue
             }
-
-            var result = MusicLibraryAddResult(id: item.id, type: item.type.rawValue, status: .failed)
-            if let entries = lookups[item.type] {
-                guard let entry = entries[item.id] else {
-                    result.error =
-                        "No \(item.type.noun) has this ID in the Apple Music catalog for this account's country or region. Nothing was added."
-                    results.append(result)
-                    continue
-                }
-                result.title = entry.title
-                result.artistName = entry.artistName
-                if entry.isInLibrary {
-                    result.status = .alreadyInLibrary
-                    results.append(result)
-                    continue
-                }
-            }
-
-            if stopReason == nil {
-                do {
-                    try Task.checkCancellation()
-                    if !client.areWritesEnabled() {
-                        stopReason =
-                            "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
-                    }
-                } catch {
-                    stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
-                }
-            }
-            if let stopReason {
-                result.status = .notSent
-                result.error = stopReason
-                results.append(result)
+            if let earlier = earlierResults[item] {
+                results.append(earlier)
                 continue
             }
-
-            do {
-                _ = try await client.add(item)
-                log.debug("Added catalog \(item.type.resourceType) \(item.id) to the library")
-                result.status = .added
-            } catch {
-                result.error = libraryAddErrorMessage(error)
-            }
+            let result = await addToLibrary(item, lookups: lookups, stopReason: &stopReason, using: client)
+            earlierResults[item] = result
             results.append(result)
         }
         return results
+    }
+
+    /// Adds one item, or reports why it wasn't sent, for ``addToLibrary(_:using:)``.
+    private static func addToLibrary(
+        _ item: LibraryAddItem,
+        lookups: [LibraryAddType: [String: CatalogLookupEntry]],
+        stopReason: inout String?,
+        using client: LibraryAddClient
+    ) async -> MusicLibraryAddResult {
+        var result = MusicLibraryAddResult(id: item.id, type: item.type.rawValue, status: .failed)
+        if let entries = lookups[item.type] {
+            guard let entry = entries[item.id] else {
+                result.error =
+                    "No \(item.type.noun) has this ID in the Apple Music catalog for this account's country or region. Nothing was added."
+                return result
+            }
+            result.title = entry.title
+            result.artistName = entry.artistName
+            if entry.isInLibrary {
+                result.status = .alreadyInLibrary
+                return result
+            }
+        }
+
+        if stopReason == nil {
+            do {
+                try Task.checkCancellation()
+                if !client.areWritesEnabled() {
+                    stopReason =
+                        "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
+                }
+            } catch {
+                stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
+            }
+        }
+        if let stopReason {
+            result.status = .notSent
+            result.error = stopReason
+            return result
+        }
+
+        do {
+            _ = try await client.add(item)
+            log.debug("Added catalog \(item.type.resourceType) \(item.id) to the library")
+            result.status = .added
+        } catch {
+            result.error = libraryAddErrorMessage(error)
+        }
+        return result
     }
 }

@@ -334,13 +334,17 @@ final class MusicTests: XCTestCase {
         }
     }
 
-    func testRepeatedItemsAreAddedOnce() throws {
+    func testRepeatedEntriesKeepTheirPlaces() throws {
         let requests = try MusicService.libraryAddRequests(
             from: .array([entry("1", "album"), entry("1", "song"), entry("1", "album")])
         )
         XCTAssertEqual(
             requests,
-            [.item(AddItem(id: "1", type: .album)), .item(AddItem(id: "1", type: .song))]
+            [
+                .item(AddItem(id: "1", type: .album)),
+                .item(AddItem(id: "1", type: .song)),
+                .item(AddItem(id: "1", type: .album)),
+            ]
         )
     }
 
@@ -538,6 +542,18 @@ final class MusicTests: XCTestCase {
 
         XCTAssertEqual(results.map(\.status), [.added, .alreadyInLibrary, .notSent])
         XCTAssertEqual(results[2].title, "Next")
+    }
+
+    func testRepeatedItemsGetAResultEachAndOneRequest() async throws {
+        let library = FakeLibrary()
+        library.catalog = [.album: ["A": album("Album A"), "B": album("Album B")]]
+
+        let results = try await addBatch([entry("A", "album"), entry("A", "album"), entry("B", "album")], to: library)
+
+        XCTAssertEqual(library.posted, ["A", "B"])
+        XCTAssertEqual(results.map(\.id), ["A", "A", "B"])
+        XCTAssertEqual(results.map(\.title), ["Album A", "Album A", "Album B"])
+        XCTAssertEqual(results.map(\.status), [.added, .added, .added])
     }
 
     func testTheLibraryToolAddsWithoutDestroyingAndRepeatsSafely() throws {
