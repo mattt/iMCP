@@ -1506,6 +1506,45 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(stagedFiles(fixture.staging), [])
     }
 
+    func testSaveResultWithoutAnIdentifierIsASuccessThatPointsToPhotosFetch() throws {
+        let file = PhotosService.StagedFile(
+            url: URL(fileURLWithPath: "/tmp/x.mov"),
+            format: .mov,
+            size: 1234,
+            sourceName: "clip.mov"
+        )
+        let result = try XCTUnwrap(
+            PhotosService.saveResult(item: nil, id: nil, file: file, filename: "clip.mov").objectValue
+        )
+        XCTAssertNil(result["@id"])
+        XCTAssertEqual(result["@type"], "VideoObject")
+        XCTAssertEqual(result["contentSize"], .int(1234))
+        XCTAssertEqual(result["encodingFormat"], "video/quicktime")
+        XCTAssertEqual(result["name"], "clip.mov")
+        let description = try XCTUnwrap(result["description"]?.stringValue)
+        XCTAssertTrue(description.contains("was saved"), description)
+        XCTAssertTrue(description.contains("photos_fetch"), description)
+    }
+
+    func testSaveResultKeepsTheFetchedItemAndItsIdentifier() throws {
+        let file = PhotosService.StagedFile(url: URL(fileURLWithPath: "/tmp/x.jpg"), format: .jpeg, size: 10)
+        let item: [String: Value] = ["@type": "ImageObject", "@id": "ABC/L0/001", "encodingFormat": "image/jpeg"]
+        let result = try XCTUnwrap(
+            PhotosService.saveResult(item: item, id: "ABC/L0/001", file: file, filename: nil).objectValue
+        )
+        XCTAssertEqual(result["@id"], "ABC/L0/001")
+        XCTAssertEqual(result["@context"], "https://schema.org")
+        XCTAssertEqual(result["contentSize"], .int(10))
+        XCTAssertNil(result["description"])
+
+        // An item that could not be fetched still has its identifier.
+        let unfetched = try XCTUnwrap(
+            PhotosService.saveResult(item: nil, id: "ABC/L0/001", file: file, filename: nil).objectValue
+        )
+        XCTAssertEqual(unfetched["@id"], "ABC/L0/001")
+        XCTAssertEqual(unfetched["@type"], "ImageObject")
+    }
+
     func testSaveIsAWriteToolThatStartsOff() throws {
         let suite = "imcp-photos-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

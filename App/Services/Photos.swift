@@ -2618,25 +2618,34 @@ final class PhotosService: Service {
         } catch {
             throw PhotosError.saveFailed(file.format, error.localizedDescription)
         }
-        guard let id = createdID.withLock({ $0 }) else {
-            throw PhotosError.saveFailed(file.format, nil)
-        }
         log.info("Saved a \(file.format.rawValue) file of \(file.size) bytes to Photos")
 
-        var object: [String: Value]
-        if let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
-            let item = value(
-                of: asset,
-                metadata: metadata(of: asset, resource: primaryResource(of: asset))
-            )
-            object = item.objectValue ?? [:]
-        } else {
-            object = [
-                "@type": file.format.isVideo ? "VideoObject" : "ImageObject",
-                "@id": .string(id),
-            ]
+        // PhotoKit declares the placeholder optional. Without it the save still succeeded,
+        // so the result says so instead of an error that would make a client save the file again.
+        let id = createdID.withLock { $0 }
+        let item = id.flatMap { PHAsset.fetchAssets(withLocalIdentifiers: [$0], options: nil).firstObject }.map {
+            value(of: $0, metadata: metadata(of: $0, resource: primaryResource(of: $0)))
         }
+        return saveResult(item: item?.objectValue, id: id, file: file, filename: filename)
+    }
+
+    static let unresolvedSavedItem =
+        "The file was saved to Photos, but PhotoKit did not give its identifier. Use photos_fetch to find it, newest first; don't save the file again."
+
+    /// The result of a save that succeeded: the new item as `photos_fetch` returns it,
+    /// with what iMCP knows of the file for anything the item lacks.
+    ///
+    /// - Parameters:
+    ///   - item: The item as `photos_fetch` returns it, or nil if it could not be fetched.
+    ///   - id: The new item's local identifier, or nil if PhotoKit did not give one.
+    static func saveResult(item: [String: Value]?, id: String?, file: StagedFile, filename: String?) -> Value {
+        var object = item ?? ["@type": file.format.isVideo ? "VideoObject" : "ImageObject"]
         object["@context"] = "https://schema.org"
+        if let id {
+            object["@id"] = .string(id)
+        } else {
+            object["description"] = .string(unresolvedSavedItem)
+        }
         if object["name"] == nil, let filename {
             object["name"] = .string(filename)
         }
@@ -2866,7 +2875,7 @@ final class PhotosService: Service {
         case unsupportedFileType
         case filesServiceOff
         case noSharedFolders
-        case saveFailed(SaveFormat, String?)
+        case saveFailed(SaveFormat, String)
 
         static func failure(_ id: String, info: [AnyHashable: Any]?) -> PhotosError {
             let error = info?[PHImageErrorKey] as? Error
@@ -2956,9 +2965,8 @@ final class PhotosService: Service {
                 return
                     "path is a file in a folder shared with the Files service, and no shared folder is available. Ask the person to add the folder that holds the file in iMCP's Files settings, or pass the file as data instead. Nothing was saved."
             case .saveFailed(let format, let message):
-                return "Photos did not save the \(format.rawValue.uppercased()) file"
-                    + (message.map { ": \($0)" } ?? "")
-                    + ". Photos may not accept this file, or the file may be damaged."
+                return
+                    "Photos did not save the \(format.rawValue.uppercased()) file: \(message). Photos may not accept this file, or the file may be damaged."
             }
         }
     }
