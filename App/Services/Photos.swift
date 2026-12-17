@@ -2435,7 +2435,7 @@ final class PhotosService: Service {
 
     /// Whether the Files service is on, as iMCP's menu stores it.
     private static var isFilesServiceOn: Bool {
-        UserDefaults.standard.bool(forKey: "filesEnabled")
+        UserDefaults.standard.bool(forKey: FilesService.enabledKey)
     }
 
     /// Checks the file's type and copies it to a new file in `directory`, named with the type's extension,
