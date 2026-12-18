@@ -1207,6 +1207,7 @@
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "iMCP needs access to the microphone to record audio for the MCP server.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "iMCP adds photos and videos to your photo library when a connected client saves them, if you allow Photos tools that make changes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "iMCP needs access to your photo library to provide photos and their details to the MCP server.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "iMCP needs access to provide reminders information to the MCP server.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -1279,6 +1280,7 @@
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "iMCP needs access to the microphone to record audio for the MCP server.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "iMCP adds photos and videos to your photo library when a connected client saves them, if you allow Photos tools that make changes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "iMCP needs access to your photo library to provide photos and their details to the MCP server.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "iMCP needs access to provide reminders information to the MCP server.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
