@@ -4,6 +4,17 @@ import SQLite3
 import XCTest
 
 final class MailTests: XCTestCase {
+    func testMailMessageURL() throws {
+        let link = try XCTUnwrap(mailMessageURL(for: "<Ab+/%?#@example.com>"))
+        XCTAssertEqual(link, "message://%3CAb%2B%2F%25%3F%23%40example.com%3E")
+        XCTAssertEqual(URL(string: link)?.absoluteString, link)
+        XCTAssertEqual(mailMessageURL(for: "Ab+/%?#@example.com"), link)
+        XCTAssertNil(mailMessageURL(for: nil))
+        for id in ["1234", "@example.com", "a@", "a@b@c", "a b@c", "a..b@c", "<a@b", "a@b\nBcc:x"] {
+            XCTAssertNil(mailMessageURL(for: id), id)
+        }
+    }
+
     func testPackageErrorsPreserveToolGuidance() throws {
         XCTAssertThrowsError(try MailService.shared.mailboxID(from: "INBOX")) { error in
             let description = String(describing: MailToolError(underlying: error))
@@ -103,6 +114,7 @@ final class MailIndexTests: XCTestCase {
         let newest = try XCTUnwrap(result.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
         XCTAssertEqual(newest["@id"], "V10:1:3")
         XCTAssertEqual(newest["mailbox"], "V10:1")
+        XCTAssertEqual(newest["messageURL"], "message://%3Cmessage-3%40example.com%3E")
         XCTAssertEqual(newest["subject"], "Budget follow-up")
         XCTAssertEqual(newest["sender"]?.objectValue?["email"], "alice@example.com")
         // The index stores seconds since 1970, so another epoch would shift this date by years.
@@ -232,6 +244,7 @@ final class MailIndexTests: XCTestCase {
         let result = try await call("mail_messages_read", ["id": .string(id)])
         let content = try XCTUnwrap(result.objectValue)
         XCTAssertEqual(content["@id"], "V10:1:1")
+        XCTAssertEqual(content["messageURL"], "message://%3Cmessage-1%40example.com%3E")
         XCTAssertEqual(content["text"], "The draft budget is attached.")
         XCTAssertEqual(content["encodingFormat"], "text/plain")
         XCTAssertEqual(
