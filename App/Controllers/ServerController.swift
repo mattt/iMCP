@@ -848,7 +848,7 @@ actor MCPConnectionManager {
                         await self.parentManager.removeConnection(self.connectionID)
                         return nil
                     }
-                    return admission.toolCallClient(reportedName: clientInfo.reportedName)
+                    return admission.toolCallClient(for: clientInfo)
                 },
                 registerHandlers: { [weak self] client in
                     await self?.registerHandlers(client: client)
@@ -1351,6 +1351,10 @@ actor ServerNetworkManager {
         client: ToolCallClient,
         gate: ConnectionApprovalGate
     ) async {
+        let clientLabel = client.logLabel
+        let clientName = client.privateLogName
+        let loggableToolNames = LoggableToolNames(services: services)
+
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
             log.debug("Handling ListPrompts request for \(connectionID)")
             return ListPrompts.Result(prompts: [])
@@ -1401,10 +1405,15 @@ actor ServerNetworkManager {
                 )
             }
 
-            log.notice("Tool call received from \(connectionID): \(params.name)")
+            let toolName = loggableToolNames.label(for: params.name)
+            log.notice(
+                "Tool call received from \(connectionID), client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)): \(toolName, privacy: .public)"
+            )
 
             guard await self.isEnabledState else {
-                log.notice("Tool call rejected: iMCP is disabled")
+                log.notice(
+                    "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), iMCP is disabled"
+                )
                 return CallTool.Result(
                     content: [
                         .text(
@@ -1418,7 +1427,9 @@ actor ServerNetworkManager {
             }
 
             if await self.disabledTools.contains(params.name) {
-                log.notice("Tool call rejected: \(params.name) is disabled")
+                log.notice(
+                    "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), the tool is disabled"
+                )
                 return CallTool.Result(
                     content: [
                         .text(
@@ -1440,8 +1451,10 @@ actor ServerNetworkManager {
                 {
                     guard
                         let result = try await CallTool.Result.forToolCall(
-                            named: params.name,
+                            named: toolName,
                             connectionID: connectionID,
+                            clientLabel: clientLabel,
+                            clientName: clientName,
                             operation: {
                                 try await ToolCallContext.withCall(
                                     connectionID: connectionID,
@@ -1471,7 +1484,9 @@ actor ServerNetworkManager {
                     "Tool \(params.name, privacy: .public) belongs to \(serviceId, privacy: .public), whose binding is \(state, privacy: .public)"
                 )
             }
-            log.error("Tool not found or service not enabled: \(params.name)")
+            log.error(
+                "Tool not found or service not enabled: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash))"
+            )
             return CallTool.Result(
                 content: [
                     .text(text: "Tool not found or service not enabled: \(params.name)", annotations: nil, _meta: nil)
