@@ -232,7 +232,9 @@
                 utilitiesEnabled: binding("utilities"),
                 voiceMemosEnabled: binding("voiceMemos"),
                 voicemailEnabled: binding("voicemail"),
-                weatherEnabled: binding("weather")
+                weatherEnabled: binding("weather"),
+                // As a Release build lists it.
+                includesWeather: true
             )
         }
 
@@ -310,6 +312,25 @@
         }
 
         var initiallyExpandedCalendarAccounts: Set<String> { ["Other", "work@example.com"] }
+    }
+
+    // MARK: - Menu
+
+    extension FixtureSettings: MenuModel {
+        /// No tool titles, because reading a service's tools creates the service.
+        /// The screenshots don't show help tags.
+        func toolSummary(for config: ServiceConfig) -> String { "" }
+
+        func setEnabled(_ enabled: Bool) async {}
+
+        func updateServiceBindings() async {}
+    }
+
+    /// An updater that can check for updates and never does.
+    struct FixtureUpdater: UpdateChecker {
+        var canCheckForUpdates: Bool { true }
+
+        func checkForUpdates() {}
     }
 
     extension CalendarAccount.Calendar {

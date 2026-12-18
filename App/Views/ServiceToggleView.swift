@@ -3,7 +3,8 @@ import AppKit
 
 struct ServiceToggleView: View {
     let config: ServiceConfig
-    @State private var isServiceActivated = false
+    /// The titles of the service's tools, for the help tag.
+    let toolSummary: String
 
     // MARK: Environment
     @Environment(\.colorScheme) private var colorScheme
@@ -17,19 +18,21 @@ struct ServiceToggleView: View {
         HStack {
             Button(action: {
                 config.binding.wrappedValue.toggle()
-                if config.binding.wrappedValue && !isServiceActivated {
-                    Task {
-                        do {
-                            if config.service is HomeService {
-                                if try await !HomeService.shared.activateAskingUser() {
-                                    config.binding.wrappedValue = false
-                                }
-                                return
+                guard config.binding.wrappedValue else { return }
+                // Reading `config.service` creates the service,
+                // so the menu checks for activation only when the service is turned on.
+                Task {
+                    guard await !config.isActivated else { return }
+                    do {
+                        if config.service is HomeService {
+                            if try await !HomeService.shared.activateAskingUser() {
+                                config.binding.wrappedValue = false
                             }
-                            try await config.service.activate()
-                        } catch {
-                            config.binding.wrappedValue = false
+                            return
                         }
+                        try await config.service.activate()
+                    } catch {
+                        config.binding.wrappedValue = false
                     }
                 }
             }) {
@@ -58,9 +61,6 @@ struct ServiceToggleView: View {
         }
         .frame(height: buttonSize)
         .padding(.horizontal, 14)
-        .task {
-            isServiceActivated = await config.isActivated
-        }
     }
 
     private var buttonBackgroundColor: Color {
@@ -78,11 +78,5 @@ struct ServiceToggleView: View {
         } else {
             return .primary.opacity(isEnabled ? 0.7 : 0.4)
         }
-    }
-
-    private var toolSummary: String {
-        config.service.tools
-            .map { $0.annotations.title ?? $0.name }
-            .joined(separator: ", ")
     }
 }
