@@ -51,6 +51,26 @@ final class HomeProxyTests: XCTestCase {
         let reactivated = await backend.isActivated
         XCTAssertTrue(reactivated)
     }
+
+    /// A service that can't ask the person refuses every change without reaching the helper.
+    func testRefusesChangesWithoutAConfirmer() async throws {
+        let service = HomeService(keyStore: MemoryKeyStore(), pendingKeyStore: MemoryKeyStore())
+        let calls: [(String, [String: Value])] = [
+            ("characteristics_write", ["characteristic": "id", "value": true]),
+            ("scenes_execute", ["scene": "id"]),
+            ("not_a_home_tool", [:]),
+        ]
+        for (tool, input) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch let error as HomeError {
+                XCTAssertTrue(error.message.contains("nothing was changed"), tool)
+            }
+        }
+        let active = await service.isActivated
+        XCTAssertFalse(active)
+    }
 }
 
 final class HomeHelperPairingTests: XCTestCase {
