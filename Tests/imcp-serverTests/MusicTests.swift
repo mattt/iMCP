@@ -604,6 +604,47 @@ final class MusicTests: XCTestCase {
         throw TimedOut()
     }
 
+    /// A holder for a task that a fake's closure cancels.
+    private final class TaskHolder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _task: Task<[MusicLibraryAddResult], any Error>?
+
+        var task: Task<[MusicLibraryAddResult], any Error>? {
+            get { lock.withLock { _task } }
+            set { lock.withLock { _task = newValue } }
+        }
+    }
+
+    /// Resumes a continuation once, with the first result that arrives.
+    private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, any Error>?
+
+        init(_ continuation: CheckedContinuation<T, any Error>) {
+            self.continuation = continuation
+        }
+
+        func resume(with result: Result<T, any Error>) {
+            lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }?.resume(with: result)
+        }
+    }
+
+    /// Returns the value of `task`, or throws if it takes longer than about two seconds.
+    /// A task that hangs is left behind, so the test fails instead of hanging.
+    private func value<T: Sendable>(of task: Task<T, any Error>) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            Task { once.resume(with: await task.result) }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                once.resume(with: .failure(TimedOut()))
+            }
+        }
+    }
+
     private func album(_ title: String, inLibrary: Bool = false) -> MusicService.CatalogLookupEntry {
         .init(title: title, artistName: "Artist", isInLibrary: inLibrary)
     }
@@ -840,6 +881,54 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(firstResults.map(\.status), [.added])
         XCTAssertEqual(library.posted, ["1"])
         XCTAssertEqual(library.lookedUp.count, 1)
+    }
+
+    /// Cancelling removes a waiting call in a separate task,
+    /// so the turn can reach the call before it leaves the queue.
+    /// The call is cancelled just before the call ahead of it ends,
+    /// which usually gives it the turn first; each trial repeats the race.
+    func testACallCancelledAsItsTurnComesGivesTheTurnToTheNextCall() async throws {
+        for trial in 0 ..< 20 {
+            let library = FakeLibrary()
+            library.catalog = [
+                .album: ["1": album("First"), "2": album("Owned", inLibrary: true), "3": album("Third")]
+            ]
+            let cancelled = TaskHolder()
+            library.afterAdd = { id in
+                guard id == "1" else { return }
+                cancelled.task?.cancel()
+            }
+            // Hold the first call's turn until the other two calls wait.
+            library.beforeAdd = { id in
+                guard id == "1" else { return }
+                for _ in 0 ..< 2000 where await library.waitingCalls < 2 {
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+
+            let first = Task { try await self.addBatch([self.entry("1", "album")], to: library) }
+            try await waitUntil { library.lookedUp.count == 1 }
+            let second = Task { try await self.addBatch([self.entry("2", "album")], to: library) }
+            cancelled.task = second
+            try await waitUntil { await library.waitingCalls == 1 }
+            let third = Task { try await self.addBatch([self.entry("3", "album")], to: library) }
+
+            let firstResults = try await value(of: first)
+            let secondResults = try await value(of: second)
+            let thirdResults = try await value(of: third)
+
+            XCTAssertEqual(firstResults.map(\.status), [.added], "Trial \(trial)")
+            XCTAssertEqual(secondResults.map(\.status), [.notSent], "Trial \(trial)")
+            XCTAssertTrue(
+                secondResults[0].error?.contains("cancelled") == true,
+                "Trial \(trial): \(secondResults[0].error ?? "")"
+            )
+            XCTAssertEqual(thirdResults.map(\.status), [.added], "Trial \(trial)")
+            XCTAssertEqual(library.lookedUp, [["1"], ["3"]], "Trial \(trial)")
+            XCTAssertEqual(library.posted, ["1", "3"], "Trial \(trial)")
+            let waiting = await library.waitingCalls
+            XCTAssertEqual(waiting, 0, "Trial \(trial)")
+        }
     }
 
     func testTurningWritesOffStopsAWaitingCall() async throws {

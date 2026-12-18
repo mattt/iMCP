@@ -1746,10 +1746,17 @@ actor LibraryAddQueue {
 
     /// Runs `operation` after the operations that came before it.
     ///
+    /// A task that is cancelled while it waits usually leaves the queue at once.
+    /// The cancellation handler removes the waiter in a separate task, though,
+    /// so the turn can reach the waiter first.
+    /// The task then checks for cancellation before `operation` starts,
+    /// and gives the turn to the next waiter without running `operation`.
+    ///
     /// - Throws: `CancellationError` when the task is cancelled before the operation starts.
     func run<T: Sendable>(_ operation: @Sendable () async -> T) async throws -> T {
         try await waitForTurn()
         defer { endTurn() }
+        try Task.checkCancellation()
         return await operation()
     }
 
