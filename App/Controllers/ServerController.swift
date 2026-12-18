@@ -810,7 +810,7 @@ actor MCPConnectionManager {
         // so keep them on one line.
         self.server = MCP.Server(
             name: Bundle.main.name ?? "iMCP",
-            version: Bundle.main.shortVersionString ?? "unknown",
+            version: Bundle.main.serverVersion,
             instructions: """
                 Use iMCP for apps and data on the user's Mac: \
                 Calendar, Contacts, Location, Mail, Maps, Messages, Music, Notes, Phone, Photos, Reminders, Shortcuts, Voice Memos, Voicemail, Weather, \
