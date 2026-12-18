@@ -40,6 +40,8 @@
 		B13500000000000000000022 /* ../../App/Services/NotesWriteTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */; };
 		B13400000000000000000020 /* AppleScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13400000000000000000010 /* AppleScriptTests.swift */; };
 		B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13300000000000000000011 /* ../../App/Services/Music.swift */; };
+		F1A70000000000000000A020 /* AppWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A70000000000000000A010 /* AppWidgetTests.swift */; };
+		F1A70000000000000000A021 /* ../../App/Services/AppWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A70000000000000000A011 /* ../../App/Services/AppWidgets.swift */; };
 		9E0700000000000000000020 /* PhotosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E0700000000000000000010 /* PhotosTests.swift */; };
 		9E0700000000000000000021 /* ../../App/Services/Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E0700000000000000000011 /* ../../App/Services/Photos.swift */; };
 		A40000000000000000000022 /* ../../Shared/Extensions/Logger+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */; };
@@ -197,6 +199,8 @@
 		B13500000000000000000011 /* ../../App/Services/NotesWriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesWriting.swift; sourceTree = "<group>"; };
 		B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesWriteTools.swift; sourceTree = "<group>"; };
 		B13300000000000000000011 /* ../../App/Services/Music.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Music.swift; sourceTree = "<group>"; };
+		F1A70000000000000000A010 /* AppWidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWidgetTests.swift; sourceTree = "<group>"; };
+		F1A70000000000000000A011 /* ../../App/Services/AppWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/AppWidgets.swift; sourceTree = "<group>"; };
 		9E0700000000000000000010 /* PhotosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosTests.swift; sourceTree = "<group>"; };
 		9E0700000000000000000011 /* ../../App/Services/Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Photos.swift; sourceTree = "<group>"; };
 		A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../Shared/Extensions/Logger+Extensions.swift"; sourceTree = "<group>"; };
@@ -427,6 +431,8 @@
 				B14000000000000000000011 /* ../../App/Services/CalendarSelection.swift */,
 				B13300000000000000000010 /* MusicTests.swift */,
 				B13300000000000000000011 /* ../../App/Services/Music.swift */,
+				F1A70000000000000000A010 /* AppWidgetTests.swift */,
+				F1A70000000000000000A011 /* ../../App/Services/AppWidgets.swift */,
 				9E0700000000000000000010 /* PhotosTests.swift */,
 				9E0700000000000000000011 /* ../../App/Services/Photos.swift */,
 				A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */,
@@ -826,6 +832,8 @@
 				B14000000000000000000021 /* ../../App/Services/CalendarSelection.swift in Sources */,
 				B13300000000000000000020 /* MusicTests.swift in Sources */,
 				B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */,
+				F1A70000000000000000A020 /* AppWidgetTests.swift in Sources */,
+				F1A70000000000000000A021 /* ../../App/Services/AppWidgets.swift in Sources */,
 				9E0700000000000000000020 /* PhotosTests.swift in Sources */,
 				9E0700000000000000000021 /* ../../App/Services/Photos.swift in Sources */,
 				A40000000000000000000022 /* ../../Shared/Extensions/Logger+Extensions.swift in Sources */,
