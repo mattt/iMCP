@@ -280,7 +280,7 @@ final class ServerController: ObservableObject {
     @AppStorage("calendarEnabled") private var calendarEnabled = false
     @AppStorage("captureEnabled") private var captureEnabled = false
     @AppStorage("contactsEnabled") private var contactsEnabled = false
-    @AppStorage("filesEnabled") private var filesEnabled = false
+    @AppStorage(FilesService.enabledKey) private var filesEnabled = false
     @AppStorage("homeEnabled") private var homeEnabled = false
     @AppStorage("locationEnabled") private var locationEnabled = false
     @AppStorage("mapsEnabled") private var mapsEnabled = true  // Default enabled
@@ -1441,72 +1441,27 @@ actor ServerNetworkManager {
                 if let isServiceEnabled = await self.serviceBindings[serviceId]?.wrappedValue,
                     isServiceEnabled
                 {
-                    do {
-                        guard
-                            let value = try await ToolCallContext.withCall(
-                                connectionID: connectionID,
-                                client: client,
-                                operation: {
-                                    try await service.call(
-                                        tool: params.name,
-                                        with: params.arguments ?? [:]
-                                    )
-                                }
-                            )
-                        else {
-                            continue
-                        }
-
-                        log.notice("Tool \(params.name) executed successfully for \(connectionID)")
-                        switch value {
-                        case .data(let mimeType?, let data) where mimeType.hasPrefix("audio/"):
-                            return CallTool.Result(
-                                content: [
-                                    .audio(
-                                        data: data.base64EncodedString(),
-                                        mimeType: mimeType,
-                                        annotations: nil,
-                                        _meta: nil
-                                    )
-                                ],
-                                isError: false
-                            )
-                        case .data(let mimeType?, let data) where mimeType.hasPrefix("image/"):
-                            return CallTool.Result(
-                                content: [
-                                    .image(
-                                        data: data.base64EncodedString(),
-                                        mimeType: mimeType,
-                                        annotations: nil,
-                                        _meta: nil
-                                    )
-                                ],
-                                isError: false
-                            )
-                        default:
-                            let encoder = JSONEncoder()
-                            encoder.userInfo[Ontology.DateTime.timeZoneOverrideKey] =
-                                TimeZone.current
-                            encoder.userInfo[JSONLD.omitsNestedTypesKey] = true
-                            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-
-                            let data = try encoder.encode(value)
-                            let text = String(data: data, encoding: .utf8)!
-
-                            return CallTool.Result(
-                                content: [.text(text: text, annotations: nil, _meta: nil)],
-                                isError: false
-                            )
-                        }
-                    } catch {
-                        log.error(
-                            "Error executing tool \(params.name): \(error.localizedDescription)"
+                    guard
+                        let result = try await CallTool.Result.forToolCall(
+                            named: params.name,
+                            connectionID: connectionID,
+                            operation: {
+                                try await ToolCallContext.withCall(
+                                    connectionID: connectionID,
+                                    client: client,
+                                    operation: {
+                                        try await service.call(
+                                            tool: params.name,
+                                            with: params.arguments ?? [:]
+                                        )
+                                    }
+                                )
+                            }
                         )
-                        return CallTool.Result(
-                            content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)],
-                            isError: true
-                        )
+                    else {
+                        continue
                     }
+                    return result
                 }
             }
 

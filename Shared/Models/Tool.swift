@@ -1,7 +1,10 @@
 import Foundation
 import JSONSchema
 import MCP
+import OSLog
 import Ontology
+
+private let log = Logger.server
 
 public struct Tool: Sendable {
     let name: String
@@ -61,6 +64,72 @@ extension Tool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(listing()), as: UTF8.self)
+    }
+}
+
+extension CallTool.Result {
+    /// Creates the result that reports a tool's error to the client,
+    /// or throws a `CancellationError` again if the call was cancelled.
+    ///
+    /// The MCP SDK sends no response to a request whose handler throws `CancellationError`,
+    /// as the MCP specification asks for a request that the client cancelled.
+    /// A `CancellationError` from a call that isn't cancelled is reported like any other error,
+    /// because a request without a response would wait for the client's timeout.
+    init(toolError error: any Error) throws {
+        if error is CancellationError, Task.isCancelled {
+            throw error
+        }
+        self.init(content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)], isError: true)
+    }
+
+    /// Runs a tool call from a client connection and returns the result that iMCP's server sends:
+    /// audio or image content for audio or image data, JSON text for any other value,
+    /// and for an error, the result that ``init(toolError:)`` makes.
+    ///
+    /// - Returns: `nil` if `operation` returns `nil` because the service doesn't have the tool.
+    /// - Throws: The `CancellationError` of a call that was cancelled.
+    static func forToolCall(
+        named name: String,
+        connectionID: UUID,
+        operation: () async throws -> Value?
+    ) async throws -> CallTool.Result? {
+        do {
+            guard let value = try await operation() else { return nil }
+            log.notice("Tool \(name) executed successfully for \(connectionID)")
+            switch value {
+            case .data(let mimeType?, let data) where mimeType.hasPrefix("audio/"):
+                return CallTool.Result(
+                    content: [
+                        .audio(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)
+                    ],
+                    isError: false
+                )
+            case .data(let mimeType?, let data) where mimeType.hasPrefix("image/"):
+                return CallTool.Result(
+                    content: [
+                        .image(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)
+                    ],
+                    isError: false
+                )
+            default:
+                let encoder = JSONEncoder()
+                encoder.userInfo[Ontology.DateTime.timeZoneOverrideKey] = TimeZone.current
+                encoder.userInfo[JSONLD.omitsNestedTypesKey] = true
+                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+                let text = String(decoding: try encoder.encode(value), as: UTF8.self)
+                return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+            }
+        } catch {
+            let result: CallTool.Result
+            do {
+                result = try CallTool.Result(toolError: error)
+            } catch {
+                log.notice("Tool \(name) was cancelled for \(connectionID)")
+                throw error
+            }
+            log.error("Error executing tool \(name): \(error.localizedDescription)")
+            return result
+        }
     }
 }
 
