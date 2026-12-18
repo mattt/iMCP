@@ -6,8 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/Envelope",
       "state" : {
-        "revision" : "edccf6c528e94ffcadf678faff50f1e8b96c76e3",
-        "version" : "0.5.0"
+        "revision" : "f1f38fdcb98af3d2189a83517e078a669511268d"
       }
     },
     {
