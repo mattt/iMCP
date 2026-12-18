@@ -10,7 +10,7 @@ final class HomeKitBackend: HomeBackend {
             try await store.ensureLoaded()
             return try await dispatch(tool, HomeArguments(input))
         } catch {
-            throw HomeError(homeErrorMessage(error))
+            throw HomeError.toolCallError(for: error, message: homeErrorMessage)
         }
     }
 

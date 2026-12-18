@@ -41,6 +41,23 @@ extension Service {
     }
 }
 
+/// The tool names that the log can show to anyone who can read it.
+///
+/// A client can send any text as a tool name,
+/// so the log names only the tools that iMCP has, whether they're on or off.
+struct LoggableToolNames: Sendable {
+    private let names: Set<String>
+
+    init(services: [any Service]) {
+        names = Set(services.flatMap { $0.tools.map(\.name) })
+    }
+
+    /// Returns `name` if iMCP has that tool, or else a fixed text.
+    func label(for name: String) -> String {
+        names.contains(name) ? name : "unknown tool"
+    }
+}
+
 @resultBuilder
 struct ToolBuilder {
     static func buildExpression(_ tool: Tool) -> [Tool] { [tool] }

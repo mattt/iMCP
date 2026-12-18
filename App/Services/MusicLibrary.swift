@@ -631,31 +631,6 @@ enum MusicCloudLibrary {
         }
     }
 
-    /// Adds catalog songs to the library, a few requests at once. Returns the failures by catalog ID.
-    static func addToLibrary(_ catalogIDs: [String]) async -> [String: String] {
-        await withTaskGroup(of: ([String], String?).self) { group in
-            for start in stride(from: 0, to: catalogIDs.count, by: 25) {
-                let chunk = Array(catalogIDs[start ..< min(start + 25, catalogIDs.count)])
-                group.addTask {
-                    do {
-                        _ = try await request(
-                            "/v1/me/library?ids[songs]=\(chunk.joined(separator: ","))",
-                            method: "POST"
-                        )
-                        return (chunk, nil)
-                    } catch {
-                        return (chunk, error.localizedDescription)
-                    }
-                }
-            }
-            var failures: [String: String] = [:]
-            for await (chunk, failure) in group {
-                if let failure { for id in chunk { failures[id] = failure } }
-            }
-            return failures
-        }
-    }
-
     /// The catalog's title, artist and album for each song ID that exists.
     static func catalogSongs(_ ids: [String]) async throws -> [String: MusicKit.Song] {
         var catalog: [String: MusicKit.Song] = [:]

@@ -130,7 +130,7 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// How a connection that this record approves without a dialog was admitted.
     var admission: ClientAdmission {
-        ClientAdmission(verifiedIdentifier: signature?.identifier)
+        ClientAdmission(verifiedSignature: signature)
     }
 }
 
@@ -142,11 +142,11 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 /// Removing a trusted record closes the connections that it approved,
 /// so the identity of an open connection doesn't change.
 struct ClientAdmission: Equatable, Sendable {
-    /// The signing identifier of the client,
+    /// The signing identity of the client,
     /// if a verified signature admitted the connection:
     /// a trusted signature, or the dialog for a verified client.
     /// `nil` if a credential or the dialog for an unverified client admitted it.
-    var verifiedIdentifier: String?
+    var verifiedSignature: ClientSignature?
 
     /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
@@ -154,24 +154,47 @@ struct ClientAdmission: Equatable, Sendable {
     /// which the approval dialog, the "Client Connected" notification, and Settings show.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
-    func toolCallClient(reportedName: String?) -> ToolCallClient {
-        if let verifiedIdentifier {
-            ToolCallClient(name: verifiedIdentifier, isVerified: true)
-        } else {
-            ToolCallClient(name: reportedName, isVerified: false)
-        }
+    ///
+    /// `claimedName` is the `name` that the client sends there, even if it also sends a title.
+    func toolCallClient(reportedName: String?, claimedName: String?) -> ToolCallClient {
+        ToolCallClient(
+            name: verifiedSignature?.identifier ?? reportedName,
+            isVerified: verifiedSignature != nil,
+            team: verifiedSignature?.team,
+            claimedName: claimedName
+        )
     }
 }
 
 /// The client name that a connection's tool calls show, and whether iMCP verified it.
 ///
-/// See ``ClientAdmission/toolCallClient(reportedName:)``.
+/// See ``ClientAdmission/toolCallClient(reportedName:claimedName:)``.
 struct ToolCallClient: Equatable, Sendable {
     /// The signing identifier of a verified client, or else the name that the client reports.
     var name: String?
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
     var isVerified: Bool
+
+    /// The team of a verified client.
+    var team: String?
+    /// The `name` that the client sends in its `initialize` request, not its title.
+    var claimedName: String?
+
+    /// The client in the log, for anyone who can read the log.
+    ///
+    /// A client that isn't verified can put anything in its names,
+    /// including personal information, so the label leaves them out.
+    var logLabel: String {
+        guard isVerified, let name, let team else { return "(not verified)" }
+        return "\(name) (team \(team))"
+    }
+
+    /// ``claimedName`` on one short line, which the log must keep private.
+    var privateLogName: String {
+        // Sanitizing reads the whole name, which can be very long, so cut it first.
+        ClientName.sanitized(String((claimedName ?? "").unicodeScalars.prefix(ClientName.maximumLength)))
+    }
 }
 
 extension ToolCallContext {
@@ -559,7 +582,7 @@ final class ClientCredentialStore {
         /// Connections that share a dialog share its request's key,
         /// so they have the same verified signature, or none.
         var admission: ClientAdmission {
-            ClientAdmission(verifiedIdentifier: verifiedClient?.signature.identifier)
+            ClientAdmission(verifiedSignature: verifiedClient?.signature)
         }
 
         /// The key that identifies the client, or `nil` if nothing does.

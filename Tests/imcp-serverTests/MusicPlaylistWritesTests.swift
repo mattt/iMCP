@@ -25,7 +25,10 @@ final class MusicPlaylistWritesTests: XCTestCase {
         let tools = MusicService.shared.tools
         let names = Set(tools.map(\.name))
         XCTAssertTrue(MusicPlaylistWrites.toolNames.isSubset(of: names))
-        XCTAssertEqual(MusicPlaylistWrites.toolNames, MusicService.shared.writeToolNames.subtracting(["music_control"]))
+        XCTAssertEqual(
+            MusicPlaylistWrites.toolNames,
+            MusicService.shared.writeToolNames.subtracting(["music_control", "music_library_add"])
+        )
         // Playlist writes follow the Music service's normal write switch.
         defaults.set(false, forKey: ServiceWrites.settingKey(forService: MusicService.shared.serviceID))
         let listed = Set(MusicService.shared.listedTools(defaults: defaults).map(\.name))
@@ -50,6 +53,16 @@ final class MusicPlaylistWritesTests: XCTestCase {
         )
         XCTAssertNoThrow(
             try MusicPlaylistWrites.validatedName(String(repeating: "n", count: MusicPlaylistWrites.maximumNameLength))
+        )
+        XCTAssertNoThrow(
+            try MusicPlaylistWrites.validatedDescription(
+                String(repeating: "d", count: MusicPlaylistWrites.maximumDescriptionLength)
+            )
+        )
+        XCTAssertThrowsError(
+            try MusicPlaylistWrites.validatedDescription(
+                String(repeating: "d", count: MusicPlaylistWrites.maximumDescriptionLength + 1)
+            )
         )
     }
 
@@ -101,9 +114,9 @@ final class MusicPlaylistWritesTests: XCTestCase {
     }
 
     /// Deleting a playlist has one handler, and nothing removes a track from the library.
-    func testOnlyOneHandlerDeletesAndNoneRemovesFromTheLibrary() {
+    func testNoHandlerDeletesPlaylistsOrRemovesFromTheLibrary() {
         let source = MusicPlaylistScripts.source
-        XCTAssertEqual(source.components(separatedBy: "delete thePlaylist").count - 1, 1)
+        XCTAssertFalse(source.contains("delete thePlaylist"))
         XCTAssertFalse(source.contains("delete (item 1 of matchingTracks)"))
         XCTAssertNil(MusicService.shared.tools.first { $0.name == "music_library_remove" })
     }
@@ -523,7 +536,6 @@ final class MusicPlaylistWritesTests: XCTestCase {
         let later = await edits.mayHaveLostConnection(now: start + .seconds(120))
         XCTAssertTrue(later)
 
-        XCTAssertEqual(MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.deletePlaylist(playlistID: "A")), "A")
         XCTAssertEqual(
             MusicPlaylistScripts.wakeTarget(of: MusicPlaylistScripts.moveIntoFolder(playlistID: "A", folderID: "B")),
             "A"

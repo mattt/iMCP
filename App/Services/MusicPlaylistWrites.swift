@@ -48,13 +48,14 @@ enum MusicPlaylistWrites {
         "music_playlist_create", "music_playlist_add_tracks", "music_playlist_remove_tracks",
         "music_playlist_replace_track", "music_playlist_update", "music_playlist_reorder",
         "music_playlist_remove_duplicates", "music_playlist_move",
-        "music_folder_create", "music_library_add",
+        "music_folder_create",
     ]
 
     /// The most tracks or songs that one call changes.
     static let maximumTracks = 500
     static let maximumNameLength = 255
-    static let maximumDescriptionLength = 4000
+    /// Music silently truncates descriptions set by AppleScript at 255 characters.
+    static let maximumDescriptionLength = 255
 
     /// Checks the name of a playlist or folder.
     static func validatedName(_ name: String) throws -> String {
@@ -472,20 +473,6 @@ enum MusicPlaylistScripts {
             end tell
         end moveintofolder
 
-        on deleteplaylist(playlistID)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (special kind of thePlaylist) is not folder then
-                    if (class of thePlaylist) is not user playlist or (special kind of thePlaylist) is not none then
-                        error "Only your own playlists and folders can be deleted." number \(MusicPlaylistWrites.notEditableNumber)
-                    end if
-                end if
-                set theName to (name of thePlaylist) as text
-                delete thePlaylist
-                return theName
-            end tell
-        end deleteplaylist
-
         """
 
     static func createPlaylist(name: String, description: String = "", folderID: String = "")
@@ -558,14 +545,9 @@ enum MusicPlaylistScripts {
     static func wakeTarget(of call: NSAppleScript.Subroutine) -> String? {
         let changes = [
             "addtracks", "removetracks", "rebuild", "deletepositions", "updateplaylist", "moveintofolder",
-            "deleteplaylist",
         ]
         guard changes.contains(call.name), case .string(let id)? = call.parameters.first else { return nil }
         return id
-    }
-
-    static func deletePlaylist(playlistID: String) -> NSAppleScript.Subroutine {
-        .init("deleteplaylist", [.string(playlistID)])
     }
 
 }

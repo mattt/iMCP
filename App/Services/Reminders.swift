@@ -26,6 +26,75 @@ private let monthNames = [
     "september", "october", "november", "december",
 ]
 
+/// The recurrence object that `reminders_create`, `reminders_update`, and
+/// `events_create` accept, as `RemindersService.recurrenceRule(from:)` reads it.
+func recurrenceRuleSchema(for noun: String, description: String) -> JSONSchema {
+    .object(
+        description: description,
+        properties: [
+            "frequency": .string(
+                description: "How often the \(noun) repeats",
+                enum: [
+                    .string("daily"), .string("weekly"), .string("monthly"),
+                    .string("yearly"),
+                ]
+            ),
+            "interval": .integer(
+                description: "Repeat every N units of the frequency",
+                default: .int(1),
+                minimum: 1
+            ),
+            "daysOfTheWeek": .array(
+                description:
+                    "Days of the week the \(noun) repeats on; prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month, e.g. \"second tuesday\"",
+                items: .string(enum: recurrenceDayValues.map { .string($0) })
+            ),
+            "daysOfTheMonth": .array(
+                description:
+                    "Days of the month the \(noun) repeats on; nonzero, with negatives counting from the end (-1 is the last day)",
+                items: .integer(minimum: -31, maximum: 31)
+            ),
+            "monthsOfTheYear": .array(
+                description: "Months the \(noun) repeats in",
+                items: .string(enum: monthNames.map { .string($0) })
+            ),
+            "weeksOfTheYear": .array(
+                description:
+                    "Weeks of the year the \(noun) repeats in; nonzero, with negatives counting from the end",
+                items: .integer(minimum: -53, maximum: 53)
+            ),
+            "daysOfTheYear": .array(
+                description:
+                    "Days of the year the \(noun) repeats on; nonzero, with negatives counting from the end",
+                items: .integer(minimum: -366, maximum: 366)
+            ),
+            "setPositions": .array(
+                description:
+                    "Which of the matched occurrences to keep; nonzero, e.g. -1 for the last one of each period",
+                items: .integer(minimum: -366, maximum: 366)
+            ),
+            "end": .object(
+                description:
+                    "End condition; omit to repeat indefinitely. Pass date or count, not both.",
+                properties: [
+                    "date": .string(
+                        description:
+                            "Date of the last occurrence (inclusive; a date-only value includes that whole day)",
+                        format: .dateTime
+                    ),
+                    "count": .integer(
+                        description: "Total number of occurrences",
+                        minimum: 1
+                    ),
+                ],
+                additionalProperties: false
+            ),
+        ],
+        required: ["frequency"],
+        additionalProperties: false
+    )
+}
+
 /// Reminder properties accepted by both `reminders_create` and `reminders_update`.
 /// Passing `null` for an optional property in `reminders_update` clears it.
 private let reminderProperties: OrderedDictionary<String, JSONSchema> = [
@@ -62,70 +131,9 @@ private let reminderProperties: OrderedDictionary<String, JSONSchema> = [
             description:
                 "Recurrence spec: daily, weekly, monthly, or yearly, then optionally an interval xN and details. Examples: \"weekly mon,wed,fri\", \"monthly 1,15\", \"monthly 4th-fri\", \"monthly last-fri\", \"daily x2\", \"monthly x2 last-fri\". \"clear\", \"none\", or \"never\" stops repeating. A repeating reminder needs a due date."
         ),
-        .object(
-            description:
-                "Recurrence rule for a repeating reminder. Pass null to stop repeating.",
-            properties: [
-                "frequency": .string(
-                    description: "How often the reminder repeats",
-                    enum: [
-                        .string("daily"), .string("weekly"), .string("monthly"),
-                        .string("yearly"),
-                    ]
-                ),
-                "interval": .integer(
-                    description: "Repeat every N units of the frequency",
-                    default: .int(1),
-                    minimum: 1
-                ),
-                "daysOfTheWeek": .array(
-                    description:
-                        "Days of the week the reminder repeats on; prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month, e.g. \"second tuesday\"",
-                    items: .string(enum: recurrenceDayValues.map { .string($0) })
-                ),
-                "daysOfTheMonth": .array(
-                    description:
-                        "Days of the month the reminder repeats on; nonzero, with negatives counting from the end (-1 is the last day)",
-                    items: .integer(minimum: -31, maximum: 31)
-                ),
-                "monthsOfTheYear": .array(
-                    description: "Months the reminder repeats in",
-                    items: .string(enum: monthNames.map { .string($0) })
-                ),
-                "weeksOfTheYear": .array(
-                    description:
-                        "Weeks of the year the reminder repeats in; nonzero, with negatives counting from the end",
-                    items: .integer(minimum: -53, maximum: 53)
-                ),
-                "daysOfTheYear": .array(
-                    description:
-                        "Days of the year the reminder repeats on; nonzero, with negatives counting from the end",
-                    items: .integer(minimum: -366, maximum: 366)
-                ),
-                "setPositions": .array(
-                    description:
-                        "Which of the matched occurrences to keep; nonzero, e.g. -1 for the last one of each period",
-                    items: .integer(minimum: -366, maximum: 366)
-                ),
-                "end": .object(
-                    description:
-                        "End condition; omit to repeat indefinitely. Pass date or count, not both.",
-                    properties: [
-                        "date": .string(
-                            description:
-                                "Date of the last occurrence (inclusive; a date-only value includes that whole day)",
-                            format: .dateTime
-                        ),
-                        "count": .integer(
-                            description: "Total number of occurrences",
-                            minimum: 1
-                        ),
-                    ],
-                    additionalProperties: false
-                ),
-            ],
-            required: ["frequency"],
-            additionalProperties: false
+        recurrenceRuleSchema(
+            for: "reminder",
+            description: "Recurrence rule for a repeating reminder. Pass null to stop repeating."
         ),
         .null,
     ]),
@@ -2064,7 +2072,7 @@ final class RemindersService: Service {
     }
 
     /// Builds an EventKit rule from a parsed recurrence string.
-    private static func recurrenceRule(from spec: RemindersQuery.RecurrenceSpec) -> EKRecurrenceRule {
+    static func recurrenceRule(from spec: RemindersQuery.RecurrenceSpec) -> EKRecurrenceRule {
         let frequency: EKRecurrenceFrequency
         switch spec.frequency {
         case .daily: frequency = .daily
@@ -2267,7 +2275,7 @@ final class RemindersService: Service {
     }
 
     /// Builds a recurrence rule from a recurrence configuration object.
-    private static func recurrenceRule(from config: [String: Value]) throws -> EKRecurrenceRule {
+    static func recurrenceRule(from config: [String: Value]) throws -> EKRecurrenceRule {
         // inputSchema is advertised, not enforced, and the object declares
         // `additionalProperties: false`: a typo like `interva` must not
         // parse as its absent sibling and silently build a different rule.

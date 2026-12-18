@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import XCTest
 
 final class CalendarSelectionTests: XCTestCase {
@@ -11,6 +12,214 @@ final class CalendarSelectionTests: XCTestCase {
     private let home = Fake(selectionIdentifier: "id-home", selectionTitle: "Home")
     private let birthdays = Fake(selectionIdentifier: "id-birthdays", selectionTitle: "Birthdays")
     private var all: [Fake] { [work, home, birthdays] }
+
+    func testOwnershipFailureIsDistinctFromReadOnlyAccess() {
+        var selection = CalendarSelection()
+        selection.defaultWriteAccess = .createdByIMCP
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ownershipRequired(work.selectionTitle))
+            XCTAssertTrue($0.localizedDescription.contains("createdByIMCP"))
+        }
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: false)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted(work.selectionTitle))
+        }
+        selection.defaultWriteAccess = .readOnly
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted(work.selectionTitle))
+        }
+    }
+
+    func testWriteAccessDoesNotChangeVisibility() throws {
+        var selection = CalendarSelection()
+        selection.defaultWriteAccess = .readOnly
+        selection.writeAccess[work.selectionIdentifier] = .createdByIMCP
+        selection.writeAccess[home.selectionIdentifier] = .all
+
+        XCTAssertEqual(selection.filter(all), all)
+        XCTAssertEqual(selection.access(for: "new"), .readOnly)
+        XCTAssertThrowsError(try selection.requireWrite(birthdays, editable: true, creating: true))
+        XCTAssertThrowsError(try selection.requireWrite(birthdays, editable: true, owned: true))
+        XCTAssertThrowsError(try selection.requireWrite(work, editable: true))
+        try selection.requireWrite(work, editable: true, creating: true)
+        try selection.requireWrite(work, editable: true, owned: true)
+        try selection.requireWrite(home, editable: true)
+        XCTAssertThrowsError(try selection.requireWrite(home, editable: false, owned: true))
+        XCTAssertThrowsError(try selection.requireWrite(nil as Fake?, editable: true))
+        selection.setSelected(false, for: home.selectionIdentifier)
+        XCTAssertThrowsError(try selection.requireWrite(home, editable: true, owned: true))
+        XCTAssertEqual(selection.access(for: home.selectionIdentifier), .readOnly)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CalendarSelection.self, from: JSONEncoder().encode(selection)),
+            selection
+        )
+    }
+
+    func testLegacyAndDamagedWriteSettings() throws {
+        let legacy = try JSONDecoder().decode(CalendarSelection.self, from: Data(#"{"selected":[]}"#.utf8))
+        try legacy.requireWrite(work, editable: true)
+        for json in [
+            #"{"selected":[],"writeAccess":{}}"#, #"{"selected":[],"defaultWriteAccess":"all"}"#,
+            #"{"defaultWriteAccess":"readOnly","writeAccess":{}}"#,
+            #"{"selected":[],"defaultWriteAccess":"unknown","writeAccess":{}}"#,
+        ] {
+            XCTAssertThrowsError(try JSONDecoder().decode(CalendarSelection.self, from: Data(json.utf8)))
+        }
+    }
+
+    func testDestinationNeverFallsBackToAnotherAccount() throws {
+        var selection = CalendarSelection()
+        let other = Fake(selectionIdentifier: "another", selectionTitle: "WORK")
+        XCTAssertThrowsError(try selection.destination(identifier: nil, named: "Missing", in: all)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .unknown("Missing"))
+        }
+        XCTAssertThrowsError(try selection.destination(identifier: nil, named: "work", in: all + [other])) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ambiguous("work"))
+            XCTAssertTrue($0.localizedDescription.contains("calendarIdentifier"))
+        }
+        selection.setSelected(false, for: other.selectionIdentifier)
+        XCTAssertEqual(try selection.destination(identifier: nil, named: "WORK", in: all + [other]), work)
+    }
+
+    func testDestinationIsNilWhenNothingIsNamed() throws {
+        XCTAssertNil(try CalendarSelection().destination(identifier: nil, named: nil, in: all))
+    }
+
+    func testIdentifierSelectsOneOfTwoCalendarsWithTheSameTitle() throws {
+        let selection = CalendarSelection()
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        let calendars = all + [otherWork]
+        XCTAssertEqual(try selection.destination(identifier: "id-work-2", named: nil, in: calendars), otherWork)
+        XCTAssertEqual(try selection.destination(identifier: "id-work", named: nil, in: calendars), work)
+        // The identifier takes precedence over a title, even one that is ambiguous or names another calendar.
+        XCTAssertEqual(try selection.destination(identifier: "id-work-2", named: "Work", in: calendars), otherWork)
+        XCTAssertEqual(try selection.destination(identifier: "id-home", named: "Work", in: calendars), home)
+    }
+
+    func testUnknownIdentifierIsAnErrorEvenWithAMatchingTitle() {
+        let selection = CalendarSelection()
+        for identifier in ["id-missing", "", "Work"] {
+            XCTAssertThrowsError(try selection.destination(identifier: identifier, named: "Work", in: all)) {
+                XCTAssertEqual($0 as? CalendarSelectionError, .unknownIdentifier(identifier))
+            }
+        }
+    }
+
+    func testIdentifierOfAnUnsharedCalendarIsRefusedLikeAnUnknownIdentifier() {
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        var selection = CalendarSelection()
+        selection.setSelected(false, for: otherWork.selectionIdentifier)
+        XCTAssertThrowsError(
+            try selection.destination(identifier: "id-work-2", named: nil, in: all + [otherWork])
+        ) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .unknownIdentifier("id-work-2"))
+        }
+    }
+
+    func testIdentifierOfARenamedUnsharedCalendarRevealsNoTitle() {
+        let before = Fake(selectionIdentifier: "id-secret", selectionTitle: "Interviews")
+        var selection = CalendarSelection()
+        selection.setSelected(false, for: before.selectionIdentifier)
+        let after = Fake(selectionIdentifier: "id-secret", selectionTitle: "Job Search")
+
+        // The same identifier, so the errors can be compared in full.
+        let identifier = before.selectionIdentifier
+        var unshared: Error?
+        var unknown: Error?
+        XCTAssertThrowsError(try selection.destination(identifier: identifier, named: nil, in: all + [after])) {
+            unshared = $0
+        }
+        XCTAssertThrowsError(try selection.destination(identifier: identifier, named: nil, in: all)) {
+            unknown = $0
+        }
+        XCTAssertEqual(unshared as? CalendarSelectionError, unknown as? CalendarSelectionError)
+        XCTAssertEqual(unshared?.localizedDescription, unknown?.localizedDescription)
+        for title in [before.selectionTitle, after.selectionTitle] {
+            XCTAssertEqual(unshared?.localizedDescription.contains(title), false)
+        }
+    }
+
+    func testIdentifierDestinationGetsTheSameWriteChecksAsATitle() throws {
+        let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
+        var selection = CalendarSelection()
+        selection.writeAccess[work.selectionIdentifier] = .readOnly
+        selection.writeAccess[otherWork.selectionIdentifier] = .createdByIMCP
+        let calendars = all + [otherWork]
+
+        let readOnly = try XCTUnwrap(selection.destination(identifier: "id-work", named: nil, in: calendars))
+        XCTAssertThrowsError(try selection.requireWrite(readOnly, editable: true, creating: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted("Work"))
+        }
+
+        let createdByIMCP = try XCTUnwrap(
+            selection.destination(identifier: "id-work-2", named: nil, in: calendars)
+        )
+        try selection.requireWrite(createdByIMCP, editable: true, creating: true)
+        try selection.requireWrite(createdByIMCP, editable: true, owned: true)
+        XCTAssertThrowsError(try selection.requireWrite(createdByIMCP, editable: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .ownershipRequired("Work"))
+        }
+        // A calendar that its provider makes read-only.
+        XCTAssertThrowsError(try selection.requireWrite(createdByIMCP, editable: false, creating: true)) {
+            XCTAssertEqual($0 as? CalendarSelectionError, .restricted("Work"))
+        }
+    }
+
+    func testListedWriteAccessFollowsAllowToolsThatMakeChanges() throws {
+        let suite = "CalendarSelectionTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = CalendarService.shared
+
+        var selection = CalendarSelection()
+        selection.writeAccess[home.selectionIdentifier] = .createdByIMCP
+        selection.setSelected(false, for: birthdays.selectionIdentifier)
+
+        func fields(_ calendar: Fake, editable: Bool = true) -> [String: Value] {
+            CalendarService.writeFields(
+                selection.effectiveAccess(
+                    for: calendar.selectionIdentifier,
+                    allowsContentModifications: editable,
+                    writesEnabled: service.areWritesEnabled(defaults: defaults)
+                )
+            )
+        }
+        let readOnly: [String: Value] = ["isEditable": false, "writeAccess": "readOnly"]
+
+        ServiceWrites.setEnabled(true, serviceID: service.serviceID, defaults: defaults)
+        XCTAssertEqual(fields(work), ["isEditable": true, "writeAccess": "all"])
+        XCTAssertEqual(fields(home), ["isEditable": true, "writeAccess": "createdByIMCP"])
+        XCTAssertEqual(fields(work, editable: false), readOnly)
+        XCTAssertEqual(fields(birthdays), readOnly)
+
+        ServiceWrites.setEnabled(false, serviceID: service.serviceID, defaults: defaults)
+        for calendar in all {
+            XCTAssertEqual(fields(calendar), readOnly)
+        }
+        // The calendar's own setting is unchanged.
+        XCTAssertEqual(selection.access(for: work.selectionIdentifier), .all)
+    }
+
+    func testOwnershipFollowsSuccessfulMovesOnlyForKnownEvents() throws {
+        let suite = "CreatedEvents-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CreatedEvents(defaults: defaults)
+        let old = try XCTUnwrap(CreatedEvents.Key(calendar: "home", item: "one", recurring: false))
+        let moved = try XCTUnwrap(CreatedEvents.Key(calendar: "work", item: "one", recurring: false))
+
+        store.record(moved, replacing: old)
+        XCTAssertFalse(store.contains(moved))
+        store.record(old)
+        XCTAssertFalse(store.contains(moved))
+        XCTAssertTrue(CreatedEvents(defaults: defaults).contains(old))
+        XCTAssertFalse(store.contains(.init(calendar: "home", item: "one", recurring: true)))
+        XCTAssertFalse(store.contains(.init(calendar: "home", item: nil, recurring: false)))
+        store.record(moved, replacing: old)
+        XCTAssertFalse(store.contains(old))
+        XCTAssertTrue(store.contains(moved))
+        store.record(nil, replacing: moved)
+        XCTAssertFalse(store.contains(moved))
+    }
 
     func testEveryCalendarIsSelectedByDefault() {
         let selection = CalendarSelection()

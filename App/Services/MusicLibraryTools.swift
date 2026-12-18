@@ -223,7 +223,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_update",
             description:
-                "Rename a playlist or folder, or set or clear a playlist's description. Give name, description, or both. The result has the playlist's name, description and track count. Music's scripting can't set playlist artwork, so there is no artwork option. \(writesNote)",
+                "Rename a playlist or folder, or set or clear a playlist's description (up to \(MusicPlaylistWrites.maximumDescriptionLength) characters). Give name, description, or both. The result has the playlist's name, description and track count. \(writesNote)",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's or folder's ID"),
@@ -459,36 +459,6 @@ extension MusicService {
         ) { arguments in
             try await self.removeDuplicates(arguments)
         }
-
-        Tool(
-            name: "music_library_add",
-            description:
-                "Add Apple Music catalog songs to the user's library, by exact catalog ID, without putting them in any playlist. Songs already in the library are reported as alreadyInLibrary. Up to \(MusicCatalogAdd.inlineLimit) songs are handled before the call answers; more (up to \(MusicPlaylistWrites.maximumTracks)) or background: true starts a job, and a call with only jobID reads its status. Each song's result has its status (added, alreadyInLibrary, pending or failed) and trackID. \(writesNote)",
-            inputSchema: .object(
-                properties: [
-                    "catalogIDs": .array(
-                        description: "The catalog song IDs, from music_catalog_search",
-                        items: .string(),
-                        minItems: 1,
-                        maxItems: MusicPlaylistWrites.maximumTracks
-                    ),
-                    "background": .boolean(description: "Answer at once with a jobID"),
-                    "jobID": .string(description: "Read the status of a job this tool started. Pass it alone"),
-                ],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "Add Songs to Library",
-                readOnlyHint: false,
-                destructiveHint: false,
-                openWorldHint: true
-            )
-        ) { arguments in
-            if let status = try await Self.jobStatus(arguments) { return status }
-            let ids = try MusicPlaylistWrites.validatedCatalogIDs(from: arguments["catalogIDs"])
-            guard !ids.isEmpty else { throw MusicPlaylistWriteError.invalid("catalogIDs is required") }
-            return try await self.addToLibrary(ids, background: arguments["background"]?.boolValue)
-        }
     }
 }
 
@@ -685,71 +655,6 @@ extension MusicService {
                 }
             ),
         ] as Value
-    }
-
-    func addToLibrary(_ catalogIDs: [String], background: Bool?) async throws -> Value {
-        try await authorizeCatalogAccess()
-        let job = await MusicCatalogAdd.Jobs.shared.start(
-            playlistID: nil,
-            songs: catalogIDs.map { MusicCatalogAdd.Song(catalogID: $0) }
-        )
-        if background ?? (catalogIDs.count > MusicCatalogAdd.inlineLimit) {
-            Task.detached(priority: .userInitiated) {
-                await self.runLibraryAdd(job: job.id, wait: MusicCatalogAdd.jobWait)
-            }
-            return job.value()
-        }
-        await runLibraryAdd(job: job.id, wait: MusicCatalogAdd.inlineWait)
-        guard let finished = await MusicCatalogAdd.Jobs.shared.job(job.id) else { return job.value() }
-        if let failure = finished.failure { throw MusicPlaylistWriteError.failed(failure) }
-        var object = finished.value().objectValue ?? [:]
-        object["catalog"] = .array(finished.songs.map { $0.value(finished: true) })
-        object["jobID"] = nil
-        object["status"] = nil
-        return .object(object)
-    }
-
-    private func runLibraryAdd(job jobID: String, wait: Duration) async {
-        await runJob(jobID) { progress in
-            let clock = ContinuousClock()
-            var mark = clock.now
-            progress.songs = try await self.withCatalogDetails(progress.songs)
-            var snapshot = try await MusicLibraryIndex.read()
-            for index in progress.songs.indices where progress.songs[index].error == nil {
-                if let track = snapshot.tracks.values.first(where: {
-                    $0.catalogID == progress.songs[index].catalogID && $0.inLibrary
-                }) {
-                    progress.songs[index].alreadyInLibrary = true
-                    progress.songs[index].inLibrary = true
-                    progress.songs[index].trackID = track.id
-                }
-            }
-            progress.timing["lookupSeconds"] = mark.seconds
-            mark = clock.now
-            let missing = progress.songs.filter(\.isAwaited).map(\.catalogID)
-            let failures = await MusicCloudLibrary.addToLibrary(missing)
-            for index in progress.songs.indices where failures[progress.songs[index].catalogID] != nil {
-                progress.songs[index].error = failures[progress.songs[index].catalogID]
-            }
-            progress.timing["librarySeconds"] = mark.seconds
-            mark = clock.now
-            let deadline = clock.now + wait
-            while progress.songs.contains(where: \.isAwaited), clock.now < deadline {
-                try await Task.sleep(for: .seconds(2))
-                snapshot = try await MusicLibraryIndex.read()
-                for index in progress.songs.indices where progress.songs[index].isAwaited {
-                    if let track = snapshot.tracks.values.first(where: {
-                        $0.catalogID == progress.songs[index].catalogID && $0.inLibrary
-                    }) {
-                        progress.songs[index].trackID = track.id
-                        progress.songs[index].addedToLibrary = true
-                        progress.songs[index].inLibrary = true
-                    }
-                }
-                await progress.save(nil)
-            }
-            progress.timing["waitSeconds"] = mark.seconds
-        }
     }
 
     // MARK: Adding to a playlist
