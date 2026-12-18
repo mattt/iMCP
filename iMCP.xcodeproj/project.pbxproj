@@ -1457,8 +1457,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
 			requirement = {
-				kind = exactVersion;
-				version = "2.11.0-beta.2";
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.0;
 			};
 		};
 		F809556C2D7888920055B911 /* XCRemoteSwiftPackageReference "Madrid" */ = {
