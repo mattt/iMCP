@@ -393,7 +393,7 @@ final class CalendarChangeTests: XCTestCase {
         let request = try XCTUnwrap(CalendarChange(edited: new).confirmationRequest(clientName: nil))
         XCTAssertEqual(
             request.details.map(\.label),
-            ["Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Repeats", "Alarms"]
+            ["Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Repeats", "Alarms", "Event in Full"]
         )
         XCTAssertEqual(request.details[0].value, String(repeating: "x", count: 99) + "…")
         XCTAssertEqual(request.details[3].value, "ben@example.com")
@@ -415,6 +415,36 @@ final class CalendarChangeTests: XCTestCase {
         )
         XCTAssertEqual(lines.count, 8)
         XCTAssertTrue(try XCTUnwrap(lines.last).hasPrefix("All People: 10@example.com, 11@example.com, "))
+    }
+
+    func testShortenedTextIsShownInFullAfterTheLists() throws {
+        let title = String(repeating: "t", count: 150)
+        let url = URL(string: "https://example.com/" + String(repeating: "u", count: 130))!
+        var edited = event([ana, ben])
+        edited.title = title
+        edited.url = url
+        let lines = try lines(CalendarChange(original: event([ana, ben]), edited: edited))
+        XCTAssertEqual(
+            Array(lines.suffix(3)),
+            [
+                "All People: Ana Diaz (ana@example.com), ben@example.com",
+                "New Title in Full: \(title)", "New URL in Full: \(url.absoluteString)",
+            ]
+        )
+        XCTAssertTrue(lines.contains("New Title: \(title.prefix(99))…"))
+
+        edited.title = "Budget"
+        edited.url = nil
+        XCTAssertFalse(
+            try self.lines(CalendarChange(original: event([ana]), edited: edited)).contains { $0.contains("in Full") }
+        )
+
+        edited.title = String(repeating: "x", count: 20_000)
+        let whole = try XCTUnwrap(
+            CalendarChange(original: event([ana]), edited: edited).confirmationRequest(clientName: nil)?.details.last
+        )
+        XCTAssertEqual(whole.label, "New Title in Full")
+        XCTAssertEqual(whole.value, String(repeating: "x", count: 9_999) + "…")
     }
 
     func testFreeTextIsShortened() throws {

@@ -127,7 +127,8 @@ struct CalendarChange {
         return OutboundConfirmationRequest(
             action: edited == nil ? "Delete Event" : original == nil ? "Create Event" : "Update Event",
             clientName: clientName,
-            details: details,
+            // The whole text of each shortened line follows the lists, because it is what will be saved.
+            details: details.map(\.short) + details.compactMap(\.whole),
             body: edited?.notes == original?.notes || edited?.notes?.isEmpty == true ? nil : edited?.notes
         )
     }
@@ -146,8 +147,8 @@ struct CalendarChange {
     }
 
     /// What creating `event` sets besides its title, time, and calendar.
-    private static func properties(of event: Event) -> [OutboundConfirmationRequest.Detail] {
-        var properties: [OutboundConfirmationRequest.Detail] = []
+    private static func properties(of event: Event) -> [Line] {
+        var properties: [Line] = []
         if let location = event.location {
             properties.append(detail("Location", location))
         }
@@ -160,8 +161,8 @@ struct CalendarChange {
         return properties
     }
 
-    private static func edits(from original: Event, to edited: Event) -> [OutboundConfirmationRequest.Detail] {
-        var edits: [OutboundConfirmationRequest.Detail] = []
+    private static func edits(from original: Event, to edited: Event) -> [Line] {
+        var edits: [Line] = []
         if edited.title != original.title {
             edits.append(Self.detail("New Title", edited.title))
         }
@@ -190,16 +191,31 @@ struct CalendarChange {
         return edits.isEmpty ? [Self.detail("Changes", nil)] : edits
     }
 
-    /// A line of the request, short enough that text that a client or an invitation chooses
-    /// can't push the other lines out of sight.
+    /// A line of the request, and the whole value when the line has to be shortened.
+    private struct Line {
+        /// Short enough that text that a client or an invitation chooses can't push the other lines out of sight.
+        let short: OutboundConfirmationRequest.Detail
+        let whole: OutboundConfirmationRequest.Detail?
+    }
+
+    /// The longest value shown whole, because a longer one stops the window from responding for a while.
+    private static let maxWholeLength = 10_000
+
     private static func detail(
         _ label: String,
         _ value: String?,
         placeholder: String = "None",
         maxLength: Int = 100
-    ) -> OutboundConfirmationRequest.Detail {
-        let detail = OutboundConfirmationRequest.Detail(label: label, value: value ?? "", maxLength: maxLength)
-        return detail.value.isEmpty ? .init(label: label, value: placeholder) : detail
+    ) -> Line {
+        let short = OutboundConfirmationRequest.Detail(label: label, value: value ?? "", maxLength: maxLength)
+        guard !short.value.isEmpty else { return Line(short: .init(label: label, value: placeholder), whole: nil) }
+        guard maxLength < maxWholeLength else { return Line(short: short, whole: nil) }
+        let whole = OutboundConfirmationRequest.Detail(
+            label: "\(label) in Full",
+            value: value ?? "",
+            maxLength: maxWholeLength
+        )
+        return Line(short: short, whole: whole.value == short.value ? nil : whole)
     }
 }
 
