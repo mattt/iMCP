@@ -110,6 +110,8 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     ///
     /// The identity has no path or code hash, so it keeps working when the client updates.
     var signature: ClientSignature?
+    /// When this client last connected or ran a tool, or `nil` if not recorded yet.
+    var lastUsedAt: Date? = nil
 
     /// The name to show for the client: the signing identifier for a signature,
     /// or the stored name for a credential.
@@ -379,6 +381,11 @@ struct CredentialSessions: Equatable {
         }
     }
 
+    /// Returns the credential or signature record identifier that admitted `connectionID`, if any.
+    func credentialID(for connectionID: UUID) -> String? {
+        connections.first { $0.value.contains(connectionID) }?.key
+    }
+
     /// Forgets the credential with `credentialID` and returns its connections to close.
     mutating func revoke(credentialID: String) -> Set<UUID> {
         connections.removeValue(forKey: credentialID) ?? []
@@ -398,10 +405,15 @@ final class ClientCredentialStore {
     /// The `UserDefaults` key where earlier versions stored the names of trusted clients.
     static let legacyTrustedClientsKey = "trustedClients"
 
+    /// Minimum interval between Keychain saves for `lastUsedAt` updates on the same record,
+    /// so rapid tool calls don't thrash the Keychain.
+    static let lastUsedSaveInterval: TimeInterval = 60
+
     private let storage: any ClientRecordStorage
     private let defaults: UserDefaults
     private let now: () -> Date
     private(set) var records: [String: ClientRecord] = [:]
+    private var lastSavedUse: [String: Date] = [:]
 
     init(
         storage: any ClientRecordStorage,
@@ -416,6 +428,7 @@ final class ClientCredentialStore {
 
     /// Reads the records from storage again.
     func reload() {
+        lastSavedUse.removeAll()
         do {
             records = Dictionary(try storage.loadAll().map { ($0.id, $0) }) { first, _ in first }
         } catch {
@@ -448,15 +461,18 @@ final class ClientCredentialStore {
 
     /// Stores a record that trusts `signature`.
     func trust(_ signature: ClientSignature, name: String) throws -> ClientRecord {
+        let timestamp = now()
         let record = ClientRecord(
             id: ClientRecord.id(for: signature),
             name: name,
-            issuedAt: now(),
+            issuedAt: timestamp,
             isTrusted: true,
-            signature: signature
+            signature: signature,
+            lastUsedAt: timestamp
         )
         try storage.save(record)
         records[record.id] = record
+        lastSavedUse[record.id] = timestamp
         return record
     }
 
@@ -478,15 +494,41 @@ final class ClientCredentialStore {
     /// Marks the record with `id` as trusted.
     func trust(id: String) throws {
         guard var record = records[id] else { return }
+        let timestamp = now()
         record.isTrusted = true
+        record.lastUsedAt = timestamp
         try storage.save(record)
         records[id] = record
+        lastSavedUse[id] = timestamp
+    }
+
+    /// Records that the trusted client with `id` connected or ran a tool.
+    /// Updates the in-memory record immediately and saves to storage at most once per ``lastUsedSaveInterval``.
+    @discardableResult
+    func recordUse(id: String) -> Bool {
+        guard var record = records[id], record.isTrusted else { return false }
+        let timestamp = now()
+        record.lastUsedAt = timestamp
+        records[id] = record
+        let shouldSave = lastSavedUse[id].map { timestamp.timeIntervalSince($0) >= Self.lastUsedSaveInterval } ?? true
+        if shouldSave {
+            do {
+                try storage.save(record)
+                lastSavedUse[id] = timestamp
+            } catch {
+                Logger.server.error(
+                    "Failed to save last-used time for client: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        return true
     }
 
     /// Deletes the record with `id`, so that its credential stops working.
     func revoke(id: String) throws {
         try storage.delete(id: id)
         records.removeValue(forKey: id)
+        lastSavedUse.removeValue(forKey: id)
     }
 
     /// What removing trusted clients did.
@@ -527,6 +569,7 @@ final class ClientCredentialStore {
     func revokeAll() throws {
         try storage.deleteAll()
         records.removeAll()
+        lastSavedUse.removeAll()
         defaults.removeObject(forKey: Self.legacyTrustedClientsKey)
     }
 
