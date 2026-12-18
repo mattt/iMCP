@@ -476,7 +476,9 @@ final class MusicTests: XCTestCase {
     private final class FakeLibrary: @unchecked Sendable {
         private let lock = NSLock()
         private var _posted: [String] = []
+        private var _lookedUp: [[String]] = []
         private var _writesEnabled = true
+        private let queue = LibraryAddQueue()
 
         /// Catalog entries by type and ID.
         /// A type that's missing here and from `lookupFailures` has every requested ID, with no title.
@@ -487,8 +489,17 @@ final class MusicTests: XCTestCase {
         var outcomes: [String: Result<Int, any Error>] = [:]
         /// Runs after each add request, with the ID it sent.
         var afterAdd: (@Sendable (String) -> Void)?
+        /// Runs before each add request, with the ID it sends.
+        var beforeAdd: (@Sendable (String) async -> Void)?
 
         var posted: [String] { lock.withLock { _posted } }
+        /// The IDs of each lookup, in order.
+        var lookedUp: [[String]] { lock.withLock { _lookedUp } }
+
+        /// The number of calls that wait for another call to finish.
+        var waitingCalls: Int {
+            get async { await queue.waitingCount }
+        }
 
         var writesEnabled: Bool {
             get { lock.withLock { _writesEnabled } }
@@ -498,28 +509,70 @@ final class MusicTests: XCTestCase {
         var client: MusicService.LibraryAddClient {
             MusicService.LibraryAddClient(
                 lookUp: { items in
+                    self.lock.withLock { self._lookedUp.append(items.map(\.id)) }
+                    let posted = Set(self.posted)
                     var lookups: [MusicService.LibraryAddType: MusicService.CatalogLookup] = [:]
                     for item in items {
                         if let error = self.lookupFailures[item.type] {
                             lookups[item.type] = .failure(error)
                         } else if let entries = self.catalog[item.type] {
-                            lookups[item.type] = .success(entries)
+                            lookups[item.type] = .success(
+                                entries.mapValues { entry in
+                                    var entry = entry
+                                    entry.isInLibrary = entry.isInLibrary || posted.contains(item.id)
+                                    return entry
+                                }
+                            )
                         } else {
                             var entries = (try? lookups[item.type]?.get()) ?? [:]
-                            entries[item.id] = .init(title: nil, artistName: nil, isInLibrary: false)
+                            entries[item.id] = .init(
+                                title: nil,
+                                artistName: nil,
+                                isInLibrary: posted.contains(item.id)
+                            )
                             lookups[item.type] = .success(entries)
                         }
                     }
                     return lookups
                 },
                 add: { item in
+                    await self.beforeAdd?(item.id)
                     self.lock.withLock { self._posted.append(item.id) }
                     defer { self.afterAdd?(item.id) }
                     return try (self.outcomes[item.id] ?? .success(202)).get()
                 },
-                areWritesEnabled: { self.writesEnabled }
+                areWritesEnabled: { self.writesEnabled },
+                queue: queue
             )
         }
+    }
+
+    /// A gate that holds tasks until it opens.
+    private actor Latch {
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            if isOpen { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+
+    private struct TimedOut: Error {}
+
+    /// Waits until `condition` is true, or throws after about a second.
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        for _ in 0 ..< 1000 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        throw TimedOut()
     }
 
     private func album(_ title: String, inLibrary: Bool = false) -> MusicService.CatalogLookupEntry {
@@ -678,5 +731,73 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(tool.annotations.readOnlyHint, false)
         XCTAssertEqual(tool.annotations.destructiveHint, false)
         XCTAssertEqual(tool.annotations.idempotentHint, true)
+    }
+
+    func testOverlappingCallsRunOneAtATime() async throws {
+        let library = FakeLibrary()
+        library.catalog = [.album: ["A": album("Album A")]]
+        let latch = Latch()
+        library.beforeAdd = { _ in await latch.wait() }
+
+        let first = Task { try await self.addBatch([self.entry("A", "album")], to: library) }
+        try await waitUntil { library.lookedUp.count == 1 }
+        let second = Task { try await self.addBatch([self.entry("A", "album")], to: library) }
+        try await waitUntil { await library.waitingCalls == 1 }
+        XCTAssertEqual(library.lookedUp.count, 1, "The second call looked up its items during the first call")
+
+        await latch.open()
+        let firstResults = try await first.value
+        let secondResults = try await second.value
+
+        XCTAssertEqual(library.posted, ["A"])
+        XCTAssertEqual(firstResults.map(\.status), [.added])
+        XCTAssertEqual(secondResults.map(\.status), [.alreadyInLibrary])
+    }
+
+    func testCancellingAWaitingCallStopsItWithoutWaiting() async throws {
+        let library = FakeLibrary()
+        let latch = Latch()
+        library.beforeAdd = { _ in await latch.wait() }
+
+        let first = Task { try await self.addBatch([self.entry("1", "album")], to: library) }
+        try await waitUntil { library.lookedUp.count == 1 }
+        let second = Task {
+            try await self.addBatch([self.entry("2", "album"), self.entry("x", "artist")], to: library)
+        }
+        try await waitUntil { await library.waitingCalls == 1 }
+
+        second.cancel()
+        let secondResults = try await second.value
+        XCTAssertEqual(secondResults.map(\.status), [.notSent, .failed])
+        XCTAssertTrue(secondResults[0].error?.contains("cancelled") == true, secondResults[0].error ?? "")
+        let waiting = await library.waitingCalls
+        XCTAssertEqual(waiting, 0)
+
+        await latch.open()
+        let firstResults = try await first.value
+        XCTAssertEqual(firstResults.map(\.status), [.added])
+        XCTAssertEqual(library.posted, ["1"])
+        XCTAssertEqual(library.lookedUp.count, 1)
+    }
+
+    func testTurningWritesOffStopsAWaitingCall() async throws {
+        let library = FakeLibrary()
+        let latch = Latch()
+        library.beforeAdd = { _ in await latch.wait() }
+
+        let first = Task { try await self.addBatch([self.entry("1", "album")], to: library) }
+        try await waitUntil { library.lookedUp.count == 1 }
+        let second = Task { try await self.addBatch([self.entry("2", "album")], to: library) }
+        try await waitUntil { await library.waitingCalls == 1 }
+
+        library.writesEnabled = false
+        await latch.open()
+
+        let firstResults = try await first.value
+        XCTAssertEqual(firstResults.map(\.status), [.added])
+        let secondResults = try await second.value
+        XCTAssertEqual(secondResults.map(\.status), [.notSent])
+        XCTAssertTrue(secondResults[0].error?.contains("turned off") == true, secondResults[0].error ?? "")
+        XCTAssertEqual(library.posted, ["1"])
     }
 }

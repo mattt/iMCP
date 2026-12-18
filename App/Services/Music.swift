@@ -1107,8 +1107,8 @@ extension MusicService {
 private let maximumLibraryAddItems = 50
 
 /// The result of adding one catalog item with `music_library_add`.
-struct MusicLibraryAddResult: Encodable, Equatable {
-    enum Status: String, Encodable {
+struct MusicLibraryAddResult: Encodable, Equatable, Sendable {
+    enum Status: String, Encodable, Sendable {
         /// Apple Music accepted the request to add the item with a 2xx status, such as 202.
         case added
         /// The item was in the library before the call, so nothing changed.
@@ -1173,7 +1173,7 @@ extension MusicService {
 
     /// One entry of the `items` argument of `music_library_add`:
     /// an item to add, or the result for an entry that can't be added.
-    enum LibraryAddRequest: Equatable {
+    enum LibraryAddRequest: Equatable, Sendable {
         case item(LibraryAddItem)
         case invalid(MusicLibraryAddResult)
 
@@ -1467,7 +1467,12 @@ extension MusicService {
         var add: @Sendable (LibraryAddItem) async throws -> Int
         /// Whether Music's "Allow tools that make changes" setting is on.
         var areWritesEnabled: @Sendable () -> Bool
+        /// The queue that runs calls one at a time.
+        var queue: LibraryAddQueue
     }
+
+    /// The queue for the calls of `music_library_add` that use MusicKit.
+    private static let libraryAddQueue = LibraryAddQueue()
 
     /// The result of the catalog lookup for one type: the entries by catalog ID, or the error.
     typealias CatalogLookup = Result<[String: CatalogLookupEntry], any Error>
@@ -1477,7 +1482,8 @@ extension MusicService {
         LibraryAddClient(
             lookUp: { items in await Self.lookUpCatalogItems(items) },
             add: { item in try await Self.sendLibraryAdd(item) },
-            areWritesEnabled: { self.areWritesEnabled() }
+            areWritesEnabled: { self.areWritesEnabled() },
+            queue: Self.libraryAddQueue
         )
     }
 
@@ -1553,7 +1559,41 @@ extension MusicService {
     /// The results are in the order of `requests`, one for each.
     /// An item that repeats an earlier one is sent at most once,
     /// and its result is the earlier one's.
+    ///
+    /// Calls run one at a time, in the order they arrive,
+    /// so that a call looks up its items only after the call before it has sent its adds.
+    /// Without this, two calls with the same item could both find it missing
+    /// and both send it.
+    /// A call that is cancelled while it waits leaves the queue at once
+    /// and reports its items as `notSent`.
+    /// A call that waits while "Allow tools that make changes" is turned off
+    /// stops at its first add, as a running call does.
     static func addToLibrary(
+        _ requests: [LibraryAddRequest],
+        using client: LibraryAddClient
+    ) async -> [MusicLibraryAddResult] {
+        do {
+            return try await client.queue.run { await addToLibraryInTurn(requests, using: client) }
+        } catch {
+            return requests.map { request in
+                switch request {
+                case .invalid(let result):
+                    return result
+                case .item(let item):
+                    return MusicLibraryAddResult(
+                        id: item.id,
+                        type: item.type.rawValue,
+                        status: .notSent,
+                        error:
+                            "Not sent, because the call was cancelled while it waited for another call to add items. Nothing was added."
+                    )
+                }
+            }
+        }
+    }
+
+    /// Adds catalog items once the call's turn in the queue comes, for ``addToLibrary(_:using:)``.
+    private static func addToLibraryInTurn(
         _ requests: [LibraryAddRequest],
         using client: LibraryAddClient
     ) async -> [MusicLibraryAddResult] {
@@ -1646,5 +1686,61 @@ extension MusicService {
             }
         }
         return stopReason
+    }
+}
+
+/// Runs operations one at a time, in the order they arrive.
+///
+/// `music_library_add` uses it so that two calls don't look up and add the same item at the same time.
+/// A waiting operation can't wait longer than the operations ahead of it,
+/// and it leaves the queue at once when its task is cancelled.
+actor LibraryAddQueue {
+    private var isRunning = false
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    /// The number of operations that wait for their turn.
+    var waitingCount: Int { waiters.count }
+
+    /// Runs `operation` after the operations that came before it.
+    ///
+    /// - Throws: `CancellationError` when the task is cancelled before the operation starts.
+    func run<T: Sendable>(_ operation: @Sendable () async -> T) async throws -> T {
+        try await waitForTurn()
+        defer { endTurn() }
+        return await operation()
+    }
+
+    private func waitForTurn() async throws {
+        try Task.checkCancellation()
+        guard isRunning else {
+            isRunning = true
+            return
+        }
+
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    /// Gives the turn to the next waiting operation, if any.
+    private func endTurn() {
+        if waiters.isEmpty {
+            isRunning = false
+        } else {
+            waiters.removeFirst().continuation.resume()
+        }
+    }
+
+    /// Removes a cancelled operation that still waits.
+    /// An operation that already has its turn keeps it;
+    /// `music_library_add` checks for cancellation before each add.
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }
