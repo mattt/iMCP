@@ -24,6 +24,25 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)
     }
 
+    func testRunningAShortcutNamesItAndShowsTheStartOfItsInput() {
+        let request = ShortcutRunConfirmation.request(
+            name: "Unlock Front Door",
+            input: String(repeating: "x", count: 1000),
+            clientName: "Claude"
+        )
+        XCTAssertEqual(request.action, "Run Shortcut")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertEqual(request.details.map(\.label), ["Shortcut", "Input"])
+        XCTAssertEqual(request.details[0].value, "Unlock Front Door")
+        XCTAssertEqual(request.details[1].value.count, ShortcutRunConfirmation.inputLength)
+        XCTAssertTrue(request.details[1].value.hasSuffix("…"))
+
+        for input in [nil, ""] {
+            let request = ShortcutRunConfirmation.request(name: "Morning", input: input, clientName: nil)
+            XCTAssertEqual(request.details.map(\.label), ["Shortcut"])
+        }
+    }
+
     // MARK: - Asking
 
     /// A window that answers when the test says so.
