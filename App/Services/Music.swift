@@ -109,7 +109,7 @@ final class MusicService: Service {
         Tool(
             name: "music_catalog_search",
             description:
-                "Search the Apple Music catalog. To add a song, album, playlist, or music video to the user's library, pass its id and type to music_library_add.",
+                "Search the Apple Music catalog. To add a song, album, playlist, or music video to the user's library, pass its id and type to music_library_add, if that tool is available.",
             inputSchema: .object(
                 properties: [
                     "term": .string(description: "Search term"),
@@ -227,7 +227,10 @@ final class MusicService: Service {
                         items: .object(
                             properties: [
                                 "id": .string(
-                                    description: "The item's catalog ID, from music_catalog_search"
+                                    description:
+                                        "The item's catalog ID, from music_catalog_search, of at most \(maximumCatalogIDLength) characters",
+                                    minLength: 1,
+                                    maxLength: maximumCatalogIDLength
                                 ),
                                 "type": .string(
                                     description: "The item's type, from music_catalog_search",
@@ -255,6 +258,8 @@ final class MusicService: Service {
             // `Service.call` refuses the call first; this keeps the tool safe where it is called directly.
             guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "music_library_add") }
             let requests = try Self.libraryAddRequests(from: arguments["items"])
+            // The errors for the entries say more than an authorization or account error would.
+            if let results = Self.resultsWithoutValidItems(requests) { return results }
             try await self.authorizeCatalogAccess()
             try await self.requireLibraryAddAccount()
             return await Self.addToLibrary(requests, using: self.libraryAddClient)
@@ -1106,6 +1111,9 @@ extension MusicService {
 /// The most items that `music_library_add` takes in one call.
 private let maximumLibraryAddItems = 50
 
+/// The longest catalog ID that `music_library_add` accepts.
+private let maximumCatalogIDLength = 100
+
 /// The result of adding one catalog item with `music_library_add`.
 struct MusicLibraryAddResult: Encodable, Equatable, Sendable {
     enum Status: String, Encodable, Sendable {
@@ -1215,7 +1223,14 @@ extension MusicService {
         let rawType = object?["type"]?.stringValue ?? ""
 
         func invalid(_ message: String) -> LibraryAddRequest {
-            .invalid(MusicLibraryAddResult(id: rawID, type: rawType, status: .failed, error: message))
+            .invalid(
+                MusicLibraryAddResult(
+                    id: shortened(rawID),
+                    type: shortened(rawType),
+                    status: .failed,
+                    error: message
+                )
+            )
         }
 
         guard isCatalogID(rawID) else {
@@ -1230,12 +1245,32 @@ extension MusicService {
         return .item(LibraryAddItem(id: rawID, type: type))
     }
 
+    /// The results of a call in which no entry can be added, or `nil` when one can.
+    ///
+    /// The tool returns these before it checks authorization and the account,
+    /// so that the error for each entry isn't replaced by one error for the call.
+    static func resultsWithoutValidItems(_ requests: [LibraryAddRequest]) -> [MusicLibraryAddResult]? {
+        var results: [MusicLibraryAddResult] = []
+        for request in requests {
+            guard case .invalid(let result) = request else { return nil }
+            results.append(result)
+        }
+        return results
+    }
+
+    /// A client's value, cut to the length of the longest catalog ID,
+    /// so that a result doesn't repeat a long invalid value in full.
+    static func shortened(_ value: String) -> String {
+        guard value.count > maximumCatalogIDLength else { return value }
+        return value.prefix(maximumCatalogIDLength) + "…"
+    }
+
     /// Whether a string can be an Apple Music catalog ID,
     /// such as `1616728060` for an album or `pl.f4d106fed2bd41149aaacabb233eb5eb` for a playlist.
     ///
     /// Accepting only these characters keeps the ID safe to put in a URL.
     static func isCatalogID(_ id: String) -> Bool {
-        guard (1 ... 100).contains(id.count) else { return false }
+        guard (1 ... maximumCatalogIDLength).contains(id.count) else { return false }
         return id.unicodeScalars.allSatisfy { scalar in
             scalar.isASCII
                 && (CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" || scalar == "_")

@@ -335,6 +335,28 @@ final class MusicTests: XCTestCase {
         }
     }
 
+    func testABatchWithNoValidEntryReturnsTheirErrors() throws {
+        let invalid = try MusicService.libraryAddRequests(from: .array([entry("1", "artist"), .string("2")]))
+        let results = try XCTUnwrap(MusicService.resultsWithoutValidItems(invalid))
+        XCTAssertEqual(results.map(\.status), [.failed, .failed])
+        XCTAssertTrue(results[0].error?.contains("artists") == true, results[0].error ?? "")
+
+        let mixed = try MusicService.libraryAddRequests(from: .array([entry("1", "artist"), entry("2", "album")]))
+        XCTAssertNil(MusicService.resultsWithoutValidItems(mixed))
+    }
+
+    func testResultsShortenLongInvalidValues() throws {
+        let longID = String(repeating: "9", count: 5000)
+        let longType = String(repeating: "t", count: 5000)
+        let requests = try MusicService.libraryAddRequests(
+            from: .array([entry(longID, "album"), entry("1", longType)])
+        )
+        let results = try XCTUnwrap(MusicService.resultsWithoutValidItems(requests))
+        XCTAssertEqual(results[0].id, String(repeating: "9", count: 100) + "…")
+        XCTAssertEqual(results[1].type, String(repeating: "t", count: 100) + "…")
+        XCTAssertEqual(MusicService.shortened(String(repeating: "1", count: 100)).count, 100)
+    }
+
     func testRepeatedEntriesKeepTheirPlaces() throws {
         let requests = try MusicService.libraryAddRequests(
             from: .array([entry("1", "album"), entry("1", "song"), entry("1", "album")])
@@ -479,7 +501,7 @@ final class MusicTests: XCTestCase {
     /// A stand-in for Apple Music and the write setting that records each add request.
     private final class FakeLibrary: @unchecked Sendable {
         private let lock = NSLock()
-        private var _posted: [String] = []
+        private var _posted: [AddItem] = []
         private var _lookedUp: [[String]] = []
         private var _writesEnabled = true
         private let queue = LibraryAddQueue()
@@ -496,7 +518,10 @@ final class MusicTests: XCTestCase {
         /// Runs before each add request, with the ID it sends.
         var beforeAdd: (@Sendable (String) async -> Void)?
 
-        var posted: [String] { lock.withLock { _posted } }
+        /// The IDs of the add requests, in order.
+        var posted: [String] { postedItems.map(\.id) }
+        /// The items of the add requests, in order.
+        var postedItems: [AddItem] { lock.withLock { _posted } }
         /// The IDs of each lookup, in order.
         var lookedUp: [[String]] { lock.withLock { _lookedUp } }
 
@@ -541,7 +566,7 @@ final class MusicTests: XCTestCase {
                 },
                 add: { item in
                     await self.beforeAdd?(item.id)
-                    self.lock.withLock { self._posted.append(item.id) }
+                    self.lock.withLock { self._posted.append(item) }
                     defer { self.afterAdd?(item.id) }
                     return try (self.outcomes[item.id] ?? .success(202)).get()
                 },
@@ -676,6 +701,22 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(results.map(\.id), ["A", "A", "B"])
         XCTAssertEqual(results.map(\.title), ["Album A", "Album A", "Album B"])
         XCTAssertEqual(results.map(\.status), [.added, .added, .added])
+    }
+
+    func testAnItemOfAnotherTypeWithTheSameIDIsADistinctItem() async throws {
+        let library = FakeLibrary()
+        library.catalog = [
+            .album: ["A": album("Album A")],
+            .song: ["A": .init(title: "Song A", artistName: "Artist", isInLibrary: false)],
+        ]
+        library.outcomes = ["A": .success(202)]
+
+        let results = try await addBatch([entry("A", "album"), entry("A", "song"), entry("A", "album")], to: library)
+
+        XCTAssertEqual(library.postedItems, [AddItem(id: "A", type: .album), AddItem(id: "A", type: .song)])
+        XCTAssertEqual(results.map(\.type), ["album", "song", "album"])
+        XCTAssertEqual(results.map(\.title), ["Album A", "Song A", "Album A"])
+        XCTAssertEqual(results[2], results[0])
     }
 
     func testOnlyA2xxAnswerCountsAsAdded() async throws {
