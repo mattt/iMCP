@@ -311,6 +311,180 @@ final class MailIndexTests: XCTestCase {
         }
     }
 
+    func testQueuedOperationsRespectRevokedPermissions() throws {
+        let suite = "MailTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "mailEnabled")
+        defaults.set(true, forKey: MailService.automationKey)
+        try MailAutomation.checkAccess(for: "moveMessage", defaults: defaults)
+        defaults.set(try JSONEncoder().encode(["mail_messages_move"]), forKey: "disabledTools")
+        XCTAssertThrowsError(try MailAutomation.checkAccess(for: "moveMessage", defaults: defaults))
+        try MailAutomation.checkAccess(for: "updateMessage", defaults: defaults)
+        defaults.set(false, forKey: "isEnabled")
+        XCTAssertThrowsError(try MailAutomation.checkAccess(for: "updateMessage", defaults: defaults))
+    }
+
+    func testAutomationRequiresSeparateOptIn() async throws {
+        let off = MailService(automationEnabled: { false })
+        for name in ["mail_messages_move", "mail_messages_update", "mail_senders_list"] {
+            XCTAssertFalse(off.isToolListed(name))
+            let result = try await off.call(tool: name, with: [:])
+            XCTAssertNil(result)
+        }
+        let compose = try XCTUnwrap(off.tools.first { $0.name == "mail_compose" })
+        XCTAssertFalse(try compose.definitionJSON().contains("replyTo"))
+        do {
+            _ = try await compose(["replyTo": "V10:1:1"])
+            XCTFail("Must not fall back to mailto")
+        } catch { XCTAssertEqual(error as? MailActionError, .disabled) }
+    }
+
+    func testAutomationCompilesAndContainsNoSendOrDeleteCommand() throws {
+        let script = try XCTUnwrap(NSAppleScript(source: MailAutomation.source))
+        var error: NSDictionary?
+        XCTAssertTrue(script.compileAndReturnError(&error), "\(String(describing: error))")
+        XCTAssertFalse(MailAutomation.source.contains("set content of draftRef to"))
+        XCTAssertTrue(MailAutomation.source.contains("set character 1 of content of draftRef"))
+        for forbidden in ["send ", "delete ", "do shell script", "System Events", "run script"] {
+            XCTAssertFalse(MailAutomation.source.contains(forbidden))
+        }
+    }
+
+    func testReplyFromAnotherAccountIsRejectedBeforeOpeningMail() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            switch call.name {
+            case "originalSenders", "originalRecipients": return ["recipient@example.org"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        do {
+            _ = try await call(
+                "mail_compose",
+                ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "sender": "other@example.net"]
+            )
+            XCTFail("Expected a sender restriction")
+        } catch {
+            XCTAssertEqual(error as? MailActionError, .replySender)
+        }
+    }
+
+    func testUnreadableNativeQuoteRequiresManualCompletion() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            switch call.name {
+            case "originalSenders", "originalRecipients": return ["me@example.org"]
+            case "openReply": return ["reviewRequired"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        let result = try await call(
+            "mail_compose",
+            ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello"]
+        )
+        XCTAssertEqual(result.objectValue?["status"], "reviewRequired")
+        XCTAssertEqual(result.objectValue?["bodyInserted"], false)
+        XCTAssertEqual(result.objectValue?["sent"], false)
+    }
+
+    func testReplyFromAnAliasUsesOnlyThatRecipient() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            switch call.name {
+            case "originalSenders": return ["primary@example.com", "alias@other.test"]
+            case "originalRecipients": return ["Alias@other.test", "somebody@outside.test"]
+            case "openReply":
+                XCTAssertEqual(
+                    call.parameters,
+                    [
+                        .string(MailFixture.accountID), .strings(["INBOX"]), .string("1"),
+                        .string("message-1@example.com"), .string("alias@other.test"), .string("Thank you.\nBest"),
+                    ]
+                )
+                return ["draft"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        let draft = try await call(
+            "mail_compose",
+            [
+                "replyTo": "V10:1:1", "messageID": "<message-1@example.com>", "body": "Thank you.\nBest",
+            ]
+        )
+        XCTAssertEqual(draft.objectValue?["sender"], "alias@other.test")
+        XCTAssertEqual(draft.objectValue?["sent"], false)
+    }
+
+    func testNoGuessingBetweenAccountsOrAliases() throws {
+        let configured = ["one@example.org", "two@elsewhere.test"]
+        func pick(_ requested: String?, _ recipients: [String]) throws -> String {
+            try MailAutomation.sender(requested, recipients: recipients, configured: configured)
+        }
+        XCTAssertThrowsError(try pick(nil, []))
+        XCTAssertThrowsError(try pick(nil, configured))
+        XCTAssertThrowsError(try pick("unknown@example.org", []))
+        XCTAssertThrowsError(try pick(configured[1], [configured[0]]))
+        XCTAssertEqual(try pick(configured[1], configured), configured[1])
+        XCTAssertEqual(try pick(configured[1], []), configured[1])
+        XCTAssertThrowsError(try MailAutomation.addresses("one@example.org\nBcc: other@example.org"))
+        XCTAssertThrowsError(try MailAutomation.addresses("a@b,"))
+    }
+
+    func testInvalidWritesNeverReachMail() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { _ in
+            XCTFail("Unexpected Mail access")
+            return []
+        }
+        let target: [String: Value] = ["id": "V10:1:1", "messageID": "message-1@example.com"]
+        for (tool, args): (String, [String: Value]) in [
+            ("mail_messages_move", ["destination": "delete"]),
+            ("mail_messages_move", ["destination": "archive", "id": "V10:2:1"]),
+            ("mail_messages_move", ["destination": "junk", "messageID": "stale@example.com"]),
+            ("mail_messages_update", [:]),
+            ("mail_messages_update", ["isRead": "false"]),
+            ("mail_messages_update", ["flagColor": "pink"]),
+            ("mail_messages_update", ["flagColor": "blue", "isFlagged": false]),
+        ] {
+            do {
+                _ = try await call(tool, target.merging(args) { _, value in value })
+                XCTFail("Invalid request")
+            } catch {}
+        }
+    }
+
+    func testMovesAndFlagChangesUseFixedHandlers() async throws {
+        service = MailService(mailDirectoryURL: fixture.root, automationEnabled: { true }) { call in
+            XCTAssertEqual(
+                Array(call.parameters.prefix(4)),
+                [
+                    .string(MailFixture.accountID), .strings(["INBOX"]), .string("1"), .string("message-1@example.com"),
+                ]
+            )
+            if call.name == "moveMessage" {
+                XCTAssertEqual(call.parameters.last, .string("archive"))
+                return ["moved"]
+            }
+            XCTAssertEqual(call.name, "updateMessage")
+            XCTAssertEqual(
+                Array(call.parameters.dropFirst(4)),
+                [
+                    .boolean(true), .boolean(false), .boolean(true), .boolean(true), .string("2"),
+                ]
+            )
+            return ["updated"]
+        }
+        _ = try await call(
+            "mail_messages_move",
+            [
+                "id": "V10:1:1", "messageID": "message-1@example.com", "destination": "archive",
+            ]
+        )
+        _ = try await call(
+            "mail_messages_update",
+            [
+                "id": "V10:1:1", "messageID": "message-1@example.com", "flagColor": "yellow", "isRead": false,
+            ]
+        )
+    }
+
     private func call(_ tool: String, _ arguments: [String: Value] = [:]) async throws -> Value {
         let result = try await service.call(tool: tool, with: arguments)
         return try XCTUnwrap(result, "No tool is named \(tool).")
