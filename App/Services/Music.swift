@@ -20,6 +20,10 @@ private let maximumPlaylistTrackLimit = 500
 final class MusicService: Service {
     static let shared = MusicService()
 
+    /// The playlist and library tools are new, so they start off. Installs that used Music before keep their
+    /// tools on (`ServiceWrites.keepEarlierDefault`, at launch).
+    var writesEnabledByDefault: Bool { false }
+
     var isActivated: Bool {
         get async {
             return MusicAuthorization.currentStatus == .authorized
@@ -125,7 +129,7 @@ final class MusicService: Service {
                         description: "Maximum results per type",
                         default: .int(defaultSearchLimit),
                         minimum: 1,
-                        maximum: 50
+                        maximum: 25
                     ),
                     "offset": .integer(
                         description: "Offset into the results",
@@ -149,57 +153,7 @@ final class MusicService: Service {
             return try await self.searchCatalog(with: arguments)
         }
 
-        Tool(
-            name: "music_playlists_list",
-            description:
-                "List the playlists in the user's Music library, with each playlist's ID, kind, and number of tracks. Pass an ID to music_playlist_tracks to read a playlist's tracks.",
-            inputSchema: .object(
-                properties: [:],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "List Playlists",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
-        ) { _ in
-            return try await self.fetchPlaylists()
-        }
-
-        Tool(
-            name: "music_playlist_tracks",
-            description:
-                "Get the tracks of a playlist in the user's Music library, in playlist order, one page at a time. The result includes the playlist's total track count and nextOffset; pass nextOffset as offset to get the next page, until it is null.",
-            inputSchema: .object(
-                properties: [
-                    "id": .string(
-                        description: "The playlist's ID, from music_playlists_list"
-                    ),
-                    "limit": .integer(
-                        description: "Maximum number of tracks to return",
-                        default: .int(defaultPlaylistTrackLimit),
-                        minimum: 1,
-                        maximum: 500
-                    ),
-                    "offset": .integer(
-                        description: "Number of tracks to skip from the start of the playlist",
-                        default: .int(0),
-                        minimum: 0
-                    ),
-                ],
-                required: ["id"],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "Get Playlist Tracks",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
-        ) { arguments in
-            let id = try Self.playlistID(from: arguments["id"])
-            let (offset, limit) = try Self.playlistTrackPage(from: arguments)
-            return try await self.fetchPlaylistTracks(id: id, offset: offset, limit: limit)
-        }
+        musicLibraryTools
 
         Tool(
             name: "music_library_add",
@@ -455,7 +409,7 @@ extension MusicService {
     ///
     /// This asks the user only when they haven't yet decided,
     /// so later calls don't show a prompt.
-    private func authorizeCatalogAccess() async throws {
+    func authorizeCatalogAccess() async throws {
         var status = MusicAuthorization.currentStatus
         if status == .notDetermined {
             status = await MusicAuthorization.request()
@@ -470,6 +424,34 @@ extension MusicService {
                         "Apple Music access not authorized. Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
                 ]
             )
+        }
+    }
+
+    /// Runs a handler of a script that sends Apple events to Music, off the main thread.
+    ///
+    /// The playlist tools use this: what a caller sends reaches the handler as arguments.
+    func executeAppleScript(
+        _ source: String,
+        calling subroutine: NSAppleScript.Subroutine
+    ) async throws -> NSAppleEventDescriptor {
+        do {
+            return try await NSAppleScript.execute(source, calling: subroutine)
+        } catch let error as NSAppleScript.ExecutionError {
+            switch error.number {
+            case Int(errAEEventNotPermitted):
+                throw MusicPlaylistWriteError.automationDenied
+            case MusicPlaylistWrites.noSuchPlaylistNumber:
+                throw MusicPlaylistWriteError.noSuchPlaylist(
+                    subroutine.parameters.first.flatMap { parameter in
+                        if case .string(let id) = parameter { return id }
+                        return nil
+                    } ?? ""
+                )
+            case MusicPlaylistWrites.notEditableNumber:
+                throw MusicPlaylistWriteError.notEditable(error.message)
+            default:
+                throw MusicPlaylistWriteError.scriptFailed(error.message)
+            }
         }
     }
 
@@ -856,7 +838,7 @@ extension MusicService {
 
 // MARK: - Library playlists
 
-private struct MusicPlaylist: Encodable {
+struct MusicPlaylist: Encodable {
     let id: String
     let name: String
     /// `user`, `smart`, `folder`, or `system` for playlists Music manages itself,
@@ -873,6 +855,14 @@ struct MusicPlaylistTrack: Encodable {
     let artist: String
     let album: String
     let duration: Double?
+    /// The exact Apple Music catalog (store) ID, from the library index.
+    var catalogID: String? = nil
+    /// When the track was added to the library, in ISO 8601.
+    var dateAdded: String? = nil
+    /// `explicit`, `clean`, or absent.
+    var contentRating: String? = nil
+    /// False for a song that is in playlists only.
+    var inLibrary: Bool? = nil
 }
 
 struct MusicPlaylistTracks: Encodable {
@@ -882,7 +872,7 @@ struct MusicPlaylistTracks: Encodable {
     let offset: Int
     /// The offset of the next page, or `nil` when this page reaches the end.
     let nextOffset: Int?
-    let tracks: [MusicPlaylistTrack]
+    var tracks: [MusicPlaylistTrack]
 
     private enum CodingKeys: String, CodingKey {
         case id, name, total, offset, nextOffset, tracks
@@ -1032,7 +1022,7 @@ extension MusicService {
         """
     }
 
-    private func fetchPlaylists() async throws -> [MusicPlaylist] {
+    func fetchPlaylistsByScript() async throws -> [MusicPlaylist] {
         let descriptor = try await executeAppleScript(Self.playlistsScript)
         return listItems(from: descriptor).compactMap { item in
             let fields = listItems(from: item)
@@ -1050,7 +1040,7 @@ extension MusicService {
         }
     }
 
-    private func fetchPlaylistTracks(id: String, offset: Int, limit: Int) async throws
+    func fetchPlaylistTracks(id: String, offset: Int, limit: Int) async throws
         -> MusicPlaylistTracks
     {
         let script = Self.playlistTracksScript(id: id, offset: offset, limit: limit)
