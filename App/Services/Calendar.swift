@@ -1726,7 +1726,7 @@ final class CalendarService: Service {
             ? change.original?.start.flatMap {
                 occurrence(in: store, ofEventWithIdentifier: identifier, startingAt: $0)
             }
-            : store.event(withIdentifier: identifier)
+            : eventPossiblyDetached(identifier, in: store)?.event
         try change.requireUnchanged(
             in: event.map { self.change(to: $0, ofEventWithIdentifier: identifier, span: change.span, in: store) }
         )
