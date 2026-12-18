@@ -29,11 +29,11 @@ final class OutboundConfirmationTests: XCTestCase {
     /// A window that answers when the test says so.
     @MainActor
     private final class FakeWindow {
-        var answer: (@MainActor (Bool) -> Void)?
+        var answer: (@MainActor (OutboundConfirmationAnswer) -> Void)?
         private(set) var shown = 0
         private(set) var dismissed = 0
 
-        func present(_ onAnswer: @escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void {
+        func present(_ onAnswer: @escaping @MainActor (OutboundConfirmationAnswer) -> Void) -> @MainActor () -> Void {
             shown += 1
             answer = onAnswer
             return { self.dismissed += 1 }
@@ -48,7 +48,7 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(true)
+        window.answer?(.approved)
         let result = await task.value
         XCTAssertEqual(result, .approved)
         XCTAssertEqual(window.dismissed, 1)
@@ -63,7 +63,7 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(false)
+        window.answer?(.declined)
         let result = await task.value
         XCTAssertEqual(result, .declined)
     }
@@ -86,8 +86,8 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(false)
-        window.answer?(true)
+        window.answer?(.declined)
+        window.answer?(.approved)
         let result = await task.value
         XCTAssertEqual(result, .declined)
     }
@@ -106,7 +106,7 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(busy, .busy)
         XCTAssertEqual(second.shown, 0, "a refused confirmation shows no window")
 
-        first.answer?(true)
+        first.answer?(.approved)
         _ = await task.value
         XCTAssertFalse(gate.isOpen)
     }
@@ -147,6 +147,7 @@ final class OutboundConfirmationTests: XCTestCase {
     func testTheActionNeverRunsWithoutApproval() async {
         let cases: [(OutboundConfirmationAnswer, OutboundConfirmationError)] = [
             (.declined, .declined(action: "Send Message")),
+            (.dismissed, .dismissed(action: "Send Message")),
             (.timedOut, .timedOut(action: "Send Message")),
             (.busy, .busy(action: "Send Message")),
         ]

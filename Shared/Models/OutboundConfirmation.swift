@@ -77,7 +77,10 @@ struct OutboundConfirmationRequest: Equatable, Sendable {
 /// How a request for approval ended.
 enum OutboundConfirmationAnswer: Equatable, Sendable {
     case approved
+    /// Cancel was clicked in the window.
     case declined
+    /// The window closed without either button being clicked.
+    case dismissed
     case timedOut
     /// Another confirmation was on screen, so this one wasn't shown.
     case busy
@@ -109,6 +112,8 @@ extension OutboundConfirming {
             return try await perform()
         case .declined:
             throw OutboundConfirmationError.declined(action: request.action)
+        case .dismissed:
+            throw OutboundConfirmationError.dismissed(action: request.action)
         case .timedOut:
             throw OutboundConfirmationError.timedOut(action: request.action)
         case .busy:
@@ -120,13 +125,16 @@ extension OutboundConfirming {
 /// An outbound action that the person didn't approve. Nothing was done.
 enum OutboundConfirmationError: LocalizedError, CustomStringConvertible, Equatable {
     case declined(action: String)
+    case dismissed(action: String)
     case timedOut(action: String)
     case busy(action: String)
 
     var errorDescription: String? {
         switch self {
         case .declined(let action):
-            "The user declined \"\(action)\" in iMCP. Nothing was done."
+            "The user declined \"\(action)\" by clicking Cancel in the iMCP window. Nothing was done."
+        case .dismissed(let action):
+            "The confirmation window for \"\(action)\" closed before anyone answered. This is not a decline: ask the user whether to try again. Nothing was done."
         case .timedOut(let action):
             "The confirmation for \"\(action)\" timed out after \(OutboundConfirmation.timeout.components.seconds) seconds. Nothing was done."
         case .busy(let action):
@@ -147,7 +155,7 @@ enum OutboundConfirmation {
 
     /// Waits for the person's answer.
     ///
-    /// `present` receives an answer handler (`true` to approve)
+    /// `present` receives an answer handler
     /// and returns a closure that dismisses the window.
     /// A timeout or task cancellation dismisses the window without approval.
     /// Only one confirmation is on screen at a time:
@@ -158,7 +166,7 @@ enum OutboundConfirmation {
     static func ask(
         timeout: Duration = OutboundConfirmation.timeout,
         gate: Gate = .shared,
-        present: @MainActor (@escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void
+        present: @MainActor (@escaping @MainActor (OutboundConfirmationAnswer) -> Void) -> @MainActor () -> Void
     ) async -> OutboundConfirmationAnswer {
         guard gate.enter() else { return .busy }
         defer { gate.leave() }
@@ -167,8 +175,8 @@ enum OutboundConfirmation {
             await withCheckedContinuation { continuation in
                 MainActor.assumeIsolated {
                     pending.continuation = continuation
-                    let dismiss = present { approved in
-                        pending.finish(approved ? .approved : .declined)
+                    let dismiss = present { answer in
+                        pending.finish(answer)
                     }
                     guard pending.isWaiting else { return }
                     pending.dismiss = dismiss

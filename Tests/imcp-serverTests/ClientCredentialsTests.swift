@@ -618,8 +618,8 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("An untrusted signature must ask") }
         XCTAssertEqual(
-            request.admission.toolCallClient(reportedName: "Messages"),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            request.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
 
         _ = try store.alwaysTrust(request)
@@ -631,12 +631,12 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("A trusted signature must approve") }
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: "Messages"),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            record.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            record.admission.toolCallClient(reportedName: nil, claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
     }
 
@@ -653,11 +653,11 @@ final class ClientCredentialsTests: XCTestCase {
                 )
             else { return XCTFail("An unverified client must ask") }
             XCTAssertEqual(
-                request.admission.toolCallClient(reportedName: "Claude"),
+                request.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
                 ToolCallClient(name: "Claude", isVerified: false)
             )
             XCTAssertEqual(
-                request.admission.toolCallClient(reportedName: nil),
+                request.admission.toolCallClient(reportedName: nil, claimedName: nil),
                 ToolCallClient(name: nil, isVerified: false)
             )
         }
@@ -672,9 +672,40 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("A trusted credential must approve") }
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: "Claude"),
+            record.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
             ToolCallClient(name: "Claude", isVerified: false)
         )
+    }
+
+    /// The log's public text names a verified client and its team,
+    /// and nothing that an unverified client says about itself.
+    func testLogLabelLeavesOutTheNamesOfAnUnverifiedClient() {
+        XCTAssertEqual(
+            ClientAdmission(verifiedSignature: Self.claudeCode)
+                .toolCallClient(reportedName: "Alice", claimedName: "alice@example.com").logLabel,
+            "com.anthropic.claude-code (team Q6L2SF6YDW)"
+        )
+
+        let client = ClientAdmission(verifiedSignature: nil)
+            .toolCallClient(reportedName: "alice@example.com", claimedName: "inventory-script")
+        XCTAssertEqual(client.name, "alice@example.com")
+        XCTAssertEqual(client.logLabel, "(not verified)")
+        XCTAssertEqual(client.privateLogName, "inventory-script")
+    }
+
+    func testPrivateLogNameIsShortAndOnOneLine() {
+        func privateLogName(_ claimedName: String?) -> String {
+            ClientAdmission(verifiedSignature: nil)
+                .toolCallClient(reportedName: nil, claimedName: claimedName).privateLogName
+        }
+        XCTAssertEqual(privateLogName("Claude\nTool call received"), "Claude Tool call received")
+        XCTAssertEqual(privateLogName(nil), ClientName.unnamed)
+        // One character can hold any number of combining marks.
+        let padded = "Claude" + String(repeating: "\u{FE0F}", count: 500)
+        XCTAssertEqual(privateLogName(padded).unicodeScalars.count, ClientName.maximumLength)
+        // Only a name that is cut before it's sanitized loses the text after the spaces.
+        let spaces = String(repeating: " ", count: ClientName.maximumLength)
+        XCTAssertEqual(privateLogName(spaces + "Claude"), ClientName.unnamed)
     }
 
     // MARK: - Sessions

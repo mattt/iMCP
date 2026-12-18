@@ -671,6 +671,14 @@ enum FilesOperations {
         ]
     }
 
+    /// Moves the item at a URL to the Trash and returns where it went. Tests point it at a temporary
+    /// folder, so that running them never touches the person's Trash.
+    nonisolated(unsafe) static var moveToTrash: (URL) throws -> URL? = { url in
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+        return trashed as URL?
+    }
+
     /// Moves an item to the Trash, from which the person can put it back.
     ///
     /// The Trash API takes a path, and a sandboxed app can't rename into the real Trash by descriptor:
@@ -717,8 +725,7 @@ enum FilesOperations {
         }
         afterCheck()
         let url = URL(fileURLWithPath: parent.path).appendingPathComponent(name)
-        var trashed: NSURL?
-        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+        let trashed = try moveToTrash(url)
 
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(pin, F_GETPATH, &buffer) == 0 else {
@@ -729,7 +736,7 @@ enum FilesOperations {
         let components = URL(fileURLWithPath: String(cString: buffer)).pathComponents
         if !components.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) {
             // Another item was trashed in its place. Put it back, and leave the pinned one where it is.
-            if let trashed = trashed as URL?, !FilesAccess.lexists(url.path) {
+            if let trashed, !FilesAccess.lexists(url.path) {
                 do {
                     try FileManager.default.moveItem(at: trashed, to: url)
                 } catch {

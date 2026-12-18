@@ -271,10 +271,7 @@ actor HelperServer {
                 let text = String(decoding: try encoder.encode(value), as: UTF8.self)
                 return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
             } catch {
-                return CallTool.Result(
-                    content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)],
-                    isError: true
-                )
+                return try CallTool.Result(toolError: error)
             }
         }
     }

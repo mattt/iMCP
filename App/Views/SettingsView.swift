@@ -271,19 +271,19 @@ struct GeneralSettingsView<Model: SettingsModel>: View {
             Section {
                 Picker(selection: $cardMode) {
                     Text("No Cards").tag(AppWidget.CardMode.none)
-                    Text("Results I Asked to See").tag(AppWidget.CardMode.asked)
-                    Text("Every Result").tag(AppWidget.CardMode.every)
+                    Text("Key Lookups").tag(AppWidget.CardMode.asked)
                     Text("Changes Only").tag(AppWidget.CardMode.changes)
+                    Text("Every Result").tag(AppWidget.CardMode.every)
                 } label: {
                     Text("Show Cards For")
                     switch cardMode {
                     case .none: Text("Every result comes back as text.")
                     case .asked:
                         Text(
-                            "Today's reminders, events, weather, directions and similar lookups get a card. Routine changes come back as text."
+                            "Today's reminders, events, weather, directions, and similar lookups get a card. Changes and other lookups come back as text."
                         )
-                    case .every: Text("Every result iMCP can draw gets a card in apps that show them.")
                     case .changes: Text("New and changed items get a card. Lookups come back as text.")
+                    case .every: Text("Every result iMCP can draw gets a card in apps that show them.")
                     }
                 }
                 .onChange(of: cardMode) { _, _ in
