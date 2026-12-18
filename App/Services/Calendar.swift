@@ -20,6 +20,12 @@ final class CalendarService: Service {
 
     private let createdEvents = CreatedEvents()
 
+    private let confirmer: any OutboundConfirming
+
+    init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
+        self.confirmer = confirmer
+    }
+
     private func key(for event: EKEvent) -> CreatedEvents.Key? {
         .init(
             calendar: event.calendar?.calendarIdentifier,
@@ -263,7 +269,8 @@ final class CalendarService: Service {
         }
         Tool(
             name: "events_create",
-            description: "Create a new calendar event with specified properties",
+            description:
+                "Create a new calendar event with specified properties. If the event has an alarm that sends email, the user must confirm in iMCP before it is created.",
             inputSchema: .object(
                 properties: [
                     "title": .string(),
@@ -402,7 +409,7 @@ final class CalendarService: Service {
             annotations: .init(
                 title: "Create Event",
                 destructiveHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.
@@ -566,8 +573,17 @@ final class CalendarService: Service {
                 event.recurrenceRules = [recurrenceRule]
             }
 
-            // Save the event
-            try store.save(event, span: .thisEvent)
+            try await self.confirmer.approve(CalendarChange(edited: .init(event))) {
+                let store = try self.storeForRecheck(by: "events_create")
+                let target = target.flatMap { store.calendar(withIdentifier: $0.calendarIdentifier) }
+                try self.calendarSelectionStore.selection.requireWrite(
+                    target,
+                    editable: target?.allowsContentModifications == true,
+                    creating: true
+                )
+            } then: {
+                try store.save(event, span: .thisEvent)
+            }
             self.createdEvents.record(self.key(for: event))
 
             var result = Event(event)
@@ -578,7 +594,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_delete",
             description:
-                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete.",
+                "Delete a calendar event by identifier. For a recurring event, pass the start date of the occurrence to delete. If the event involves other people or you delete all future events of a recurring event, the user must confirm in iMCP before it is deleted.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -601,7 +617,7 @@ final class CalendarService: Service {
                 readOnlyHint: false,
                 destructiveHint: true,
                 idempotentHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.
@@ -717,7 +733,12 @@ final class CalendarService: Service {
             // Check write access in the calendar of the event that is actually removed.
             try self.requireWrite(event)
             let oldKey = self.key(for: event)
-            try store.remove(event, span: span, commit: true)
+            let change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
+            try await self.confirmer.approve(change) {
+                try self.recheck(change, toEventWithIdentifier: seriesIdentifier, by: "events_delete")
+            } then: {
+                try store.remove(event, span: span, commit: true)
+            }
             if let oldKey { self.createdEvents.record(nil, replacing: oldKey) }
 
             return Value.object([
@@ -729,7 +750,7 @@ final class CalendarService: Service {
         Tool(
             name: "events_update",
             description:
-                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update.",
+                "Update an existing calendar event. Omitted properties stay unchanged. To reschedule an event and preserve its duration, provide both start and end. Passing null clears title, location, notes, url, or alarms. For a recurring event, pass the start date of the occurrence to update. If the event involves other people or has an alarm that sends email, or the change applies to all future events of a recurring event, the user must confirm in iMCP before it is updated.",
             inputSchema: .object(
                 properties: [
                     "identifier": .string(description: "The event identifier"),
@@ -883,7 +904,7 @@ final class CalendarService: Service {
                 title: "Update Event",
                 readOnlyHint: false,
                 destructiveHint: true,
-                openWorldHint: false
+                openWorldHint: true
             )
         ) { arguments in
             // Isolate staged changes. A failed save must not leak into a later request.
@@ -1204,6 +1225,9 @@ final class CalendarService: Service {
                 )
             }
 
+            // Capture the people before the edits, which could remove them.
+            var change = self.change(to: event, ofEventWithIdentifier: seriesIdentifier, span: span, in: store)
+
             if case .string(let title) = arguments["title"] {
                 event.title = title
             } else if case .null = arguments["title"] {
@@ -1285,7 +1309,17 @@ final class CalendarService: Service {
                 event.alarms = []
             }
 
-            try store.save(event, span: span)
+            change.edited = .init(event)
+            try await self.confirmer.approve(change) {
+                try self.recheck(
+                    change,
+                    toEventWithIdentifier: seriesIdentifier,
+                    movingTo: targetCalendar,
+                    by: "events_update"
+                )
+            } then: {
+                try store.save(event, span: span)
+            }
             if let oldKey, oldKey != self.key(for: event) {
                 self.createdEvents.record(self.key(for: event), replacing: oldKey)
             }
@@ -1350,7 +1384,7 @@ final class CalendarService: Service {
     /// Builds an alarm from an alarm configuration object, throwing on any
     /// malformed entry: a silent nil would drop out of compactMap and
     /// replace an event's alarms with a shorter, partial list.
-    private static func alarm(from value: Value) throws -> EKAlarm {
+    static func alarm(from value: Value) throws -> EKAlarm {
         guard case .object(let config) = value else {
             throw NSError(
                 domain: "CalendarError",
@@ -1564,7 +1598,17 @@ final class CalendarService: Service {
 
         switch config["emailAddress"] {
         case nil: break
-        case .string(let email): alarm.emailAddress = email
+        case .string(let email) where email.utf8.count <= CalendarChange.maxAddressLength:
+            alarm.emailAddress = email
+        case .string:
+            throw NSError(
+                domain: "CalendarError",
+                code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Alarm emailAddress must be at most \(CalendarChange.maxAddressLength) characters long."
+                ]
+            )
         default:
             throw NSError(
                 domain: "CalendarError",
@@ -1615,9 +1659,7 @@ final class CalendarService: Service {
             .sorted(byLocalizedName: \.name, tieBreaker: \.name)
     }
 
-    /// Resolves the exact occurrence of a recurring event at a start date. Detached
-    /// exceptions from earlier `thisEvent` edits carry `<series-id>/RID=<n>` instead of
-    /// the series identifier, so match that prefix as well.
+    /// Resolves the exact occurrence of a recurring event at a start date.
     private func occurrence(
         in eventStore: EKEventStore,
         ofEventWithIdentifier identifier: String,
@@ -1629,9 +1671,8 @@ final class CalendarService: Service {
             calendars: nil
         )
         return eventStore.events(matching: predicate).first {
-            guard let occurrenceIdentifier = $0.eventIdentifier, isShared($0) else { return false }
-            return
-                (occurrenceIdentifier == identifier || occurrenceIdentifier.hasPrefix(identifier + "/"))
+            guard isShared($0) else { return false }
+            return $0.isOccurrence(ofEventWithIdentifier: identifier)
                 && abs($0.startDate.timeIntervalSince(date)) < 1
         }
     }
@@ -1643,6 +1684,69 @@ final class CalendarService: Service {
     private func isShared(_ event: EKEvent) -> Bool {
         guard let calendar = event.calendar else { return false }
         return calendarSelectionStore.selection.isSelected(calendar.calendarIdentifier)
+    }
+
+    /// The result describes deleting `event`, until an update sets what the event becomes.
+    private func change(
+        to event: EKEvent,
+        ofEventWithIdentifier identifier: String,
+        span: EKSpan,
+        in eventStore: EKEventStore
+    ) -> CalendarChange {
+        CalendarChange(
+            original: .init(event),
+            span: span,
+            laterPeople: CalendarChange.laterPeople(
+                after: event,
+                ofEventWithIdentifier: identifier,
+                span: span
+            ) {
+                eventStore.events(
+                    matching: eventStore.predicateForEvents(
+                        withStart: $0.start,
+                        end: $0.end,
+                        calendars: [event.calendar]
+                    )
+                )
+            }
+        )
+    }
+
+    /// Throws unless `tool` can still make `change`, and the event is still what the person was shown.
+    private func recheck(
+        _ change: CalendarChange,
+        toEventWithIdentifier identifier: String,
+        movingTo target: EKCalendar? = nil,
+        by tool: String
+    ) throws {
+        let store = try storeForRecheck(by: tool)
+        // `event(withIdentifier:)` always returns the first occurrence of a recurring event.
+        let event =
+            change.original?.isRecurring == true
+            ? change.original?.start.flatMap {
+                occurrence(in: store, ofEventWithIdentifier: identifier, startingAt: $0)
+            }
+            : eventPossiblyDetached(identifier, in: store)?.event
+        try change.requireUnchanged(
+            in: event.map { self.change(to: $0, ofEventWithIdentifier: identifier, span: change.span, in: store) }
+        )
+        guard let event else { return }
+        try requireWrite(event)
+        if let target {
+            let target = store.calendar(withIdentifier: target.calendarIdentifier)
+            try calendarSelectionStore.selection.requireWrite(
+                target,
+                editable: target?.allowsContentModifications == true,
+                owned: createdEvents.contains(key(for: event))
+            )
+        }
+    }
+
+    /// Makes an event store that holds nothing from before the person was asked,
+    /// after checking that `tool` may still make changes.
+    private func storeForRecheck(by tool: String) throws -> EKEventStore {
+        guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+        return EKEventStore()
     }
 
     /// Resolves an event identifier that may carry a detached-exception

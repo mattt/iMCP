@@ -246,6 +246,10 @@ a tool that sends a message or an email
 (none does yet; they arrive with their services)
 shows a window with the client's name, the recipient, and the full text,
 and sends only after you click its button.
+Calendar asks the same way before a client saves an event with an alarm that sends email,
+or updates or deletes an event that involves other people
+or all future events of a recurring event,
+because any of these can email other people.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
@@ -255,7 +259,7 @@ the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
-so each send needs its own click.
+so each one needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
 

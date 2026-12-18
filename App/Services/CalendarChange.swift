@@ -1,0 +1,400 @@
+import EventKit
+import Foundation
+
+/// A change to a calendar event, as the person sees it before approving it.
+///
+/// The server of a calendar can tell the people in an event about a change to it,
+/// such as by sending them a cancellation,
+/// so a change to an event that involves other people needs the person's approval.
+/// So does saving an event with an alarm that sends email,
+/// because iMCP can't tell whose address it has.
+/// A change to all future events of a recurring event always needs it,
+/// because EventKit can't list everyone in the series.
+///
+/// The values are copied from EventKit rather than read from it,
+/// because an event's participants can't be made outside EventKit, as tests need to.
+struct CalendarChange {
+    /// The length of the longest address that email allows.
+    static let maxAddressLength = 254
+
+    /// An attendee or the organizer of an event.
+    struct Person: Hashable {
+        var name: String?
+        /// Usually a `mailto:` URL.
+        var url: URL
+        var isCurrentUser = false
+    }
+
+    struct Alarm: Hashable {
+        var emailAddress: String?
+        var soundName: String?
+        /// When it goes off, as the reminders tools describe it.
+        var trigger: Value = .null
+    }
+
+    struct Event: Equatable {
+        var title: String?
+        var start: Date?
+        var end: Date?
+        var isAllDay = false
+        var isRecurring = false
+        var calendarIdentifier: String?
+        /// The title of the calendar and, because two accounts can use the same title, its account.
+        var calendar: String?
+        var location: String?
+        var notes: String?
+        var url: URL?
+        var availability: String?
+        var people: [Person] = []
+        var alarms: [Alarm] = []
+        /// The recurrence rules, as the reminders tools describe them.
+        var recurrence: [Value] = []
+        var lastModified: Date?
+    }
+
+    /// The event before the change, or `nil` when the change creates it.
+    var original: Event?
+    /// The event after the change, or `nil` when the change deletes it.
+    var edited: Event?
+    var span: EKSpan = .thisEvent
+    /// The people found in the later occurrences that the change also reaches.
+    var laterPeople: [Person] = []
+
+    private var reachesLaterOccurrences: Bool { span == .futureEvents && original?.isRecurring == true }
+
+    /// Everyone known to be in the event before or after the change, except the person using iMCP.
+    ///
+    /// Each address counts once, because an organizer is often an attendee as well.
+    var otherPeople: [Person] {
+        var seen: Set<String> = []
+        return ((original?.people ?? []) + (edited?.people ?? []) + laterPeople)
+            .filter { !$0.isCurrentUser && seen.insert($0.address.lowercased()).inserted }
+    }
+
+    /// What to ask the person, or `nil` when iMCP knows of no one else that the change can reach.
+    func confirmationRequest(clientName: String?) -> OutboundConfirmationRequest? {
+        let people = otherPeople
+        let addresses = edited?.alarmAddresses ?? []
+        guard !people.isEmpty || reachesLaterOccurrences || !addresses.isEmpty, let event = original ?? edited else {
+            return nil
+        }
+
+        var details = [
+            Self.detail("Event", event.title, placeholder: "Untitled"),
+            Self.detail("When", event.when()),
+            Self.detail("Calendar", event.calendar),
+        ]
+        if original?.isRecurring == true {
+            details.append(
+                Self.detail(
+                    "Applies To",
+                    reachesLaterOccurrences
+                        ? "This and all future events, which may involve people who aren't listed here"
+                        : "Only this event"
+                )
+            )
+        }
+        if !people.isEmpty {
+            details.append(
+                Self.detail(
+                    "May Be Notified",
+                    people.count == 1 ? people[0].displayName : "\(people.count) people",
+                    maxLength: .max
+                )
+            )
+        }
+        if !addresses.isEmpty {
+            details.append(
+                Self.detail(
+                    "Alarms Email",
+                    addresses.count == 1 ? addresses[0] : "\(addresses.count) addresses",
+                    maxLength: .max
+                )
+            )
+        }
+        if let edited {
+            details += original.map { Self.edits(from: $0, to: edited) } ?? Self.properties(of: edited)
+        }
+        // The lists go last, because they can be long enough to push the other lines out of sight.
+        if people.count > 1 {
+            details.append(
+                Self.detail("All People", people.map(\.displayName).joined(separator: ", "), maxLength: .max)
+            )
+        }
+        if addresses.count > 1 {
+            details.append(Self.detail("All Addresses", addresses.joined(separator: ", "), maxLength: .max))
+        }
+        return OutboundConfirmationRequest(
+            action: edited == nil ? "Delete Event" : original == nil ? "Create Event" : "Update Event",
+            clientName: clientName,
+            // The whole text of each shortened line follows the lists, because it is what will be saved.
+            details: details.map(\.short) + details.compactMap(\.whole),
+            body: edited?.notes == original?.notes || edited?.notes?.isEmpty == true ? nil : edited?.notes
+        )
+    }
+
+    /// Throws unless `current`, a later look at the same event and its series, finds what this change describes.
+    func requireUnchanged(in current: CalendarChange?) throws {
+        guard let original, let current, let event = current.original,
+            original.isSame(as: event),
+            Self.haveSameElements(laterPeople, current.laterPeople)
+        else { throw CalendarChangedError() }
+    }
+
+    /// Whether the lists differ at most in their order, because EventKit doesn't promise one.
+    fileprivate static func haveSameElements<Element: Hashable>(_ first: [Element], _ second: [Element]) -> Bool {
+        first.count == second.count && Set(first) == Set(second)
+    }
+
+    /// What creating `event` sets besides its title, time, and calendar.
+    private static func properties(of event: Event) -> [Line] {
+        var properties: [Line] = []
+        if let location = event.location {
+            properties.append(detail("Location", location))
+        }
+        if let url = event.url {
+            properties.append(detail("URL", url.absoluteString))
+        }
+        let frequency = event.recurrence.first?.objectValue?["frequency"]?.stringValue
+        properties.append(detail("Repeats", frequency?.capitalized, placeholder: "No"))
+        properties.append(detail("Alarms", "\(event.alarms.count)"))
+        return properties
+    }
+
+    private static func edits(from original: Event, to edited: Event) -> [Line] {
+        var edits: [Line] = []
+        if edited.title != original.title {
+            edits.append(Self.detail("New Title", edited.title))
+        }
+        if edited.start != original.start || edited.end != original.end || edited.isAllDay != original.isAllDay {
+            edits.append(Self.detail("New Time", edited.when()))
+        }
+        if edited.calendarIdentifier != original.calendarIdentifier {
+            edits.append(Self.detail("New Calendar", edited.calendar))
+        }
+        if edited.location != original.location {
+            edits.append(Self.detail("New Location", edited.location))
+        }
+        if edited.url != original.url {
+            edits.append(Self.detail("New URL", edited.url?.absoluteString))
+        }
+        if edited.availability != original.availability {
+            edits.append(Self.detail("New Availability", edited.availability?.capitalized))
+        }
+        if !edited.hasSameAlarms(as: original) {
+            edits.append(Self.detail("New Alarms", edited.alarms.isEmpty ? nil : "\(edited.alarms.count)"))
+        }
+        // The notes go last because their text is in the box below the details.
+        if edited.notes != original.notes {
+            edits.append(Self.detail("New Notes", edited.notes?.isEmpty == false ? "Shown below" : nil))
+        }
+        return edits.isEmpty ? [Self.detail("Changes", nil)] : edits
+    }
+
+    /// A line of the request, and the whole value when the line has to be shortened.
+    private struct Line {
+        /// Short enough that text that a client or an invitation chooses can't push the other lines out of sight.
+        let short: OutboundConfirmationRequest.Detail
+        let whole: OutboundConfirmationRequest.Detail?
+    }
+
+    /// The longest value shown whole, because a longer one stops the window from responding for a while.
+    private static let maxWholeLength = 10_000
+
+    private static func detail(
+        _ label: String,
+        _ value: String?,
+        placeholder: String = "None",
+        maxLength: Int = 100
+    ) -> Line {
+        let short = OutboundConfirmationRequest.Detail(label: label, value: value ?? "", maxLength: maxLength)
+        guard !short.value.isEmpty else { return Line(short: .init(label: label, value: placeholder), whole: nil) }
+        guard maxLength < maxWholeLength else { return Line(short: short, whole: nil) }
+        let whole = OutboundConfirmationRequest.Detail(
+            label: "\(label) in Full",
+            value: value ?? "",
+            maxLength: maxWholeLength
+        )
+        return Line(short: short, whole: whole.value == short.value ? nil : whole)
+    }
+}
+
+/// An event that changed or was deleted while the person was asked about it. Nothing was done.
+struct CalendarChangedError: LocalizedError, CustomStringConvertible, Equatable {
+    var description: String {
+        "The event changed while the confirmation was open in iMCP. Nothing was done. Fetch the event and try again."
+    }
+
+    var errorDescription: String? { description }
+}
+
+/// What the search for the people in a series reads from an `EKEvent`, so that tests can use their own events.
+protocol CalendarOccurrence {
+    var eventIdentifier: String! { get }
+    var startDate: Date! { get }
+    /// When the series scheduled the occurrence, which stays the same when the occurrence is moved.
+    var occurrenceDate: Date! { get }
+    var people: [CalendarChange.Person] { get }
+}
+
+extension CalendarOccurrence {
+    /// Whether this is the event with `identifier` or an occurrence of it.
+    ///
+    /// Detached exceptions from earlier `thisEvent` edits carry `<series-id>/RID=<n>` instead of
+    /// the series identifier, so match that prefix as well.
+    func isOccurrence(ofEventWithIdentifier identifier: String) -> Bool {
+        guard let eventIdentifier else { return false }
+        return eventIdentifier == identifier || eventIdentifier.hasPrefix(identifier + "/")
+    }
+}
+
+extension EKEvent: CalendarOccurrence {
+    var people: [CalendarChange.Person] {
+        ([organizer] + (attendees ?? [])).compactMap { $0.map(CalendarChange.Person.init) }
+    }
+}
+
+extension CalendarChange {
+    /// The people to name from the occurrences after `event` that a change with `span` also reaches.
+    ///
+    /// An occurrence that was edited on its own can have people that `event` doesn't.
+    /// An empty result doesn't mean that there are none:
+    /// EventKit searches at most four years at a time,
+    /// so this misses someone who is only in an occurrence that starts later than that,
+    /// or only in one that the series scheduled after `event` but that was moved to before it.
+    static func laterPeople<Occurrence: CalendarOccurrence>(
+        after event: Occurrence,
+        ofEventWithIdentifier identifier: String,
+        span: EKSpan,
+        search: (DateInterval) -> [Occurrence]
+    ) -> [Person] {
+        // An occurrence that was moved to a later date still comes before those it was scheduled before.
+        guard span == .futureEvents,
+            let start = [event.startDate, event.occurrenceDate].compactMap({ $0 }).min(),
+            let end = Calendar.current.date(byAdding: .year, value: 4, to: start)
+        else { return [] }
+        // The identifier can be that of a detached occurrence, which would match only itself.
+        let seriesIdentifier = identifier.components(separatedBy: "/RID=")[0]
+        return search(DateInterval(start: start, end: end))
+            .filter { $0.startDate >= start && $0.isOccurrence(ofEventWithIdentifier: seriesIdentifier) }
+            .flatMap(\.people)
+    }
+}
+
+extension OutboundConfirming {
+    /// Runs `perform` after the person approves `change`,
+    /// or right away when iMCP knows of no one else that it can reach.
+    ///
+    /// `recheck` runs between the approval and `perform`.
+    /// It throws if what the person approved has changed or isn't allowed anymore.
+    func approve<T>(
+        _ change: CalendarChange,
+        recheck: () async throws -> Void,
+        then perform: () async throws -> T
+    ) async throws -> T {
+        guard let request = change.confirmationRequest(clientName: ToolCallContext.clientName) else {
+            try Task.checkCancellation()
+            return try await perform()
+        }
+        return try await approve(request) {
+            try await recheck()
+            try Task.checkCancellation()
+            return try await perform()
+        }
+    }
+}
+
+extension CalendarChange.Person {
+    init(_ participant: EKParticipant) {
+        self.init(name: participant.name, url: participant.url, isCurrentUser: participant.isCurrentUser)
+    }
+
+    /// The email address, or the whole URL when it has none.
+    var address: String {
+        let isEmail = url.scheme?.lowercased() == "mailto"
+        let path = isEmail ? URLComponents(url: url, resolvingAgainstBaseURL: false)?.path : nil
+        let address = OutboundConfirmationRequest.sanitized(path ?? "", maxLength: .max)
+        return address.isEmpty ? url.absoluteString : address
+    }
+
+    /// The name, shortened when it's long, and the address, whole unless it's longer than email allows.
+    ///
+    /// Whoever sends an invitation chooses the names in it, so a name alone doesn't say who someone is.
+    /// A name with an "@" is left out, because it repeats the address or passes for another one.
+    var displayName: String {
+        let name = OutboundConfirmationRequest.sanitized(name ?? "", maxLength: 40)
+        let address = OutboundConfirmationRequest.sanitized(address, maxLength: CalendarChange.maxAddressLength)
+        return name.isEmpty || name.contains("@") ? address : "\(name) (\(address))"
+    }
+}
+
+extension CalendarChange.Alarm {
+    init(_ alarm: EKAlarm) {
+        self.init(
+            emailAddress: alarm.emailAddress,
+            soundName: alarm.soundName,
+            trigger: RemindersService.value(for: alarm)
+        )
+    }
+}
+
+extension CalendarChange.Event {
+    init(_ event: EKEvent) {
+        self.init(
+            title: event.title,
+            start: event.startDate,
+            end: event.endDate,
+            isAllDay: event.isAllDay,
+            isRecurring: event.hasRecurrenceRules || event.isDetached,
+            calendarIdentifier: event.calendar?.calendarIdentifier,
+            calendar: event.calendar.map { "\($0.title) (\($0.source.title))" },
+            location: event.location,
+            notes: event.notes,
+            url: event.url,
+            availability: event.availability.stringValue,
+            people: event.people,
+            alarms: (event.alarms ?? []).map(CalendarChange.Alarm.init),
+            recurrence: (event.recurrenceRules ?? []).map(RemindersService.value(for:)),
+            lastModified: event.lastModifiedDate
+        )
+    }
+
+    /// Where the alarms send email, with each address once.
+    var alarmAddresses: [String] {
+        alarms
+            .map {
+                OutboundConfirmationRequest.sanitized(
+                    $0.emailAddress ?? "",
+                    maxLength: CalendarChange.maxAddressLength
+                )
+            }
+            .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+    }
+
+    fileprivate func hasSameAlarms(as other: Self) -> Bool {
+        CalendarChange.haveSameElements(alarms, other.alarms)
+    }
+
+    fileprivate func isSame(as other: Self) -> Bool {
+        guard CalendarChange.haveSameElements(people, other.people), hasSameAlarms(as: other) else { return false }
+        var other = other
+        other.people = people
+        other.alarms = alarms
+        return self == other
+    }
+
+    /// When the event takes place, or `nil` if its dates are missing or out of order.
+    func when(locale: Locale = .current, calendar: Calendar = .current) -> String? {
+        guard let start, let end, start <= end else { return nil }
+        let dates = (start ..< end).formatted(
+            Date.IntervalFormatStyle(
+                date: .abbreviated,
+                time: isAllDay ? .omitted : .shortened,
+                locale: locale,
+                calendar: calendar,
+                timeZone: calendar.timeZone
+            )
+        )
+        return isAllDay ? "\(dates), all day" : dates
+    }
+}
