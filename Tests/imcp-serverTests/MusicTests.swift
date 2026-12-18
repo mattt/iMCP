@@ -478,8 +478,11 @@ final class MusicTests: XCTestCase {
         private var _posted: [String] = []
         private var _writesEnabled = true
 
-        /// Catalog entries by type and ID; a type that's missing fails its lookup.
+        /// Catalog entries by type and ID.
+        /// A type that's missing here and from `lookupFailures` has every requested ID, with no title.
         var catalog: [MusicService.LibraryAddType: [String: MusicService.CatalogLookupEntry]] = [:]
+        /// The error of each type whose lookup fails.
+        var lookupFailures: [MusicService.LibraryAddType: any Error] = [:]
         /// The outcome of adding each ID; an ID that's missing answers 202.
         var outcomes: [String: Result<Int, any Error>] = [:]
         /// Runs after each add request, with the ID it sent.
@@ -494,7 +497,21 @@ final class MusicTests: XCTestCase {
 
         var client: MusicService.LibraryAddClient {
             MusicService.LibraryAddClient(
-                lookUp: { _ in self.catalog },
+                lookUp: { items in
+                    var lookups: [MusicService.LibraryAddType: MusicService.CatalogLookup] = [:]
+                    for item in items {
+                        if let error = self.lookupFailures[item.type] {
+                            lookups[item.type] = .failure(error)
+                        } else if let entries = self.catalog[item.type] {
+                            lookups[item.type] = .success(entries)
+                        } else {
+                            var entries = (try? lookups[item.type]?.get()) ?? [:]
+                            entries[item.id] = .init(title: nil, artistName: nil, isInLibrary: false)
+                            lookups[item.type] = .success(entries)
+                        }
+                    }
+                    return lookups
+                },
                 add: { item in
                     self.lock.withLock { self._posted.append(item.id) }
                     defer { self.afterAdd?(item.id) }
@@ -532,12 +549,30 @@ final class MusicTests: XCTestCase {
         XCTAssertEqual(library.posted, ["2", "4"])
     }
 
-    func testItemsWhoseLookupFailedAreStillSent() async throws {
+    func testItemsWhoseLookupFailedAreNotSent() async throws {
         let library = FakeLibrary()
-        let results = try await addBatch([entry("1", "song")], to: library)
-        XCTAssertEqual(results.map(\.status), [.added])
-        XCTAssertNil(results[0].title)
+        library.catalog = [.album: ["1": album("New")]]
+        library.lookupFailures = [.song: URLError(.timedOut)]
+
+        let results = try await addBatch([entry("2", "song"), entry("1", "album"), entry("3", "song")], to: library)
+
         XCTAssertEqual(library.posted, ["1"])
+        XCTAssertEqual(results.map(\.status), [.failed, .added, .failed])
+        let message = try XCTUnwrap(results[0].error)
+        XCTAssertTrue(message.contains("lookup failed"), message)
+        XCTAssertTrue(message.contains(URLError(.timedOut).localizedDescription), message)
+        XCTAssertTrue(message.contains("Nothing was added"), message)
+    }
+
+    func testItemsWhoseLookupFailedAreNotSentAfterAStop() async throws {
+        let library = FakeLibrary()
+        library.lookupFailures = [.song: URLError(.timedOut)]
+        library.writesEnabled = false
+
+        let results = try await addBatch([entry("1", "song")], to: library)
+
+        XCTAssertEqual(library.posted, [])
+        XCTAssertEqual(results.map(\.status), [.notSent])
     }
 
     func testTurningWritesOffStopsTheRemainingAdds() async throws {

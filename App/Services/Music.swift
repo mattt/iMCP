@@ -210,7 +210,8 @@ final class MusicService: Service {
                 Returns one result for each item, in order, with status added, alreadyInLibrary, failed, unconfirmed, or notSent, \
                 and the item's title and artist when Apple Music returns them. \
                 added means Apple Music accepted the request; the item can take a moment to appear in the library. \
-                failed means Apple Music refused the item or the request was never sent, so nothing was added. \
+                failed means Apple Music refused the item or the request was never sent, \
+                such as when the item couldn't be looked up in the catalog, so nothing was added. \
                 unconfirmed means the outcome is unknown, such as after a timeout or a server error, \
                 so the item may or may not have been added; calling again is safe. \
                 notSent means the call stopped before sending the item, \
@@ -1112,8 +1113,8 @@ struct MusicLibraryAddResult: Encodable, Equatable {
         case added
         /// The item was in the library before the call, so nothing changed.
         case alreadyInLibrary
-        /// The item wasn't added, because Apple Music refused it or the request was never sent;
-        /// `error` says why.
+        /// The item wasn't added, because Apple Music refused it or the request was never sent,
+        /// such as when the catalog lookup that checks the item failed; `error` says why.
         case failed
         /// The outcome is unknown, such as after a timeout, a lost connection,
         /// or a 5xx server error that can come after Apple Music accepted the item,
@@ -1274,7 +1275,7 @@ extension MusicService {
     }
 
     /// What a catalog lookup says about one item.
-    struct CatalogLookupEntry: Equatable {
+    struct CatalogLookupEntry: Equatable, Sendable {
         var title: String?
         var artistName: String?
         var isInLibrary: Bool
@@ -1460,13 +1461,16 @@ extension MusicService {
     /// so that tests can run a whole batch without MusicKit.
     struct LibraryAddClient: Sendable {
         /// Reads each type's items from the catalog with their relationship to the library.
-        /// A type whose request fails is missing from the result.
-        var lookUp: @Sendable ([LibraryAddItem]) async -> [LibraryAddType: [String: CatalogLookupEntry]]
+        /// The result has the entries or the error for each type of the items.
+        var lookUp: @Sendable ([LibraryAddItem]) async -> [LibraryAddType: CatalogLookup]
         /// Sends the request that adds one item, and returns the response's HTTP status.
         var add: @Sendable (LibraryAddItem) async throws -> Int
         /// Whether Music's "Allow tools that make changes" setting is on.
         var areWritesEnabled: @Sendable () -> Bool
     }
+
+    /// The result of the catalog lookup for one type: the entries by catalog ID, or the error.
+    typealias CatalogLookup = Result<[String: CatalogLookupEntry], any Error>
 
     /// The client that uses MusicKit and the person's settings.
     private var libraryAddClient: LibraryAddClient {
@@ -1479,34 +1483,41 @@ extension MusicService {
 
     /// Reads each type's items from the catalog with their relationship to the library.
     ///
-    /// A type whose request fails is missing from the result,
-    /// and its items are added without a title or a check for the library.
+    /// A type whose request fails has the request's error,
+    /// and ``addToLibrary(_:using:)`` doesn't send its items,
+    /// because only the lookup can show that an ID exists.
+    /// When the storefront can't be read, every type has that error.
     private static func lookUpCatalogItems(
         _ items: [LibraryAddItem]
-    ) async -> [LibraryAddType: [String: CatalogLookupEntry]] {
+    ) async -> [LibraryAddType: CatalogLookup] {
+        var idsByType: [LibraryAddType: [String]] = [:]
+        for item in items where idsByType[item.type]?.contains(item.id) != true {
+            idsByType[item.type, default: []].append(item.id)
+        }
+
         let storefront: String
         do {
             storefront = try await MusicDataRequest.currentCountryCode
         } catch {
             log.error("Couldn't read the Apple Music storefront: \(error.localizedDescription)")
-            return [:]
+            return idsByType.mapValues { _ in .failure(error) }
         }
 
-        var lookups: [LibraryAddType: [String: CatalogLookupEntry]] = [:]
-        for type in LibraryAddType.allCases {
-            var ids: [String] = []
-            for item in items where item.type == type && !ids.contains(item.id) {
-                ids.append(item.id)
-            }
-            guard !ids.isEmpty,
-                let url = catalogLookupURL(storefront: storefront, type: type, ids: ids)
-            else { continue }
-
+        var lookups: [LibraryAddType: CatalogLookup] = [:]
+        for (type, ids) in idsByType {
             do {
+                guard let url = catalogLookupURL(storefront: storefront, type: type, ids: ids) else {
+                    throw NSError(
+                        domain: "MusicServiceError",
+                        code: 19,
+                        userInfo: [NSLocalizedDescriptionKey: "The catalog IDs can't be put in a request."]
+                    )
+                }
                 let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-                lookups[type] = try catalogLookupEntries(from: response.data)
+                lookups[type] = .success(try catalogLookupEntries(from: response.data))
             } catch {
                 log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
+                lookups[type] = .failure(error)
             }
         }
         return lookups
@@ -1533,6 +1544,9 @@ extension MusicService {
     /// so that one failure doesn't stop or hide the others.
     ///
     /// Items already in the library are skipped.
+    /// An item whose catalog lookup failed isn't sent, and its result is `failed`:
+    /// the add endpoint answers 202 even for an ID that it ignores,
+    /// so only the lookup can show that the item exists and can be added.
     /// Right before each add request, the call stops if it was cancelled
     /// or if "Allow tools that make changes" was turned off,
     /// and the items it hasn't sent are reported as `notSent`.
@@ -1567,12 +1581,13 @@ extension MusicService {
     /// Adds one item, or reports why it wasn't sent, for ``addToLibrary(_:using:)``.
     private static func addToLibrary(
         _ item: LibraryAddItem,
-        lookups: [LibraryAddType: [String: CatalogLookupEntry]],
+        lookups: [LibraryAddType: CatalogLookup],
         stopReason: inout String?,
         using client: LibraryAddClient
     ) async -> MusicLibraryAddResult {
         var result = MusicLibraryAddResult(id: item.id, type: item.type.rawValue, status: .failed)
-        if let entries = lookups[item.type] {
+        switch lookups[item.type] {
+        case .success(let entries):
             guard let entry = entries[item.id] else {
                 result.error =
                     "No \(item.type.noun) has this ID in the Apple Music catalog for this account's country or region. Nothing was added."
@@ -1584,20 +1599,22 @@ extension MusicService {
                 result.status = .alreadyInLibrary
                 return result
             }
+        case .failure(let error):
+            if let stopReason = checkForStop(&stopReason, using: client) {
+                result.status = .notSent
+                result.error = stopReason
+            } else {
+                result.error =
+                    "Not sent, because the Apple Music catalog lookup failed, so the item couldn't be checked: \(error.localizedDescription) Nothing was added; calling again is safe."
+            }
+            return result
+        case nil:
+            result.error =
+                "Not sent, because the Apple Music catalog lookup returned nothing for this item. Nothing was added."
+            return result
         }
 
-        if stopReason == nil {
-            do {
-                try Task.checkCancellation()
-                if !client.areWritesEnabled() {
-                    stopReason =
-                        "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
-                }
-            } catch {
-                stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
-            }
-        }
-        if let stopReason {
+        if let stopReason = checkForStop(&stopReason, using: client) {
             result.status = .notSent
             result.error = stopReason
             return result
@@ -1611,5 +1628,23 @@ extension MusicService {
             (result.status, result.error) = libraryAddOutcome(error: error)
         }
         return result
+    }
+
+    /// Records why the call stops, if it was cancelled
+    /// or "Allow tools that make changes" was turned off,
+    /// and returns the reason for every item after that.
+    private static func checkForStop(_ stopReason: inout String?, using client: LibraryAddClient) -> String? {
+        if stopReason == nil {
+            do {
+                try Task.checkCancellation()
+                if !client.areWritesEnabled() {
+                    stopReason =
+                        "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
+                }
+            } catch {
+                stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
+            }
+        }
+        return stopReason
     }
 }
