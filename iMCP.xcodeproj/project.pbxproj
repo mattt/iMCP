@@ -108,6 +108,7 @@
 		D2E000000000000000000021 /* ../../App/Services/NotesInline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */; };
 		B13600000000000000000011 /* ServiceWritesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000010 /* ServiceWritesTests.swift */; };
 		B13600000000000000000021 /* ../../Shared/Models/ServiceWrites.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */; };
+		CA7C0F000000000000000011 /* ../../App/Services/CaptureConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */; };
 		B13700000000000000000031 /* ClaudeDesktopSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */; };
 		B13700000000000000000041 /* ../../App/Integrations/ClaudeDesktopSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */; };
 		B13600000000000000000031 /* OutboundConfirmationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000030 /* OutboundConfirmationTests.swift */; };
@@ -247,6 +248,7 @@
 		D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesInline.swift; sourceTree = "<group>"; };
 		B13600000000000000000010 /* ServiceWritesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceWritesTests.swift; sourceTree = "<group>"; };
 		B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/ServiceWrites.swift; sourceTree = "<group>"; };
+		CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/CaptureConfirmation.swift; sourceTree = "<group>"; };
 		B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeDesktopSettingsTests.swift; sourceTree = "<group>"; };
 		B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Integrations/ClaudeDesktopSettings.swift; sourceTree = "<group>"; };
 		B13600000000000000000030 /* OutboundConfirmationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundConfirmationTests.swift; sourceTree = "<group>"; };
@@ -410,6 +412,7 @@
 				A40000000000000000000019 /* ../../App/Services/HomeHelperLocator.swift */,
 				B13600000000000000000010 /* ServiceWritesTests.swift */,
 				B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */,
+				CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */,
 				B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */,
 				B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */,
 				B13600000000000000000030 /* OutboundConfirmationTests.swift */,
@@ -809,6 +812,7 @@
 				A40000000000000000000029 /* ../../App/Services/HomeHelperLocator.swift in Sources */,
 				B13600000000000000000011 /* ServiceWritesTests.swift in Sources */,
 				B13600000000000000000021 /* ../../Shared/Models/ServiceWrites.swift in Sources */,
+				CA7C0F000000000000000011 /* ../../App/Services/CaptureConfirmation.swift in Sources */,
 				B13700000000000000000031 /* ClaudeDesktopSettingsTests.swift in Sources */,
 				B13700000000000000000041 /* ../../App/Integrations/ClaudeDesktopSettings.swift in Sources */,
 				B13600000000000000000031 /* OutboundConfirmationTests.swift in Sources */,
