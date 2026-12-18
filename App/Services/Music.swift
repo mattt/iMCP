@@ -109,7 +109,7 @@ final class MusicService: Service {
         Tool(
             name: "music_catalog_search",
             description:
-                "Search the Apple Music catalog. To add a song, album, playlist, or music video to the user's library, pass its id and type to music_library_add.",
+                "Search the Apple Music catalog. To add a song, album, playlist, or music video to the user's library, pass its id and type to music_library_add, if that tool is available.",
             inputSchema: .object(
                 properties: [
                     "term": .string(description: "Search term"),
@@ -210,7 +210,8 @@ final class MusicService: Service {
                 Returns one result for each item, in order, with status added, alreadyInLibrary, failed, unconfirmed, or notSent, \
                 and the item's title and artist when Apple Music returns them. \
                 added means Apple Music accepted the request; the item can take a moment to appear in the library. \
-                failed means Apple Music refused the item or the request was never sent, so nothing was added. \
+                failed means Apple Music refused the item or the request was never sent, \
+                such as when the item couldn't be looked up in the catalog, so nothing was added. \
                 unconfirmed means the outcome is unknown, such as after a timeout or a server error, \
                 so the item may or may not have been added; calling again is safe. \
                 notSent means the call stopped before sending the item, \
@@ -226,7 +227,10 @@ final class MusicService: Service {
                         items: .object(
                             properties: [
                                 "id": .string(
-                                    description: "The item's catalog ID, from music_catalog_search"
+                                    description:
+                                        "The item's catalog ID, from music_catalog_search, of at most \(maximumCatalogIDLength) characters",
+                                    minLength: 1,
+                                    maxLength: maximumCatalogIDLength
                                 ),
                                 "type": .string(
                                     description: "The item's type, from music_catalog_search",
@@ -254,6 +258,8 @@ final class MusicService: Service {
             // `Service.call` refuses the call first; this keeps the tool safe where it is called directly.
             guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "music_library_add") }
             let requests = try Self.libraryAddRequests(from: arguments["items"])
+            // The errors for the entries say more than an authorization or account error would.
+            if let results = Self.resultsWithoutValidItems(requests) { return results }
             try await self.authorizeCatalogAccess()
             try await self.requireLibraryAddAccount()
             return await Self.addToLibrary(requests, using: self.libraryAddClient)
@@ -1105,18 +1111,22 @@ extension MusicService {
 /// The most items that `music_library_add` takes in one call.
 private let maximumLibraryAddItems = 50
 
+/// The longest catalog ID that `music_library_add` accepts.
+private let maximumCatalogIDLength = 100
+
 /// The result of adding one catalog item with `music_library_add`.
-struct MusicLibraryAddResult: Encodable, Equatable {
-    enum Status: String, Encodable {
+struct MusicLibraryAddResult: Encodable, Equatable, Sendable {
+    enum Status: String, Encodable, Sendable {
         /// Apple Music accepted the request to add the item with a 2xx status, such as 202.
         case added
         /// The item was in the library before the call, so nothing changed.
         case alreadyInLibrary
-        /// The item wasn't added, because Apple Music refused it or the request was never sent;
-        /// `error` says why.
+        /// The item wasn't added, because Apple Music refused it or the request was never sent,
+        /// such as when the catalog lookup that checks the item failed; `error` says why.
         case failed
         /// The outcome is unknown, such as after a timeout, a lost connection,
-        /// or a 5xx server error that can come after Apple Music accepted the item,
+        /// a 5xx server error that can come after Apple Music accepted the item,
+        /// or a 303 See Other that can point to the result of a completed request,
         /// so Apple Music may or may not have added it; `error` says what happened.
         /// Adding an item twice changes nothing, so sending it again is safe.
         case unconfirmed
@@ -1172,7 +1182,7 @@ extension MusicService {
 
     /// One entry of the `items` argument of `music_library_add`:
     /// an item to add, or the result for an entry that can't be added.
-    enum LibraryAddRequest: Equatable {
+    enum LibraryAddRequest: Equatable, Sendable {
         case item(LibraryAddItem)
         case invalid(MusicLibraryAddResult)
 
@@ -1213,7 +1223,14 @@ extension MusicService {
         let rawType = object?["type"]?.stringValue ?? ""
 
         func invalid(_ message: String) -> LibraryAddRequest {
-            .invalid(MusicLibraryAddResult(id: rawID, type: rawType, status: .failed, error: message))
+            .invalid(
+                MusicLibraryAddResult(
+                    id: shortened(rawID),
+                    type: shortened(rawType),
+                    status: .failed,
+                    error: message
+                )
+            )
         }
 
         guard isCatalogID(rawID) else {
@@ -1228,12 +1245,32 @@ extension MusicService {
         return .item(LibraryAddItem(id: rawID, type: type))
     }
 
+    /// The results of a call in which no entry can be added, or `nil` when one can.
+    ///
+    /// The tool returns these before it checks authorization and the account,
+    /// so that the error for each entry isn't replaced by one error for the call.
+    static func resultsWithoutValidItems(_ requests: [LibraryAddRequest]) -> [MusicLibraryAddResult]? {
+        var results: [MusicLibraryAddResult] = []
+        for request in requests {
+            guard case .invalid(let result) = request else { return nil }
+            results.append(result)
+        }
+        return results
+    }
+
+    /// A client's value, cut to the length of the longest catalog ID,
+    /// so that a result doesn't repeat a long invalid value in full.
+    static func shortened(_ value: String) -> String {
+        guard value.count > maximumCatalogIDLength else { return value }
+        return value.prefix(maximumCatalogIDLength) + "…"
+    }
+
     /// Whether a string can be an Apple Music catalog ID,
     /// such as `1616728060` for an album or `pl.f4d106fed2bd41149aaacabb233eb5eb` for a playlist.
     ///
     /// Accepting only these characters keeps the ID safe to put in a URL.
     static func isCatalogID(_ id: String) -> Bool {
-        guard (1 ... 100).contains(id.count) else { return false }
+        guard (1 ... maximumCatalogIDLength).contains(id.count) else { return false }
         return id.unicodeScalars.allSatisfy { scalar in
             scalar.isASCII
                 && (CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" || scalar == "_")
@@ -1274,7 +1311,7 @@ extension MusicService {
     }
 
     /// What a catalog lookup says about one item.
-    struct CatalogLookupEntry: Equatable {
+    struct CatalogLookupEntry: Equatable, Sendable {
         var title: String?
         var artistName: String?
         var isInLibrary: Bool
@@ -1362,7 +1399,9 @@ extension MusicService {
     ///
     /// - A 2xx status, such as 202, is `added`.
     /// - A 4xx status, such as 403, is a refusal, so it's `failed`.
-    /// - A 3xx status is `failed` too: a redirect asks the client to send the request elsewhere,
+    /// - A 303 See Other status is `unconfirmed`,
+    ///   because it can point to the result of a `POST` that the server completed.
+    /// - Any other 3xx status is `failed`: a redirect asks the client to send the request elsewhere,
     ///   so the server didn't act on it,
     ///   and URLSession follows the redirects that it can before MusicKit sees the response.
     /// - A 5xx status, such as 500, 502, 503, or 504, is `unconfirmed`,
@@ -1386,6 +1425,11 @@ extension MusicService {
             return (.added, nil)
         case 400 ..< 500:
             return (.failed, "Apple Music refused to add the item (\(answer)). Nothing was added.")
+        case 303:
+            return (
+                .unconfirmed,
+                "Couldn't confirm that this item was added: Apple Music answered \(answer), which can point to the result of a completed request. It may or may not be in the library; calling again is safe."
+            )
         case 300 ..< 400:
             return (
                 .failed,
@@ -1460,53 +1504,69 @@ extension MusicService {
     /// so that tests can run a whole batch without MusicKit.
     struct LibraryAddClient: Sendable {
         /// Reads each type's items from the catalog with their relationship to the library.
-        /// A type whose request fails is missing from the result.
-        var lookUp: @Sendable ([LibraryAddItem]) async -> [LibraryAddType: [String: CatalogLookupEntry]]
+        /// The result has the entries or the error for each type of the items.
+        var lookUp: @Sendable ([LibraryAddItem]) async -> [LibraryAddType: CatalogLookup]
         /// Sends the request that adds one item, and returns the response's HTTP status.
         var add: @Sendable (LibraryAddItem) async throws -> Int
         /// Whether Music's "Allow tools that make changes" setting is on.
         var areWritesEnabled: @Sendable () -> Bool
+        /// The queue that runs calls one at a time.
+        var queue: LibraryAddQueue
     }
+
+    /// The queue for the calls of `music_library_add` that use MusicKit.
+    private static let libraryAddQueue = LibraryAddQueue()
+
+    /// The result of the catalog lookup for one type: the entries by catalog ID, or the error.
+    typealias CatalogLookup = Result<[String: CatalogLookupEntry], any Error>
 
     /// The client that uses MusicKit and the person's settings.
     private var libraryAddClient: LibraryAddClient {
         LibraryAddClient(
             lookUp: { items in await Self.lookUpCatalogItems(items) },
             add: { item in try await Self.sendLibraryAdd(item) },
-            areWritesEnabled: { self.areWritesEnabled() }
+            areWritesEnabled: { self.areWritesEnabled() },
+            queue: Self.libraryAddQueue
         )
     }
 
     /// Reads each type's items from the catalog with their relationship to the library.
     ///
-    /// A type whose request fails is missing from the result,
-    /// and its items are added without a title or a check for the library.
+    /// A type whose request fails has the request's error,
+    /// and ``addToLibrary(_:using:)`` doesn't send its items,
+    /// because only the lookup can show that an ID exists.
+    /// When the storefront can't be read, every type has that error.
     private static func lookUpCatalogItems(
         _ items: [LibraryAddItem]
-    ) async -> [LibraryAddType: [String: CatalogLookupEntry]] {
+    ) async -> [LibraryAddType: CatalogLookup] {
+        var idsByType: [LibraryAddType: [String]] = [:]
+        for item in items where idsByType[item.type]?.contains(item.id) != true {
+            idsByType[item.type, default: []].append(item.id)
+        }
+
         let storefront: String
         do {
             storefront = try await MusicDataRequest.currentCountryCode
         } catch {
             log.error("Couldn't read the Apple Music storefront: \(error.localizedDescription)")
-            return [:]
+            return idsByType.mapValues { _ in .failure(error) }
         }
 
-        var lookups: [LibraryAddType: [String: CatalogLookupEntry]] = [:]
-        for type in LibraryAddType.allCases {
-            var ids: [String] = []
-            for item in items where item.type == type && !ids.contains(item.id) {
-                ids.append(item.id)
-            }
-            guard !ids.isEmpty,
-                let url = catalogLookupURL(storefront: storefront, type: type, ids: ids)
-            else { continue }
-
+        var lookups: [LibraryAddType: CatalogLookup] = [:]
+        for (type, ids) in idsByType {
             do {
+                guard let url = catalogLookupURL(storefront: storefront, type: type, ids: ids) else {
+                    throw NSError(
+                        domain: "MusicServiceError",
+                        code: 19,
+                        userInfo: [NSLocalizedDescriptionKey: "The catalog IDs can't be put in a request."]
+                    )
+                }
                 let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-                lookups[type] = try catalogLookupEntries(from: response.data)
+                lookups[type] = .success(try catalogLookupEntries(from: response.data))
             } catch {
                 log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
+                lookups[type] = .failure(error)
             }
         }
         return lookups
@@ -1533,13 +1593,50 @@ extension MusicService {
     /// so that one failure doesn't stop or hide the others.
     ///
     /// Items already in the library are skipped.
+    /// An item whose catalog lookup failed isn't sent, and its result is `failed`:
+    /// the add endpoint answers 202 even for an ID that it ignores,
+    /// so only the lookup can show that the item exists and can be added.
     /// Right before each add request, the call stops if it was cancelled
     /// or if "Allow tools that make changes" was turned off,
     /// and the items it hasn't sent are reported as `notSent`.
     /// The results are in the order of `requests`, one for each.
     /// An item that repeats an earlier one is sent at most once,
     /// and its result is the earlier one's.
+    ///
+    /// Calls run one at a time, in the order they arrive,
+    /// so that a call looks up its items only after the call before it has sent its adds.
+    /// Without this, two calls with the same item could both find it missing
+    /// and both send it.
+    /// A call that is cancelled while it waits leaves the queue at once
+    /// and reports its items as `notSent`.
+    /// A call that waits while "Allow tools that make changes" is turned off
+    /// stops at its first add, as a running call does.
     static func addToLibrary(
+        _ requests: [LibraryAddRequest],
+        using client: LibraryAddClient
+    ) async -> [MusicLibraryAddResult] {
+        do {
+            return try await client.queue.run { await addToLibraryInTurn(requests, using: client) }
+        } catch {
+            return requests.map { request in
+                switch request {
+                case .invalid(let result):
+                    return result
+                case .item(let item):
+                    return MusicLibraryAddResult(
+                        id: item.id,
+                        type: item.type.rawValue,
+                        status: .notSent,
+                        error:
+                            "Not sent, because the call was cancelled while it waited for another call to add items. Nothing was added."
+                    )
+                }
+            }
+        }
+    }
+
+    /// Adds catalog items once the call's turn in the queue comes, for ``addToLibrary(_:using:)``.
+    private static func addToLibraryInTurn(
         _ requests: [LibraryAddRequest],
         using client: LibraryAddClient
     ) async -> [MusicLibraryAddResult] {
@@ -1567,12 +1664,13 @@ extension MusicService {
     /// Adds one item, or reports why it wasn't sent, for ``addToLibrary(_:using:)``.
     private static func addToLibrary(
         _ item: LibraryAddItem,
-        lookups: [LibraryAddType: [String: CatalogLookupEntry]],
+        lookups: [LibraryAddType: CatalogLookup],
         stopReason: inout String?,
         using client: LibraryAddClient
     ) async -> MusicLibraryAddResult {
         var result = MusicLibraryAddResult(id: item.id, type: item.type.rawValue, status: .failed)
-        if let entries = lookups[item.type] {
+        switch lookups[item.type] {
+        case .success(let entries):
             guard let entry = entries[item.id] else {
                 result.error =
                     "No \(item.type.noun) has this ID in the Apple Music catalog for this account's country or region. Nothing was added."
@@ -1584,20 +1682,22 @@ extension MusicService {
                 result.status = .alreadyInLibrary
                 return result
             }
+        case .failure(let error):
+            if let stopReason = checkForStop(&stopReason, using: client) {
+                result.status = .notSent
+                result.error = stopReason
+            } else {
+                result.error =
+                    "Not sent, because the Apple Music catalog lookup failed, so the item couldn't be checked: \(error.localizedDescription) Nothing was added; calling again is safe."
+            }
+            return result
+        case nil:
+            result.error =
+                "Not sent, because the Apple Music catalog lookup returned nothing for this item. Nothing was added."
+            return result
         }
 
-        if stopReason == nil {
-            do {
-                try Task.checkCancellation()
-                if !client.areWritesEnabled() {
-                    stopReason =
-                        "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
-                }
-            } catch {
-                stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
-            }
-        }
-        if let stopReason {
+        if let stopReason = checkForStop(&stopReason, using: client) {
             result.status = .notSent
             result.error = stopReason
             return result
@@ -1611,5 +1711,86 @@ extension MusicService {
             (result.status, result.error) = libraryAddOutcome(error: error)
         }
         return result
+    }
+
+    /// Records why the call stops, if it was cancelled
+    /// or "Allow tools that make changes" was turned off,
+    /// and returns the reason for every item after that.
+    private static func checkForStop(_ stopReason: inout String?, using client: LibraryAddClient) -> String? {
+        if stopReason == nil {
+            do {
+                try Task.checkCancellation()
+                if !client.areWritesEnabled() {
+                    stopReason =
+                        "Not sent, because \"Allow tools that make changes\" was turned off for Music during the call. Nothing was added."
+                }
+            } catch {
+                stopReason = "Not sent, because the call was cancelled before this item. Nothing was added."
+            }
+        }
+        return stopReason
+    }
+}
+
+/// Runs operations one at a time, in the order they arrive.
+///
+/// `music_library_add` uses it so that two calls don't look up and add the same item at the same time.
+/// A waiting operation can't wait longer than the operations ahead of it,
+/// and it leaves the queue at once when its task is cancelled.
+actor LibraryAddQueue {
+    private var isRunning = false
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    /// The number of operations that wait for their turn.
+    var waitingCount: Int { waiters.count }
+
+    /// Runs `operation` after the operations that came before it.
+    ///
+    /// A task that is cancelled while it waits usually leaves the queue at once.
+    /// The cancellation handler removes the waiter in a separate task, though,
+    /// so the turn can reach the waiter first.
+    /// The task then checks for cancellation before `operation` starts,
+    /// and gives the turn to the next waiter without running `operation`.
+    ///
+    /// - Throws: `CancellationError` when the task is cancelled before the operation starts.
+    func run<T: Sendable>(_ operation: @Sendable () async -> T) async throws -> T {
+        try await waitForTurn()
+        defer { endTurn() }
+        try Task.checkCancellation()
+        return await operation()
+    }
+
+    private func waitForTurn() async throws {
+        try Task.checkCancellation()
+        guard isRunning else {
+            isRunning = true
+            return
+        }
+
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    /// Gives the turn to the next waiting operation, if any.
+    private func endTurn() {
+        if waiters.isEmpty {
+            isRunning = false
+        } else {
+            waiters.removeFirst().continuation.resume()
+        }
+    }
+
+    /// Removes a cancelled operation that still waits.
+    /// An operation that already has its turn keeps it;
+    /// `music_library_add` checks for cancellation before each add.
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }
