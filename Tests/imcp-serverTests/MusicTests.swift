@@ -441,6 +441,10 @@ final class MusicTests: XCTestCase {
         let redirect = MusicService.libraryAddOutcome(httpStatus: 301)
         XCTAssertEqual(redirect.0, .failed)
         XCTAssertTrue(redirect.error?.contains("HTTP 301") == true, redirect.error ?? "")
+        XCTAssertTrue(redirect.error?.contains("Nothing was added") == true, redirect.error ?? "")
+        for status in [300, 302, 304, 307, 308] {
+            XCTAssertEqual(MusicService.libraryAddOutcome(httpStatus: status).0, .failed, "\(status)")
+        }
 
         XCTAssertEqual(MusicService.libraryAddOutcome(httpStatus: 102).0, .unconfirmed)
         XCTAssertEqual(MusicService.libraryAddOutcome(httpStatus: 202).0, .added)
@@ -687,6 +691,23 @@ final class MusicTests: XCTestCase {
         XCTAssertNil(results[0].error)
         XCTAssertTrue(results[2].error?.contains("HTTP 403") == true, results[2].error ?? "")
         XCTAssertTrue(results[3].error?.contains("HTTP 301") == true, results[3].error ?? "")
+    }
+
+    /// A 303 See Other can point to the result of a `POST` that Apple Music completed.
+    func testASeeOtherAnswerIsUnconfirmedUnlikeOtherRedirects() async throws {
+        let library = FakeLibrary()
+        library.outcomes = ["1": .success(303), "2": .success(301)]
+
+        let results = try await addBatch([entry("1", "album"), entry("2", "album")], to: library)
+
+        XCTAssertEqual(library.posted, ["1", "2"])
+        XCTAssertEqual(results.map(\.status), [.unconfirmed, .failed])
+        let seeOther = try XCTUnwrap(results[0].error)
+        XCTAssertTrue(seeOther.contains("HTTP 303"), seeOther)
+        XCTAssertFalse(seeOther.contains("Nothing was added"), seeOther)
+        let movedPermanently = try XCTUnwrap(results[1].error)
+        XCTAssertTrue(movedPermanently.contains("HTTP 301"), movedPermanently)
+        XCTAssertTrue(movedPermanently.contains("Nothing was added"), movedPermanently)
     }
 
     func testAGatewayTimeoutIsUnconfirmedAndAffectsOnlyItsItem() async throws {

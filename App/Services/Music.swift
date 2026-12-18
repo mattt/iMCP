@@ -1117,7 +1117,8 @@ struct MusicLibraryAddResult: Encodable, Equatable, Sendable {
         /// such as when the catalog lookup that checks the item failed; `error` says why.
         case failed
         /// The outcome is unknown, such as after a timeout, a lost connection,
-        /// or a 5xx server error that can come after Apple Music accepted the item,
+        /// a 5xx server error that can come after Apple Music accepted the item,
+        /// or a 303 See Other that can point to the result of a completed request,
         /// so Apple Music may or may not have added it; `error` says what happened.
         /// Adding an item twice changes nothing, so sending it again is safe.
         case unconfirmed
@@ -1363,7 +1364,9 @@ extension MusicService {
     ///
     /// - A 2xx status, such as 202, is `added`.
     /// - A 4xx status, such as 403, is a refusal, so it's `failed`.
-    /// - A 3xx status is `failed` too: a redirect asks the client to send the request elsewhere,
+    /// - A 303 See Other status is `unconfirmed`,
+    ///   because it can point to the result of a `POST` that the server completed.
+    /// - Any other 3xx status is `failed`: a redirect asks the client to send the request elsewhere,
     ///   so the server didn't act on it,
     ///   and URLSession follows the redirects that it can before MusicKit sees the response.
     /// - A 5xx status, such as 500, 502, 503, or 504, is `unconfirmed`,
@@ -1387,6 +1390,11 @@ extension MusicService {
             return (.added, nil)
         case 400 ..< 500:
             return (.failed, "Apple Music refused to add the item (\(answer)). Nothing was added.")
+        case 303:
+            return (
+                .unconfirmed,
+                "Couldn't confirm that this item was added: Apple Music answered \(answer), which can point to the result of a completed request. It may or may not be in the library; calling again is safe."
+            )
         case 300 ..< 400:
             return (
                 .failed,
