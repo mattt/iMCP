@@ -472,8 +472,6 @@ final class ServerController: ObservableObject {
                 self.finishApproval(key: key, approved: false, alwaysTrust: false)
             }
         )
-
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Applies a person's decision to every connection waiting on the dialog for `key`.
