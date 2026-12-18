@@ -476,7 +476,10 @@ final class ServerController: ObservableObject {
 
     /// Applies a person's decision to every connection waiting on the dialog for `key`.
     private func finishApproval(key: String, approved: Bool, alwaysTrust: Bool) {
-        let resolution = approvals.resolve(key: key, approved: approved, now: .now)
+        let mayIssueCredential = approved && alwaysTrust
+        let resolution = approvals.resolve(
+            key: key, approved: approved, now: .now, holdForCredential: mayIssueCredential
+        )
         // The request expired or its connections closed while the dialog was open.
         guard let entry = resolution.removed.first else { return }
         let request = entry.request
@@ -516,18 +519,30 @@ final class ServerController: ObservableObject {
         for (_, waiter) in entry.waiters {
             approved ? waiter.approve(request.admission) : waiter.deny()
         }
-        resolution.promoted.forEach(presentApproval)
-
         if let newCredential {
             Task { @MainActor in
                 self.showNewCredential(newCredential, clientName: request.claimedName)
+                self.resumeApprovals()
             }
+        } else if mayIssueCredential {
+            // Trusting a signature or an existing credential, or failing to save trust, issues no value.
+            resumeApprovals()
+        } else {
+            resolution.promoted.forEach(presentApproval)
         }
+    }
+
+    private func resumeApprovals() {
+        let resolution = approvals.resumeAfterCredential(now: .now)
+        applyExpiry(resolution)
     }
 
     /// Denies requests that waited too long, and closes their dialogs.
     private func expireApprovals() {
-        let resolution = approvals.expire(now: .now)
+        applyExpiry(approvals.expire(now: .now))
+    }
+
+    private func applyExpiry(_ resolution: ApprovalQueue<ClientCredentialStore.Request, ApprovalWaiter>.Resolution) {
         for entry in resolution.removed {
             log.notice("Approval request for client \(entry.request.displayName) expired")
             approvalWindowController.closeWindow(for: entry.key)
