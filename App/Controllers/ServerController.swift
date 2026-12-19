@@ -54,6 +54,7 @@ struct ServiceConfig: Identifiable {
 }
 
 enum ServiceRegistry {
+    private static let mail = MailService(confirmer: MacOutboundConfirmer())
     static let services: [any Service] = {
         var services: [any Service] = [
             CalendarService.shared,
@@ -63,7 +64,7 @@ enum ServiceRegistry {
             HomeService.shared,
             LocationService.shared,
             MapsService.shared,
-            MailService.shared,
+            mail,
             MessageService.shared,
             MusicService.shared,
             NotesService.shared,
@@ -166,7 +167,7 @@ enum ServiceRegistry {
                 summary: "Search and read the mail stored on your Mac, and open new drafts in your email app.",
                 iconName: "envelope.fill",
                 color: .blue,
-                service: MailService.shared,
+                service: mail,
                 binding: mailEnabled
             ),
             ServiceConfig(
@@ -359,6 +360,7 @@ final class ServerController: ObservableObject {
     /// Revokes the credential or the trusted signature of a client and closes its connections.
     func removeTrustedClient(_ record: ClientRecord) {
         objectWillChange.send()
+        RemoteMail.shared.revoke(record.id)
         let removal = credentials.remove(id: record.id, sessions: &credentialSessions)
         if let error = removal.error {
             log.error("Failed to remove trusted client: \(String(describing: error), privacy: .public)")
@@ -374,6 +376,7 @@ final class ServerController: ObservableObject {
     /// Revokes every credential and trusted signature, and closes the connections that used one.
     func resetTrustedClients() {
         objectWillChange.send()
+        RemoteMail.shared.disable()
         let removal = credentials.removeAll(sessions: &credentialSessions)
         if let error = removal.error {
             log.error("Failed to remove trusted clients: \(String(describing: error), privacy: .public)")

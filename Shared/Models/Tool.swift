@@ -167,6 +167,9 @@ public enum ToolCallContext {
     /// and `false` when the client reported it, or when there's no name.
     /// A window that shows the name can say whether the client chose it.
     @TaskLocal public static var clientNameIsVerified = false
+
+    /// A locally trusted credential digest or signing team and identifier. Never supplied by the caller.
+    @TaskLocal static var trustedRecordID: String?
 }
 
 /// A JSON-LD document that lists values in `@graph` under one `@context`.

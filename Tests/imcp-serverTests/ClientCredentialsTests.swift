@@ -632,11 +632,21 @@ final class ClientCredentialsTests: XCTestCase {
         else { return XCTFail("A trusted signature must approve") }
         XCTAssertEqual(
             record.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
+            ToolCallClient(
+                name: "com.anthropic.claude-code",
+                isVerified: true,
+                team: "Q6L2SF6YDW",
+                trustedRecordID: record.id
+            )
         )
         XCTAssertEqual(
             record.admission.toolCallClient(reportedName: nil, claimedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
+            ToolCallClient(
+                name: "com.anthropic.claude-code",
+                isVerified: true,
+                team: "Q6L2SF6YDW",
+                trustedRecordID: record.id
+            )
         )
     }
 
@@ -673,7 +683,7 @@ final class ClientCredentialsTests: XCTestCase {
         else { return XCTFail("A trusted credential must approve") }
         XCTAssertEqual(
             record.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
-            ToolCallClient(name: "Claude", isVerified: false)
+            ToolCallClient(name: "Claude", isVerified: false, trustedRecordID: record.id)
         )
     }
 
