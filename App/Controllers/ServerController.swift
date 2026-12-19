@@ -478,7 +478,10 @@ final class ServerController: ObservableObject {
     private func finishApproval(key: String, approved: Bool, alwaysTrust: Bool) {
         let mayIssueCredential = approved && alwaysTrust
         let resolution = approvals.resolve(
-            key: key, approved: approved, now: .now, holdForCredential: mayIssueCredential
+            key: key,
+            approved: approved,
+            now: .now,
+            holdForCredential: mayIssueCredential
         )
         // The request expired or its connections closed while the dialog was open.
         guard let entry = resolution.removed.first else { return }

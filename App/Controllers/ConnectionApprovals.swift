@@ -161,7 +161,10 @@ struct ApprovalQueue<Request, Waiter> {
     /// A denial starts the cooldown for the request's cooldown key.
     /// Set `holdForCredential` to reserve the dialog before promoting another request.
     mutating func resolve(
-        key: String, approved: Bool, now: Instant, holdForCredential: Bool = false
+        key: String,
+        approved: Bool,
+        now: Instant,
+        holdForCredential: Bool = false
     ) -> Resolution {
         guard let index = entries.firstIndex(where: { $0.key == key }) else {
             return Resolution()
