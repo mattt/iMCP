@@ -4,6 +4,11 @@ import Foundation
 import MailSMTP
 
 enum MailSubmission {
+    static func replyDigest(mediaType: String, body: String, metadata: [[String]]) throws -> Data {
+        let snapshot = [[mediaType, body]] + metadata
+        return Data(SHA256.hash(data: try JSONEncoder().encode(snapshot)))
+    }
+
     static func sendSMTP(
         endpoint: String,
         username: String,
@@ -168,9 +173,11 @@ extension MailService {
                 case .strings(let path) = params[1], case .string(let row) = params[2]
             else { throw MailActionError.stale }
             let headers = content.headers.map { [$0.name, $0.value] }
-            let source = [account, row, content.mediaType, content.body]
-            let snapshot = [source, path, recipients.sorted(), identities.sorted()] + headers
-            sourceDigest = Data(SHA256.hash(data: try JSONEncoder().encode(snapshot)))
+            sourceDigest = try MailSubmission.replyDigest(
+                mediaType: content.mediaType,
+                body: content.body,
+                metadata: [[account, row], path, recipients.sorted(), identities.sorted()] + headers
+            )
             target = params
         } else {
             guard args["messageID"] == nil, let requested, let to = try args.string("to"),

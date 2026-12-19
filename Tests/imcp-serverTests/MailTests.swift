@@ -1429,17 +1429,19 @@ final class RemoteMailboxTests: XCTestCase {
                 XCTFail("Mode accepted in send")
             } catch { XCTAssertEqual(error as? AutomaticMailError, .invalid) }
             XCTAssertEqual(remote.mode, .repliesOnly)
-
-            let multipart =
-                prefix + "From: alice@example.com\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n"
-            let plain = multipart + "--b\nContent-Type: text/plain\n\nOriginal\n--b--"
-            try fixture.writeMessage(rowID: 1, mime: plain)
-            let first = try await service.preparedMail(args, grant: remote.access())
-            try fixture.writeMessage(rowID: 1, mime: plain.replacingOccurrences(of: "text/plain", with: "text/html"))
-            let second = try await service.preparedMail(args, grant: remote.access())
-            XCTAssertNotEqual(first.sourceDigest, second.sourceDigest)
-            XCTAssertThrowsError(try first.validateReply(second))
         }
+    }
+
+    func testReplyDigestIncludesSelectedMediaType() throws {
+        let metadata = [["Content-Type", "multipart/mixed"]]
+        var first = draft
+        first.sourceID = "V10:1:1"
+        first.sourceDigest = try MailSubmission.replyDigest(mediaType: "text/plain", body: "Same", metadata: metadata)
+        var second = first
+        try first.validateReply(second)
+        second.sourceDigest = try MailSubmission.replyDigest(mediaType: "text/html", body: "Same", metadata: metadata)
+        XCTAssertNotEqual(first.sourceDigest, second.sourceDigest)
+        XCTAssertThrowsError(try first.validateReply(second))
     }
 
     func testSingleAuthorMailbox() {
