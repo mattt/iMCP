@@ -62,7 +62,12 @@ with tempfile.TemporaryDirectory() as work:
                     if line==b'AUTH PLAIN':
                         out(b'334 ')
                         receive()
-                    out(b'535 denied' if case=='bad_login' else b'235 authenticated')
+                    if case == "bad_login":
+                        out(b"535 denied")
+                    elif case == "bare_auth_ok":
+                        out(b"235")
+                    else:
+                        out(b"235 authenticated")
                 elif command==b'MAIL':
                     assert tls and b'AUTH' in log and line==b'MAIL FROM:<team@example.test>'
                     out(b'250 sender')
@@ -90,13 +95,17 @@ with tempfile.TemporaryDirectory() as work:
             server.close()
             result=proc.wait(timeout=8)
             errors=proc.stderr.read().decode()
-        expected = {'neutral': 1, 'implicit': 1, 'starttls': 1, 'no_tls': -4, 'wrong_host': -4,
+        expected = {'bare_auth_ok': 1, 'neutral': 1, 'implicit': 1, 'starttls': 1, 'no_tls': -4, 'wrong_host': -4,
                     'bad_login': -1, 'no_auth': -1, 'refused': -3, 'failed_data': -3, 'lost_ack': 0}
         assert errors.splitlines()[-1] == f"result={expected[case]}", (case, errors)
-        ok=case in ('implicit','starttls','neutral')
+        ok=case in ('implicit','starttls','neutral','bare_auth_ok')
         assert result==(0 if ok else 1), (case, result,log,errors)
         assert (received is not None)==(ok or case in ('failed_data','lost_ack')), (case,log,errors)
         if case in ('wrong_host','no_tls'): assert b'AUTH' not in log and b'MAIL' not in log
         assert log.count(b'DATA')<=1
         print("PASS",case,errors.splitlines()[-1],flush=True)
-    for scenario in ['starttls','neutral','implicit','no_tls','wrong_host','bad_login','refused','failed_data','lost_ack','no_auth']: test(scenario)
+    for scenario in [
+        'starttls', 'neutral', 'implicit', 'bare_auth_ok', 'no_tls', 'wrong_host',
+        'bad_login', 'refused', 'failed_data', 'lost_ack', 'no_auth',
+    ]:
+        test(scenario)

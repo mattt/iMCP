@@ -17,7 +17,11 @@ struct MailBytes {
 static inline size_t mailResponse(char *line, size_t size, size_t n, void *context) {
     struct MailBytes *input = (struct MailBytes *)context;
     size_t length = size * n;
-    if (length >= 4 && !memcmp(line, "235 ", 4)) input->authenticated = 1;
+    // RFC 5321 section 4.2 permits a final reply line without explanatory text.
+    if ((length >= 4 && !memcmp(line, "235 ", 4)) ||
+        (length == 5 && !memcmp(line, "235\r\n", 5))) {
+        input->authenticated = 1;
+    }
     return length;
 }
 
