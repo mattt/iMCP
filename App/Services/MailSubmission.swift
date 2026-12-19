@@ -153,6 +153,14 @@ extension MailService {
                     throw AutomaticMailError.quote
                 }
             }
+            if grant.mode == .repliesOnly {
+                let record = try await withStore { store in try await store.record(for: id) }
+                let from = content.headers.first { $0.name.lowercased() == "from" }?.value
+                let replyTo = content.headers.first { $0.name.lowercased() == "reply-to" }?.value
+                guard record.sender == author, MailPolicy.matchesMailbox(from, address: author),
+                    replyTo == nil || MailPolicy.matchesMailbox(replyTo, address: author)
+                else { throw MailActionError.stale }
+            }
             let title = content.headers.first { $0.name.lowercased() == "subject" }?.value ?? ""
             subject = title.lowercased().hasPrefix("re:") ? title : "Re: " + title
             original = try MailMIME.original(content, author: author, replyDestination: recipient)
@@ -160,7 +168,8 @@ extension MailService {
                 case .strings(let path) = params[1], case .string(let row) = params[2]
             else { throw MailActionError.stale }
             let headers = content.headers.map { [$0.name, $0.value] }
-            let snapshot = [[account, row, content.body], path, recipients.sorted(), identities.sorted()] + headers
+            let source = [account, row, content.mediaType, content.body]
+            let snapshot = [source, path, recipients.sorted(), identities.sorted()] + headers
             sourceDigest = Data(SHA256.hash(data: try JSONEncoder().encode(snapshot)))
             target = params
         } else {
@@ -362,6 +371,7 @@ extension MailService {
                 receipt["acceptedAt"] = .string(acceptedAt)
                 receipt["transport"] = "smtp"
                 receipt["smtpAuthResult"] = "succeeded"
+                receipt["sentCopyPlan"] = .string(draft.sentCopyPlan.rawValue)
                 receipt["sentCopyFiledByIMCP"] = filed
                 receipt["providerSentCopy"] = "unknown"
                 receipt["retrySend"] = false
@@ -374,14 +384,17 @@ extension MailService {
 
 extension RemoteMail.Draft {
     mutating func applyPreflight(_ check: MailIMAP.Outcome) {
-        if fileSent {
-            if check.insertAllowed == false {
+        if checkSent && (check.rejectedLogin || check.session == "loginRejected") {
+            sentCopyPlan = .skippedAfterFailedCheck
+            sentSkipReason = check.sentReason ?? check.answeredReason ?? check.session
+        } else if fileSent {
+            if check.sent != "readable" && check.sent != "matchingIDFound" {
+                sentCopyPlan = .skippedAfterFailedCheck
+                sentSkipReason = check.sentReason ?? check.sent
+            } else if check.insertAllowed == false {
                 sentCopyPlan = .deniedByACL
             } else if check.sent == "matchingIDFound" {
                 sentCopyPlan = .alreadyPresent
-            } else if check.sent != "readable" {
-                sentCopyPlan = .skippedAfterFailedCheck
-                sentSkipReason = check.sentReason ?? check.sent
             }
         }
         if markAnswered {

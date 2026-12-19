@@ -28,6 +28,7 @@ struct MailIMAP {
         var insertAllowed: Bool?
         var flagAllowed: Bool?
         var wasAnswered: Bool?
+        var rejectedLogin = false
     }
 
     enum Failure: String, Error {
@@ -462,7 +463,13 @@ struct MailIMAP {
         sentCount = ids.count
         guard let uid = ids.first else { return "notFound" }
         guard ids.count == 1 else { return "ambiguous" }
-        return try await verifiedHeader(uid, id: id) == nil ? "headerMismatch" : "verified"
+        guard let row = try await verifiedHeader(uid, id: id) else { return "headerMismatch" }
+        let upper = row.uppercased()
+        guard let range = upper.range(of: #"FLAGS \([^)]*\)"#, options: .regularExpression) else {
+            return "unconfirmed"
+        }
+        let flags = upper[range].dropFirst(7).dropLast().split(separator: " ")
+        return flags.contains("\\DELETED") ? "markedDeleted" : "verified"
     }
 
     private mutating func answer(_ id: String, folder: String, readOnly: Bool) async throws -> String {
@@ -511,6 +518,7 @@ struct MailIMAP {
                 switch error {
                 case .authenticationFailed, .authorizationFailed, .unavailable, .privacyRequired, .rejected:
                     result.session = "loginRejected"
+                    result.rejectedLogin = true
                 default: break
                 }
                 throw error
@@ -524,6 +532,13 @@ struct MailIMAP {
                         // A failed read-back never changes the APPEND result or triggers another write.
                         do {
                             result.verification = try await verifySent(id)
+                            if result.sent != "appended" {
+                                switch result.verification {
+                                case "verified": result.sent = "matchingIDFound"
+                                case "unconfirmed": result.sent = "verificationUnconfirmed"
+                                default: result.sent = result.verification
+                                }
+                            }
                         } catch {
                             result.verification = "unconfirmed"
                             result.sentReason = reason(error)
@@ -614,7 +629,8 @@ struct MailIMAP {
                 sent: a.sent,
                 answered: "notMarked",
                 sentReason: a.sentReason,
-                answeredReason: "login.skippedAfterRejection"
+                answeredReason: "login.skippedAfterRejection",
+                rejectedLogin: true
             )
         }
         let b = await one(sent: false)
@@ -631,7 +647,8 @@ struct MailIMAP {
             sentCount: a.sentCount,
             insertAllowed: a.insertAllowed,
             flagAllowed: b.flagAllowed,
-            wasAnswered: b.wasAnswered
+            wasAnswered: b.wasAnswered,
+            rejectedLogin: a.rejectedLogin || b.rejectedLogin
         )
     }
 }

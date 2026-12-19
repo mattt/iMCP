@@ -1306,11 +1306,14 @@ final class RemoteMailboxTests: XCTestCase {
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let remote = RemoteMail(attempts: MailAttempts(suite: suite), smtp: { _, _, _ in })
         let fixture = try MailFixture()
-        try fixture.writeMessage(rowID: 1, mime: "Message-ID: <message-1@example.com>\nSubject: Hello\n\nOriginal")
+        try fixture.writeMessage(
+            rowID: 1,
+            mime: "Message-ID: <message-1@example.com>\nFrom: Alice <alice@example.com>\nSubject: Hello\n\nOriginal"
+        )
         let service = MailService(mailDirectoryURL: fixture.root, remote: remote, automationEnabled: { true }) { call in
             switch call.name {
             case "remoteRecipients", "remoteIdentities": return ["sender@example.org"]
-            case "remoteDestination": return ["other@example.org", "other@example.org"]
+            case "remoteDestination": return ["alice@example.com", "alice@example.com"]
             default: XCTFail(call.name); return []
             }
         }
@@ -1359,8 +1362,10 @@ final class RemoteMailboxTests: XCTestCase {
         reply.applyPreflight(.init(sent: "matchingIDFound", answered: "verified"))
         XCTAssertFalse(reply.fileSent)
         XCTAssertTrue(reply.markAnswered)
-        let marked = reply.reconcile(.init(answered: "marked"))
-        XCTAssertEqual(marked.sent, "alreadyPresent")
+        XCTAssertTrue(reply.checkSent)
+        let marked = reply.reconcile(.init(sent: "matchingIDFound", verification: "verified", answered: "marked"))
+        XCTAssertEqual(marked.sent, "matchingIDFound")
+        XCTAssertEqual(marked.verification, "verified")
         XCTAssertEqual(marked.answered, "marked")
 
         var other = draft
@@ -1384,13 +1389,128 @@ final class RemoteMailboxTests: XCTestCase {
         try RemoteMail.DeliveryMode.unrestricted.validate(author: nil, recipient: draft.recipient)
     }
 
+    func testRestrictedPreviewRejectsConflictingSourcesAndModeOverrides() async throws {
+        let fixture = try MailFixture()
+        let remote = RemoteMail(smtp: { _, _, _ in XCTFail("Unexpected submission") })
+        let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
+        remote.authorize(client, mode: .repliesOnly)
+        try remote.configure(account, for: client.id)
+        let service = MailService(mailDirectoryURL: fixture.root, remote: remote, automationEnabled: { true }) { call in
+            switch call.name {
+            case "remoteRecipients", "remoteIdentities": return ["sender@example.org"]
+            case "remoteDestination": return ["alice@example.com", "alice@example.com"]
+            default: XCTFail(call.name); return []
+            }
+        }
+        try await ToolCallContext.$trustedRecordID.withValue(client.id) {
+            let args: [String: Value] = ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello"]
+            let prefix = "Message-ID: <message-1@example.com>\nSubject: Hello\n"
+            for fields in [
+                "", "From: bob@example.com\n", "From: alice@example.com, bob@example.com\n",
+                "From: alice@example.com\nReply-To: bob@example.com\n",
+            ] {
+                try fixture.writeMessage(rowID: 1, mime: prefix + fields + "\nOriginal")
+                do {
+                    _ = try await service.call(tool: "mail_remote_prepare", with: args)
+                    XCTFail("Ambiguous or missing author accepted")
+                } catch { XCTAssertEqual(error as? MailActionError, .stale) }
+            }
+            try fixture.writeMessage(rowID: 1, mime: prefix + "From: alice@example.com\n\nOriginal")
+            let preview = try await service.call(tool: "mail_remote_prepare", with: args)
+            let token = try XCTUnwrap(preview?.objectValue?["draftID"])
+            var override = args
+            override["mode"] = "unrestricted"
+            do {
+                _ = try await service.call(tool: "mail_remote_prepare", with: override)
+                XCTFail("Mode accepted in prepare")
+            } catch { XCTAssertEqual(error as? AutomaticMailError, .invalid) }
+            do {
+                _ = try await service.call(tool: "mail_remote_send", with: ["draftID": token, "mode": "unrestricted"])
+                XCTFail("Mode accepted in send")
+            } catch { XCTAssertEqual(error as? AutomaticMailError, .invalid) }
+            XCTAssertEqual(remote.mode, .repliesOnly)
+        }
+    }
+
+    func testSingleAuthorMailbox() {
+        let address = "alice@example.com"
+        XCTAssertTrue(MailPolicy.matchesMailbox(address, address: address))
+        XCTAssertTrue(MailPolicy.matchesMailbox("\"Doe, Alice\" <alice@example.com>", address: address))
+        XCTAssertFalse(MailPolicy.matchesMailbox(nil, address: address))
+        for field in ["bob@example.com", "bob@example.com, Alice <alice@example.com>", "A <b@c> <alice@example.com>"] {
+            XCTAssertFalse(MailPolicy.matchesMailbox(field, address: address))
+        }
+    }
+
+    func testVerificationOnlyStopsAfterRejectedLogin() {
+        var reply = draft
+        reply.sentCopyPlan = .verifyOnly
+        reply.applyPreflight(.init(session: "loginRejected", sent: "notFiled", sentReason: "login.rejected"))
+        XCTAssertFalse(reply.checkSent)
+        XCTAssertEqual(reply.reconcile(.init()).sentReason, "login.rejected")
+    }
+
+    private func sentHeader(_ flags: String, tag: Int) -> String {
+        let id = MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID)
+        let header = "Message-ID: <\(id)>\n\n"
+        return "* 1 FETCH (UID 7 FLAGS (\(flags)) BODY[HEADER.FIELDS (MESSAGE-ID)] {\(header.utf8.count + 2)}\n"
+            + header + ")\nM\(tag) OK fetched"
+    }
+
+    func testReadOnlyFolderVerifiesDelayedProviderCopy() async {
+        var reply = draft
+        reply.sentCopyPlan = .attemptAfterAcceptance
+        reply.applyPreflight(.init(sent: "readable", insertAllowed: false))
+        XCTAssertTrue(reply.checkSent)
+        XCTAssertFalse(reply.fileSent)
+        let wire = Script(
+            listing + "* SEARCH\nM4 OK none\n* SEARCH\nM5 OK none\n* SEARCH 7\nM6 OK found\n"
+                + sentHeader("\\Seen", tag: 7)
+        )
+        let settings = MailIMAP.Settings(
+            host: "imap.example.org",
+            fileSent: reply.fileSent,
+            markAnswered: false,
+            verifySent: reply.checkSent
+        )
+        let result = await MailIMAP.perform(
+            settings: settings,
+            account: account,
+            draft: reply,
+            bytes: message,
+            allowed: { true },
+            connect: { _, _ in wire }
+        )
+        XCTAssertEqual(reply.reconcile(result).sent, "matchingIDFound")
+        XCTAssertEqual(result.verification, "verified")
+        let commands = await wire.writes.map { String(decoding: $0, as: UTF8.self) }
+        XCTAssertEqual(commands.filter { $0.contains("UID FETCH") }.count, 1)
+        XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+    }
+
+    func testDeletedSentCopyIsNotVerifiedOrReplaced() async {
+        let rows = listing + "* SEARCH 7\nM4 OK found\n* SEARCH 7\nM5 OK found\n"
+        let (result, commands) = await run(rows + sentHeader("\\Seen \\Deleted", tag: 6), sent: true)
+        XCTAssertEqual(result.verification, "markedDeleted")
+        XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+    }
+
+    func testSuccessfulAppendIsReadBackOnce() async {
+        let rows = listing + none + "M6 OK stored\n* SEARCH 7\nM7 OK found\n"
+        let (result, commands) = await run(rows + sentHeader("", tag: 8), sent: true)
+        XCTAssertEqual(result.sent, "appended")
+        XCTAssertEqual(result.verification, "verified")
+        XCTAssertEqual(commands.filter { $0.contains(" APPEND ") }.count, 1)
+        XCTAssertEqual(commands.filter { $0.contains("UID FETCH") }.count, 1)
+    }
+
     func testReadOnlySentVerificationRequiresOneExactHeader() async {
         let id = MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID)
         for (actual, status) in [(id, "verified"), ("wrong@example.org", "headerMismatch")] {
             let header = "Message-ID: <\(actual)>\n\n"
             let wire = Script(
                 listing + "* SEARCH 7\nM4 OK found\n* SEARCH 7\nM5 OK found\n"
-                    + "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (MESSAGE-ID)] {\(header.utf8.count + 2)}\n"
+                    + "* 1 FETCH (UID 7 FLAGS () BODY[HEADER.FIELDS (MESSAGE-ID)] {\(header.utf8.count + 2)}\n"
                     + header + ")\nM6 OK fetched"
             )
             var client = MailIMAP(wire: wire, allowed: { true })

@@ -488,7 +488,9 @@ Choose a sending permission locally for the trusted client.
 
 - **Always confirm on this Mac** asks for approval on every send.
 - **Remote replies to the original author only** rejects new mail and replies
-  where the destination differs from the original author.
+  unless the single From address, Mail index, Apple Mail author and destination agree.
+  A Reply-To must also match. Unsupported address formats are rejected. This
+  checks consistency and cannot establish the sender’s identity.
 - **Remote sending to any address** permits new messages and replies to any
   single address, including a different Reply-To.
 
@@ -545,8 +547,11 @@ reservation prunes expired entries.
 SMTP bypasses Mail's Outbox. Optional IMAP actions use TLS on port 993 and the
 same password, with a separate username if needed. Enable **Verify Sent copies
 via IMAP** to read back the outgoing Message-ID in Sent after SMTP acceptance.
-Only a single match with the exact header yields `sentCopyVerification: verified`.
-This confirms a copy in your mailbox, not delivery or reading by the recipient.
+Only a single match with the exact header and no deletion flag yields `sentCopyVerification: verified`.
+This confirms a copy in your mailbox. Delivery and reading by the recipient
+remain unknown. Read-back still works if the server forbids adding a copy.
+A deletion flag yields `markedDeleted`. Missing flags yield `unconfirmed`.
+The filing plan, SMTP acceptance and final IMAP verification are separate results.
 A missing, ambiguous or unconfirmed copy is never a reason to resend.
 Enable **Save missing Sent copies** only when
 the provider does not file its own copy. A provider may create a delayed copy.

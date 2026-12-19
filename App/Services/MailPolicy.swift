@@ -46,6 +46,23 @@ enum MailPolicy {
         return value
     }
 
+    // Accept a single address or one display name followed by an angle address.
+    // In restricted mode, reject syntax we cannot unambiguously interpret.
+    static func matchesMailbox(_ field: String?, address: String) -> Bool {
+        guard let field, !field.contains("\r"), !field.contains("\n") else { return false }
+        let value = field.trimmingCharacters(in: .whitespaces)
+        if value == address { return true }
+        let suffix = "<" + address + ">"
+        guard value.hasSuffix(suffix) else { return false }
+        var name = value.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
+        if name.count >= 2, name.first == "\"", name.last == "\"" {
+            name = String(name.dropFirst().dropLast())
+        } else if name.contains(",") {
+            return false
+        }
+        return !name.contains(where: { "@<>:;()[]\\\"".contains($0) })
+    }
+
     static func hostname(_ value: String) -> Bool {
         let labels = value.split(separator: ".", omittingEmptySubsequences: false)
         return labels.count >= 2 && value.utf8.count <= 253
@@ -130,7 +147,12 @@ final class RemoteMail: Sendable {
         var sentCopyPlan = Plan.disabled
         var answeredPlan = Plan.disabled
         var fileSent: Bool { sentCopyPlan == .attemptAfterAcceptance }
-        var checkSent: Bool { fileSent || sentCopyPlan == .verifyOnly }
+        var checkSent: Bool {
+            switch sentCopyPlan {
+            case .disabled, .skippedAfterFailedCheck: false
+            case .attemptAfterAcceptance, .verifyOnly, .alreadyPresent, .deniedByACL: true
+            }
+        }
         var markAnswered: Bool { answeredPlan == .attemptAfterAcceptance }
         var sentSkipReason: String?
         var answeredSkipReason: String?
@@ -143,7 +165,7 @@ final class RemoteMail: Sendable {
             guard let sourceID, sourceID == current.sourceID, let sourceDigest,
                 sourceDigest == current.sourceDigest, messageID == current.messageID,
                 sender == current.sender, recipient == current.recipient, author == current.author,
-                subject == current.subject, displayName == current.displayName
+                subject == current.subject, displayName == current.displayName, body == current.body
             else { throw MailActionError.stale }
         }
     }
