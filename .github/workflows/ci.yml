@@ -58,6 +58,9 @@ jobs:
             - name: Lint
               run: swift format lint --strict --recursive .
 
+            - name: Test SMTP with synthetic accounts and a local socket pair
+              run: python3 Tests/SMTP/simulate.py
+
             - name: Build
               run: |
                   xcodebuild -quiet \

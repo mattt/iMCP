@@ -5,7 +5,12 @@ src=Path(__file__).resolve().parent
 root=src.parent.parent
 with tempfile.TemporaryDirectory() as work:
     os.chdir(work)
-    subprocess.run(["xcrun","clang","-Wall","-Werror","-I",str(root/"Support/MailSMTP"),str(src/"probe.c"),"-lcurl","-o","probe"],check=True)
+    compiler = ["xcrun", "clang"] if sys.platform == "darwin" else ["cc"]
+    subprocess.run(
+        [*compiler, "-Wall", "-Werror", "-I", str(root / "Support/MailSMTP"),
+         str(src / "probe.c"), "-lcurl", "-o", "probe"],
+        check=True,
+    )
     def cert(*opts):
         p=subprocess.run(["openssl",*opts],capture_output=True)
         if p.returncode: raise RuntimeError(p.stderr.decode())
