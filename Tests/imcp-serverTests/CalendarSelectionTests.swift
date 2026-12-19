@@ -104,14 +104,37 @@ final class CalendarSelectionTests: XCTestCase {
         }
     }
 
-    func testIdentifierOfAnUnsharedCalendarIsRefused() {
+    func testIdentifierOfAnUnsharedCalendarIsRefusedLikeAnUnknownIdentifier() {
         let otherWork = Fake(selectionIdentifier: "id-work-2", selectionTitle: "Work")
         var selection = CalendarSelection()
         selection.setSelected(false, for: otherWork.selectionIdentifier)
         XCTAssertThrowsError(
             try selection.destination(identifier: "id-work-2", named: nil, in: all + [otherWork])
         ) {
-            XCTAssertEqual($0 as? CalendarSelectionError, .notShared("Work"))
+            XCTAssertEqual($0 as? CalendarSelectionError, .unknownIdentifier("id-work-2"))
+        }
+    }
+
+    func testIdentifierOfARenamedUnsharedCalendarRevealsNoTitle() {
+        let before = Fake(selectionIdentifier: "id-secret", selectionTitle: "Interviews")
+        var selection = CalendarSelection()
+        selection.setSelected(false, for: before.selectionIdentifier)
+        let after = Fake(selectionIdentifier: "id-secret", selectionTitle: "Job Search")
+
+        // The same identifier, so the errors can be compared in full.
+        let identifier = before.selectionIdentifier
+        var unshared: Error?
+        var unknown: Error?
+        XCTAssertThrowsError(try selection.destination(identifier: identifier, named: nil, in: all + [after])) {
+            unshared = $0
+        }
+        XCTAssertThrowsError(try selection.destination(identifier: identifier, named: nil, in: all)) {
+            unknown = $0
+        }
+        XCTAssertEqual(unshared as? CalendarSelectionError, unknown as? CalendarSelectionError)
+        XCTAssertEqual(unshared?.localizedDescription, unknown?.localizedDescription)
+        for title in [before.selectionTitle, after.selectionTitle] {
+            XCTAssertEqual(unshared?.localizedDescription.contains(title), false)
         }
     }
 

@@ -77,6 +77,23 @@ final class ConnectionApprovalsTests: XCTestCase {
         XCTAssertEqual(resolution.removed.first?.waiters.map(\.waiter), [1, 2])
     }
 
+    func testQueuedRetrySharesOneDialogAndKeepsTheOriginalDeadline() {
+        var queue = Queue(policy: ApprovalPolicy(maximumOpenDialogs: 1))
+        _ = enqueue(&queue, key: "a", waiter: 1)
+        let deadline = start + queue.policy.expiry
+        XCTAssertEqual(enqueue(&queue, key: "b", waiter: 2), .queued(deadline: deadline))
+        XCTAssertEqual(enqueue(&queue, key: "b", waiter: 3, after: .seconds(30)), .coalesced)
+
+        // The first connection closes while its replacement is still waiting.
+        XCTAssertTrue(queue.cancel(id: 2).resolution.removed.isEmpty)
+        let promoted = queue.resolve(key: "a", approved: false, now: start + .seconds(31)).promoted
+        XCTAssertEqual(promoted.map(\.key), ["b"])
+        XCTAssertEqual(promoted.first?.waiters.map(\.waiter), [3])
+        XCTAssertEqual(promoted.first?.deadline, deadline)
+        XCTAssertEqual(queue.expire(now: deadline).removed.map(\.key), ["b"])
+        XCTAssertTrue(queue.entries.isEmpty)
+    }
+
     func testRejectsConnectionsBeyondWaitingLimit() {
         var queue = Queue(policy: policy)
         _ = enqueue(&queue, key: "a", waiter: 1)

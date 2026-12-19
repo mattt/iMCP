@@ -122,10 +122,16 @@ final class ConnectionApprovalGateTests: XCTestCase {
     /// The tool call handler names the client that the approval admitted:
     /// the signing identifier for a verified signature, whatever name the client reports,
     /// and otherwise the reported name, marked as not verified.
+    /// The log gets the client's name, not its title.
     func testToolCallsGetTheClientThatTheApprovalAdmitted() async throws {
         let cases: [(ClientAdmission, expected: String)] = [
-            (ClientAdmission(verifiedIdentifier: "com.anthropic.claude-code"), "com.anthropic.claude-code|true"),
-            (ClientAdmission(verifiedIdentifier: nil), "Claude Code|false"),
+            (
+                ClientAdmission(
+                    verifiedSignature: ClientSignature(identifier: "com.anthropic.claude-code", team: "Q6L2SF6YDW")
+                ),
+                "com.anthropic.claude-code|true"
+            ),
+            (ClientAdmission(verifiedSignature: nil), "Claude Code|false"),
         ]
         for (admission, expected) in cases {
             let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
@@ -135,8 +141,9 @@ final class ConnectionApprovalGateTests: XCTestCase {
             try await server.start(
                 transport: serverTransport,
                 gate: gate,
-                admit: { clientInfo in admission.toolCallClient(reportedName: clientInfo.reportedName) },
+                admit: { clientInfo in admission.toolCallClient(for: clientInfo) },
                 registerHandlers: { client in
+                    XCTAssertEqual(client.privateLogName, "claude-code")
                     await server.withApprovedMethodHandler(CallTool.self, gate: gate) { _ in
                         await ToolCallContext.withCall(connectionID: connectionID, client: client) {
                             let name = ToolCallContext.clientName ?? "nil"

@@ -105,6 +105,19 @@ final class ServiceWritesTests: XCTestCase {
         XCTAssertTrue(on.areWritesEnabled(defaults: defaults))
     }
 
+    // MARK: - Names in the log
+
+    /// A tool that is off keeps its name in the log, and text that a client makes up doesn't appear.
+    func testLogNamesOnlyTheToolsThatServicesHave() {
+        let service = FakeService(writesEnabledByDefault: false)
+        XCTAssertFalse(service.isToolListed("fake_write", defaults: defaults))
+
+        let names = LoggableToolNames(services: [service])
+        XCTAssertEqual(names.label(for: "fake_read"), "fake_read")
+        XCTAssertEqual(names.label(for: "fake_write"), "fake_write")
+        XCTAssertEqual(names.label(for: "alice@example.com"), "unknown tool")
+    }
+
     // MARK: - Listing and refusing
 
     func testListingHidesWriteToolsWhileOffAndShowsThemWhenOn() {

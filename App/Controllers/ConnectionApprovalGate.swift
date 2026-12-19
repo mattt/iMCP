@@ -68,6 +68,13 @@ extension MCP.Client.Info {
     var reportedName: String { title ?? name }
 }
 
+extension ClientAdmission {
+    /// Returns the client that tool calls show, from what it sent in `initialize`.
+    func toolCallClient(for clientInfo: MCP.Client.Info) -> ToolCallClient {
+        toolCallClient(reportedName: clientInfo.reportedName, claimedName: clientInfo.name)
+    }
+}
+
 extension MCP.Server {
     /// Starts the server and registers handlers
     /// only after the user approves the connection.
