@@ -166,7 +166,9 @@ struct ApprovalQueue<Request, Waiter> {
         now: Instant,
         holdForCredential: Bool = false
     ) -> Resolution {
-        guard let index = entries.firstIndex(where: { $0.key == key }) else {
+        // A click can reach the main actor before the expiry task runs.
+        // Leave overdue entries for expire(now:) so every waiter gets a denial.
+        guard let index = entries.firstIndex(where: { $0.key == key }), entries[index].deadline > now else {
             return Resolution()
         }
         let entry = entries.remove(at: index)

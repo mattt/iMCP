@@ -208,6 +208,25 @@ final class ConnectionApprovalsTests: XCTestCase {
 
     // MARK: - Expiry
 
+    func testLateClickCannotGrantTrustBeforeTheExpiryTaskRuns() {
+        for delay in [120, 121] {
+            var queue = Queue()
+            _ = enqueue(&queue, key: "a", waiter: 1)
+            _ = enqueue(&queue, key: "a", waiter: 2)
+            _ = enqueue(&queue, key: "b", waiter: 3, after: .seconds(5))
+            let now = start + Duration.seconds(delay)
+            let click = queue.resolve(key: "a", approved: true, now: now, holdForCredential: true)
+            XCTAssertTrue(click.removed.isEmpty)
+            XCTAssertTrue(click.promoted.isEmpty)
+
+            let expired = queue.expire(now: now)
+            XCTAssertEqual(expired.removed.first?.waiters.map(\.waiter), [1, 2])
+            XCTAssertEqual(expired.promoted.map(\.key), ["b"])
+            XCTAssertTrue(queue.expire(now: now).removed.isEmpty)
+            XCTAssertEqual(enqueue(&queue, key: "a", waiter: 4, after: .seconds(122)), .rejected(.coolingDown))
+        }
+    }
+
     func testExpiryDeniesOpenAndQueuedRequests() {
         var queue = Queue(policy: ApprovalPolicy(maximumOpenDialogs: 1, expiry: .seconds(120)))
         _ = enqueue(&queue, key: "a", waiter: 1)

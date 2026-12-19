@@ -484,7 +484,10 @@ final class ServerController: ObservableObject {
             holdForCredential: mayIssueCredential
         )
         // The request expired or its connections closed while the dialog was open.
-        guard let entry = resolution.removed.first else { return }
+        guard let entry = resolution.removed.first else {
+            expireApprovals()
+            return
+        }
         let request = entry.request
 
         var newCredential: String?
