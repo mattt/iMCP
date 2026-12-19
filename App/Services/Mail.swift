@@ -552,11 +552,15 @@ extension Envelope.Message {
 extension Envelope.Content {
     /// The content as a JSON object for tool output.
     func value(for identifier: Envelope.Message.Identifier) -> Value {
-        [
+        // Envelope normalizes unmatched brackets and picks the first Message-ID.
+        // Only link a single header whose original brackets are well formed.
+        let ids = headers.filter { $0.name.lowercased() == "message-id" }
+        let link = ids.count == 1 ? mailMessageURL(for: ids[0].value) : nil
+        return [
             "@context": "https://schema.org",
             "@type": "EmailMessage",
             "@id": .string(identifier.description),
-            "messageURL": mailMessageURL(for: messageID).map(Value.string) ?? .null,
+            "messageURL": link.map(Value.string) ?? .null,
             "headers": .array(headers.map { ["name": .string($0.name), "value": .string($0.value)] }),
             "text": .string(body),
             "encodingFormat": .string(mediaType),
