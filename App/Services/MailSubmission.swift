@@ -1,3 +1,4 @@
+import CryptoKit
 import Envelope
 import Foundation
 import MailSMTP
@@ -122,6 +123,7 @@ extension MailService {
             let body = try args.string("body")
         else { throw AutomaticMailError.invalid }
         let requested = try args.string("sender")
+        var sourceDigest: Data?
         var target: [NSAppleScript.Subroutine.Parameter]?
         var original: MailMIME.Original?
         let sender: String
@@ -154,6 +156,12 @@ extension MailService {
             let title = content.headers.first { $0.name.lowercased() == "subject" }?.value ?? ""
             subject = title.lowercased().hasPrefix("re:") ? title : "Re: " + title
             original = try MailMIME.original(content, author: author, replyDestination: recipient)
+            guard params.count == 4, case .string(let account) = params[0],
+                case .strings(let path) = params[1], case .string(let row) = params[2]
+            else { throw MailActionError.stale }
+            let headers = content.headers.map { [$0.name, $0.value] }
+            let snapshot = [[account, row, content.body], path, recipients.sorted(), identities.sorted()] + headers
+            sourceDigest = Data(SHA256.hash(data: try JSONEncoder().encode(snapshot)))
             target = params
         } else {
             guard args["messageID"] == nil, let requested, let to = try args.string("to"),
@@ -167,6 +175,7 @@ extension MailService {
             subject = title
             recipient = try MailPolicy.address(to)
         }
+        try grant.mode.validate(author: original?.author, recipient: recipient)
         _ = try MailPolicy.address(sender)
         guard !subject.isEmpty, subject.utf8.count <= 900,
             !subject.unicodeScalars.contains(where: {
@@ -185,11 +194,15 @@ extension MailService {
             messageID: original?.messageID,
             author: original?.author
         )
+        draft.sourceID = try args.string("replyTo")
+        draft.sourceDigest = sourceDigest
+        if original != nil { draft.replyText = body }
         let profile = try remote.smtpAccount(sender, grant: grant)
         if let required = try args.string("transport"), required != "smtp" {
             throw MailError.invalidArgument("Requested transport unavailable for this sender. No preview created.")
         }
         if let imap = profile.imap, areWritesEnabled() {
+            if imap.checkSent { draft.sentCopyPlan = .verifyOnly }
             if imap.fileSent { draft.sentCopyPlan = .attemptAfterAcceptance }
             if imap.markAnswered && original != nil { draft.answeredPlan = .attemptAfterAcceptance }
         }
@@ -233,9 +246,9 @@ extension MailService {
                 && (try? self.remote.check(grant)) != nil
                 && (try? MailAutomation.checkAccess(for: bytes == nil ? "remoteIdentities" : "submitRemote")) != nil
         }
-        guard (draft.fileSent || draft.markAnswered) && allowed() else {
+        guard (draft.checkSent || draft.markAnswered) && allowed() else {
             return .init(
-                sent: settings.fileSent ? "notAuthorized" : "disabled",
+                sent: settings.checkSent ? "notAuthorized" : "disabled",
                 answered: settings.markAnswered && draft.messageID != nil ? "notAuthorized" : "disabled"
             )
         }
@@ -244,7 +257,8 @@ extension MailService {
             fileSent: draft.fileSent,
             markAnswered: draft.markAnswered,
             sentFolder: settings.sentFolder,
-            username: settings.username
+            username: settings.username,
+            verifySent: draft.checkSent
         )
         let outcome = await MailIMAP.perform(
             settings: settings,
@@ -263,7 +277,7 @@ extension MailService {
         Tool(
             name: send ? "mail_remote_send" : "mail_draft_discard",
             description: send
-                ? "Submit one unchanged mail_remote_prepare preview through SMTP. Check requiresMacConfirmation in the preview. Only after explicit user approval in chat. Never retry automatically. SMTP acceptance stands even if IMAP filing or marking fails."
+                ? "Submit one unchanged mail_remote_prepare preview through SMTP. Check requiresMacConfirmation in the preview. Only after explicit user approval in chat. Never retry automatically or convert a blocked reply into a new message. Only sentCopyVerification=verified confirms a copy in Sent. SMTP acceptance stands even if IMAP filing or marking fails."
                 : "Discard one in-memory mail_remote_prepare preview. Never deletes messages or saved drafts in Apple Mail.",
             inputSchema: .object(
                 properties: ["draftID": .string()],
@@ -297,6 +311,22 @@ extension MailService {
                     body: draft.body
                 )
                 try await confirmer.approve(request) {}
+            }
+            // The one-use preview is consumed even if revalidation fails.
+            // Re-read the source, but only submit the original frozen MIME bytes.
+            try grant.mode.validate(author: draft.author, recipient: draft.recipient)
+            if let messageID = draft.messageID {
+                guard let source = draft.sourceID, let body = draft.replyText else { throw MailActionError.stale }
+                let current = try await self.preparedMail(
+                    [
+                        "replyTo": .string(source), "messageID": .string(messageID),
+                        "sender": .string(draft.sender), "body": .string(body),
+                    ],
+                    grant: grant
+                )
+                try draft.validateReply(current)
+            } else if grant.mode == .repliesOnly {
+                throw MailActionError.stale
             }
             guard draft.expires > .now else { throw AutomaticMailError.remoteExpired }
             try self.remote.check(grant)
@@ -367,7 +397,7 @@ extension RemoteMail.Draft {
     // Only actions still scheduled at submission have a new result.
     func reconcile(_ actions: MailIMAP.Outcome) -> MailIMAP.Outcome {
         var result = actions
-        if sentCopyPlan != .disabled && !fileSent {
+        if sentCopyPlan != .disabled && !checkSent {
             result.sent = sentCopyPlan.rawValue
             result.sentReason = sentSkipReason
         }
@@ -402,6 +432,7 @@ private extension MailIMAP.Outcome {
         fields["sentFolderSource"] = sentFolderSource.map(Value.string) ?? .null
         fields["sentCopyMessageCount"] = sentCount.map(Value.int) ?? .null
         fields["wasAnsweredBefore"] = wasAnswered.map(Value.bool) ?? .null
+        fields["sentCopyVerification"] = .string(verification)
         fields["sentCopyStatus"] = .string(sent)
         fields["answeredStatus"] = .string(answered)
         fields["sentCopyReason"] = sentReason.map(Value.string) ?? .null

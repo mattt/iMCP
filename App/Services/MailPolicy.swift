@@ -125,15 +125,27 @@ final class RemoteMail: Sendable {
         var nameUnavailable = false
         var recipientName: String?
         enum Plan: String {
-            case disabled, attemptAfterAcceptance, deniedByACL, alreadyPresent, skippedAfterFailedCheck
+            case disabled, verifyOnly, attemptAfterAcceptance, deniedByACL, alreadyPresent, skippedAfterFailedCheck
         }
         var sentCopyPlan = Plan.disabled
         var answeredPlan = Plan.disabled
         var fileSent: Bool { sentCopyPlan == .attemptAfterAcceptance }
+        var checkSent: Bool { fileSent || sentCopyPlan == .verifyOnly }
         var markAnswered: Bool { answeredPlan == .attemptAfterAcceptance }
         var sentSkipReason: String?
         var answeredSkipReason: String?
         var wireMessage: Data?
+        var sourceID: String?
+        var replyText: String?
+        var sourceDigest: Data?
+
+        func validateReply(_ current: Draft) throws {
+            guard let sourceID, sourceID == current.sourceID, let sourceDigest,
+                sourceDigest == current.sourceDigest, messageID == current.messageID,
+                sender == current.sender, recipient == current.recipient, author == current.author,
+                subject == current.subject, displayName == current.displayName
+            else { throw MailActionError.stale }
+        }
     }
     enum ProfileError: LocalizedError, Equatable {
         case username, password, folder
@@ -175,7 +187,7 @@ final class RemoteMail: Sendable {
                         }))
             else { throw AutomaticMailError.invalid }
             if let imap {
-                guard MailPolicy.hostname(imap.host), imap.fileSent || imap.markAnswered else {
+                guard MailPolicy.hostname(imap.host), imap.checkSent || imap.markAnswered else {
                     throw AutomaticMailError.invalid
                 }
                 do { _ = try MailIMAP.quoted(imap.username.isEmpty ? username : imap.username) } catch {
@@ -229,7 +241,7 @@ final class RemoteMail: Sendable {
             state.accounts.merge(profiles) { current, _ in current }
             state.grant = Grant(
                 client: client,
-                unattended: state.grant?.unattended == true,
+                mode: state.grant?.mode ?? .confirm,
                 dailyLimit: state.grant?.dailyLimit ?? 1
             )
             state.drafts.removeAll()
@@ -247,7 +259,7 @@ final class RemoteMail: Sendable {
                 state = State()
                 return
             }
-            state.grant = Grant(client: grant.client, unattended: grant.unattended, dailyLimit: grant.dailyLimit)
+            state.grant = Grant(client: grant.client, mode: grant.mode, dailyLimit: grant.dailyLimit)
             state.drafts.removeAll()
         }
     }
@@ -261,9 +273,20 @@ final class RemoteMail: Sendable {
         }
     }
 
+    enum DeliveryMode: String, Sendable {
+        case confirm, repliesOnly, unrestricted
+
+        func validate(author: String?, recipient: String) throws {
+            if self == .repliesOnly && author != recipient {
+                throw MailError.invalidArgument("This client may only reply to the original author.")
+            }
+        }
+    }
+
     struct Grant: Equatable, Sendable {
         let client: String
-        let unattended: Bool
+        let mode: DeliveryMode
+        var unattended: Bool { mode != .confirm }
         let dailyLimit: Int
         let generation = UUID()
     }
@@ -298,15 +321,15 @@ final class RemoteMail: Sendable {
     }
     var clientID: String? { state.withLock { $0.grant?.client } }
     var dailyLimit: Int { state.withLock { $0.grant?.dailyLimit ?? MailAttempts.dayLimit } }
-    var unattended: Bool { state.withLock { $0.grant?.unattended == true } }
+    var mode: DeliveryMode { state.withLock { $0.grant?.mode ?? .confirm } }
     var enabled: Bool { clientID != nil }
-    func authorize(_ record: ClientRecord, unattended: Bool = false, dailyLimit: Int = MailAttempts.dayLimit) {
+    func authorize(_ record: ClientRecord, mode: DeliveryMode = .confirm, dailyLimit: Int = MailAttempts.dayLimit) {
         guard record.isTrusted, !record.id.isEmpty else { return }
         state.withLock {
             $0 = State(
                 grant: Grant(
                     client: record.id,
-                    unattended: unattended,
+                    mode: mode,
                     dailyLimit: min(MailAttempts.dayLimit, max(1, dailyLimit))
                 )
             )
@@ -471,7 +494,7 @@ extension RemoteMail {
                 accounts: profiles,
                 grant: Grant(
                     client: record.id,
-                    unattended: state.grant?.unattended == true,
+                    mode: state.grant?.mode ?? .confirm,
                     dailyLimit: state.grant?.dailyLimit ?? 1
                 )
             )

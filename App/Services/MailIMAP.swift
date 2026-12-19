@@ -10,11 +10,15 @@ struct MailIMAP {
         let markAnswered: Bool
         var sentFolder = ""
         var username = ""
+        // Absent in older saved profiles. Filing always implies verification.
+        var verifySent: Bool?
+        var checkSent: Bool { fileSent || verifySent == true }
     }
 
     struct Outcome: Sendable {
         var session = "disabled"
         var sent = "disabled"
+        var verification = "notChecked"
         var answered = "disabled"
         var sentReason: String?
         var answeredReason: String?
@@ -431,14 +435,34 @@ struct MailIMAP {
         try await Task.sleep(for: .seconds(1))
         sentCount = try await matchingCount(query)
         if sentCount != 0 { return "matchingIDFound" }
+        guard settings.fileSent else { return "notFound" }
         sentCount = nil
         stage = "append"
         try await command("APPEND \(box) (\\Seen) {\(bytes.count)}", append: bytes)
-        // The tagged OK is authoritative. A failed count must never trigger
-        // another APPEND, let alone another SMTP transaction.
-        stage = "countAfterAppend"
-        sentCount = try? await matchingCount(query)
         return "appended"
+    }
+
+    private mutating func verifiedHeader(_ uid: UInt32, id: String) async throws -> String? {
+        let fetch = try await command("UID FETCH \(uid) (UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+        guard fetch.headers.count == 1, let (row, bytes) = fetch.headers.first,
+            row.uppercased().contains("BODY[HEADER.FIELDS (MESSAGE-ID)]"),
+            row.uppercased().range(of: "(?:\\(| )UID \(uid)(?: |\\))", options: .regularExpression) != nil,
+            let header = String(data: bytes, encoding: .utf8)
+        else { return nil }
+        let fields = header.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", maxSplits: 1)
+        guard fields.count == 2, fields[0].lowercased() == "message-id",
+            fields[1].trimmingCharacters(in: .whitespaces) == "<\(id)>"
+        else { return nil }
+        return row
+    }
+
+    private mutating func verifySent(_ id: String) async throws -> String {
+        stage = "verifySent"
+        let ids = try await search("HEADER Message-ID " + Self.quoted("<\(id)>"))
+        sentCount = ids.count
+        guard let uid = ids.first else { return "notFound" }
+        guard ids.count == 1 else { return "ambiguous" }
+        return try await verifiedHeader(uid, id: id) == nil ? "headerMismatch" : "verified"
     }
 
     private mutating func answer(_ id: String, folder: String, readOnly: Bool) async throws -> String {
@@ -452,16 +476,7 @@ struct MailIMAP {
         let ids = try await search("HEADER Message-ID " + Self.quoted("<\(id)>"))
         guard ids.count == 1, let uid = ids.first else { return "noUniqueMatch" }
         stage = "verifyOriginal"
-        let fetch = try await command("UID FETCH \(uid) (UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
-        guard fetch.headers.count == 1, let (row, bytes) = fetch.headers.first,
-            row.uppercased().contains("BODY[HEADER.FIELDS (MESSAGE-ID)]"),
-            row.uppercased().range(of: "(?:\\(| )UID \(uid)(?: |\\))", options: .regularExpression) != nil,
-            let header = String(data: bytes, encoding: .utf8)
-        else { return "unverified" }
-        let fields = header.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", maxSplits: 1)
-        guard fields.count == 2, fields[0].lowercased() == "message-id",
-            fields[1].trimmingCharacters(in: .whitespaces) == "<\(id)>"
-        else { return "unverified" }
+        guard let row = try await verifiedHeader(uid, id: id) else { return "unverified" }
         let upper = row.uppercased()
         if let range = upper.range(of: #"FLAGS \([^)]*\)"#, options: .regularExpression) {
             wasAnswered = upper[range].dropFirst(7).dropLast().split(separator: " ").contains("\\ANSWERED")
@@ -482,7 +497,7 @@ struct MailIMAP {
     ) async -> Outcome {
         var result = Outcome(
             session: "connectionFailed",
-            sent: settings.fileSent ? "notFiled" : "disabled",
+            sent: settings.checkSent ? "notFiled" : "disabled",
             answered: draft.messageID == nil ? "notApplicable" : (settings.markAnswered ? "notMarked" : "disabled")
         )
         do {
@@ -501,9 +516,24 @@ struct MailIMAP {
                 throw error
             }
             result.session = "authenticated"
-            if settings.fileSent {
+            if settings.checkSent {
                 let id = MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID)
-                do { result.sent = try await file(bytes, id: id, settings: settings) } catch {
+                do {
+                    result.sent = try await file(bytes, id: id, settings: settings)
+                    if bytes != nil {
+                        // A failed read-back never changes the APPEND result or triggers another write.
+                        do {
+                            result.verification = try await verifySent(id)
+                        } catch {
+                            result.verification = "unconfirmed"
+                            result.sentReason = reason(error)
+                            result.sentCount = sentCount
+                            result.sentFolderName = sentName
+                            result.sentFolderSource = sentSource
+                            return result
+                        }
+                    }
+                } catch {
                     result.sentReason = reason(error)
                     switch error {
                     case Failure.missingSentFolder, Failure.multipleSentFolders: result.sent = "noUniqueSentFolder"
@@ -530,7 +560,7 @@ struct MailIMAP {
                 }
             }
         } catch {
-            if settings.fileSent && result.session != "authenticated" { result.sentReason = reason(error) }
+            if settings.checkSent && result.session != "authenticated" { result.sentReason = reason(error) }
             if settings.markAnswered && draft.messageID != nil {
                 result.answeredReason = reason(error)
                 if stage == "storeAnswered" || stage == "verifyAnswered" { result.answered = "unconfirmed" }
@@ -556,7 +586,7 @@ struct MailIMAP {
         connect: @escaping @Sendable (String, Bool) -> any Wire = { host, _ in TLS(host: host) }
     ) async -> Outcome {
         @Sendable func one(sent: Bool) async -> Outcome {
-            guard sent ? settings.fileSent : (settings.markAnswered && draft.messageID != nil) else {
+            guard sent ? settings.checkSent : (settings.markAnswered && draft.messageID != nil) else {
                 return .init(answered: draft.messageID == nil ? "notApplicable" : "disabled")
             }
             guard allowed(), !Task.isCancelled else {
@@ -567,10 +597,11 @@ struct MailIMAP {
             var client = MailIMAP(wire: wire, allowed: allowed)
             let options = Settings(
                 host: settings.host,
-                fileSent: sent,
+                fileSent: sent && settings.fileSent,
                 markAnswered: !sent,
                 sentFolder: settings.sentFolder,
-                username: settings.username
+                username: settings.username,
+                verifySent: sent
             )
             return await client.run(settings: options, account: account, draft: draft, bytes: bytes)
         }
@@ -591,6 +622,7 @@ struct MailIMAP {
         return Outcome(
             session: sessions.count > 1 ? "mixed" : (sessions.first ?? "disabled"),
             sent: a.sent,
+            verification: a.verification,
             answered: b.answered,
             sentReason: a.sentReason,
             answeredReason: b.answeredReason,

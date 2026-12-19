@@ -116,6 +116,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
                 "remoteAttemptsPerMinute": .int(MailAttempts.minuteLimit),
                 "remoteAttemptsPer24Hours": .int(self.remote.dailyLimit),
                 "requiresMacConfirmation": (try? self.remote.access()).map { .bool(!$0.unattended) } ?? .null,
+                "remoteDeliveryMode": (try? self.remote.access()).map { .string($0.mode.rawValue) } ?? .null,
                 "remoteApproval": "Client must obtain explicit chat approval. One recipient, no CC or BCC.",
                 "remoteEnabled": .bool(self.remote.enabled),
                 "changesAllowed": .bool(self.areWritesEnabled()),

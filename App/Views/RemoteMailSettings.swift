@@ -22,7 +22,7 @@ struct RemoteMailSettings: View {
     }
 
     @State private var selected = RemoteMail.shared.clientID ?? ""
-    @State private var unattended = RemoteMail.shared.unattended
+    @State private var mode = RemoteMail.shared.mode
     @State private var dailyLimit = RemoteMail.shared.dailyLimit
     @State private var active = RemoteMail.shared.enabled
     @State private var confirming = false
@@ -42,8 +42,15 @@ struct RemoteMailSettings: View {
             .disabled(active)
             Stepper("Attempts per 24 hours: \(dailyLimit)", value: $dailyLimit, in: 1 ... MailAttempts.dayLimit)
                 .disabled(active)
-            Toggle("Skip Mac confirmation for this client", isOn: $unattended)
-                .disabled(active || record == nil)
+            Picker("Sending permission", selection: $mode) {
+                Text("Always confirm on this Mac").tag(RemoteMail.DeliveryMode.confirm)
+                Text("Remote replies to the original author only").tag(RemoteMail.DeliveryMode.repliesOnly)
+                Text("Remote sending to any address").tag(RemoteMail.DeliveryMode.unrestricted)
+            }
+            .disabled(active || record == nil)
+            .onChange(of: selected) { _, _ in
+                if !active { mode = .confirm }
+            }
             Toggle(
                 "Enable SMTP delivery",
                 isOn: Binding(
@@ -55,7 +62,7 @@ struct RemoteMailSettings: View {
                             RemoteMail.shared.disable()
                             senders = []
                             active = false
-                            unattended = false
+                            mode = .confirm
                             changed()
                         }
                     }
@@ -71,7 +78,7 @@ struct RemoteMailSettings: View {
                             RemoteMail.shared.removeAccount(sender)
                             senders = RemoteMail.shared.senders
                             active = RemoteMail.shared.enabled
-                            if !active { unattended = false }
+                            if !active { mode = .confirm }
                             changed()
                         }
                     }
@@ -101,12 +108,12 @@ struct RemoteMailSettings: View {
             Text("Remote Mail")
         } footer: {
             Text(
-                "All configured SMTP senders and all recipients. Up to 2 attempts per minute. The daily limit applies across all accounts. Applies to new sessions of this client until iMCP quits. Each message needs a one-use preview. The client must ask you in chat. iMCP cannot verify your chat approval."
+                "Up to 2 attempts per minute. The daily limit covers all accounts. Permission applies to new sessions of this client until iMCP quits. Each message needs a one-use preview. The client must ask you in chat. iMCP cannot verify your chat approval."
             )
         }
         .onChange(of: clients) { _, _ in
             active = RemoteMail.shared.enabled
-            unattended = RemoteMail.shared.unattended
+            mode = RemoteMail.shared.mode
             senders = RemoteMail.shared.senders
             if !clients.contains(where: { $0.id == selected }) { selected = "" }
         }
@@ -144,21 +151,31 @@ struct RemoteMailSettings: View {
         } message: {
             Text("Active accounts remain in memory until you disable Remote Mail or quit.")
         }
-        .alert("Allow remote sending to any recipient?", isPresented: $confirming) {
+        .alert("Enable SMTP for this client?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
-            Button("Allow remote sending", role: .destructive) {
+            Button(
+                mode == .confirm ? "Enable with confirmation" : "Allow sending without Mac approval",
+                role: .destructive
+            ) {
                 guard let record = clients.first(where: { $0.id == selected && $0.isTrusted }) else { return }
-                RemoteMail.shared.authorize(record, unattended: unattended, dailyLimit: dailyLimit)
+                RemoteMail.shared.authorize(record, mode: mode, dailyLimit: dailyLimit)
                 senders = []
                 active = RemoteMail.shared.enabled
                 changed()
             }
         } message: {
-            Text(
-                unattended
-                    ? "This client can send arbitrary mail and quoted history without further approval on this Mac. Anyone with the same credential or trusted signature can do this. Only enable this for a client you control."
-                    : "Each message requires confirmation on this Mac before delivery."
-            )
+            switch mode {
+            case .confirm:
+                Text("Each message requires confirmation on this Mac before delivery.")
+            case .repliesOnly:
+                Text(
+                    "Anyone with this credential or trusted signature can reply to original authors without Mac approval. AI can invent content, quote private history or send without your consent. iMCP cannot verify chat approval."
+                )
+            case .unrestricted:
+                Text(
+                    "Anyone with this credential or trusted signature can send arbitrary mail and quoted history to any address without Mac approval. AI can invent content or send without your consent. iMCP cannot verify chat approval."
+                )
+            }
         }
     }
 }
@@ -179,6 +196,7 @@ private struct RemoteSMTPForm: View {
     @State private var imapHost = ""
     @State private var imapUsername = ""
     @State private var sentFolder = ""
+    @State private var verifySent = false
     @State private var fileSent = false
     @State private var markAnswered = false
 
@@ -208,15 +226,21 @@ private struct RemoteSMTPForm: View {
                 SecureField("App password", text: $password)
                 Toggle("Hide Mac name in EHLO (client.invalid)", isOn: $neutralGreeting)
                     .help("Some servers may reject a neutral SMTP greeting. This does not hide your IP address.")
-                Toggle("Save missing Sent copies via IMAP", isOn: $fileSent)
+                Toggle("Verify Sent copies via IMAP", isOn: $verifySent)
+                    .onChange(of: verifySent) { _, enabled in
+                        if !enabled { fileSent = false }
+                    }
+                if verifySent {
+                    Toggle("Save missing Sent copies", isOn: $fileSent)
+                }
                 Toggle("Mark originals answered via IMAP", isOn: $markAnswered)
-                if fileSent || markAnswered {
+                if verifySent || markAnswered {
                     TextField("IMAP hostname (TLS, 993)", text: $imapHost)
                     TextField("IMAP user (optional)", text: $imapUsername)
                     Text(
                         "Use only your provider’s IMAP server. It receives the same app password and, unless specified, the SMTP username."
                     ).font(.caption).fixedSize(horizontal: false, vertical: true)
-                    if fileSent {
+                    if verifySent {
                         TextField("Sent folder (optional)", text: $sentFolder)
                         Text("Blank detects Sent automatically. Disable saving if your provider already saves copies.")
                             .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -236,13 +260,14 @@ private struct RemoteSMTPForm: View {
                         }
                         guard let first = addresses.first else { throw AutomaticMailError.invalid }
                         let imap: MailIMAP.Settings? =
-                            fileSent || markAnswered
+                            verifySent || markAnswered
                             ? .init(
                                 host: imapHost,
                                 fileSent: fileSent,
                                 markAnswered: markAnswered,
-                                sentFolder: fileSent ? sentFolder : "",
-                                username: imapUsername
+                                sentFolder: verifySent ? sentFolder : "",
+                                username: imapUsername,
+                                verifySent: verifySent
                             ) : nil
                         try RemoteMail.shared.configure(
                             .init(
@@ -266,7 +291,7 @@ private struct RemoteSMTPForm: View {
                 }
                 .disabled(
                     sender.isEmpty || host.isEmpty || username.isEmpty || password.isEmpty
-                        || ((fileSent || markAnswered) && !MailPolicy.hostname(imapHost))
+                        || ((verifySent || markAnswered) && !MailPolicy.hostname(imapHost))
                 )
             }
         }

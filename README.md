@@ -484,8 +484,22 @@ and **Allow tools that make changes**. Choose a trusted client under **Remote Ma
 then enable SMTP delivery. Reconnect after trusting a client or changing tools.
 The default requires a confirmation window on this Mac for each message.
 
-**Skip Mac confirmation for this client** gives that client permission to submit
-arbitrary messages, including quoted history, to any single address.
+Choose a sending permission locally for the trusted client.
+
+- **Always confirm on this Mac** asks for approval on every send.
+- **Remote replies to the original author only** rejects new mail and replies
+  where the destination differs from the original author.
+- **Remote sending to any address** permits new messages and replies to any
+  single address, including a different Reply-To.
+
+Both remote options skip Mac approval. AI can invent content or act without
+your consent. Before sending a reply in any mode, iMCP reads the original
+again and checks the account, mailbox, message, headers, selected body and
+addresses against the preview. If the check fails, review the original and
+prepare a new preview or send manually in Mail. No email or tool can grant
+an exception. These checks cannot verify the accuracy of new text.
+
+The remote options permit sending quoted history.
 Anyone using the same trusted credential or signing identity can do this across
 new connections until you disable Remote Mail, revoke trust, or quit iMCP.
 Only enable this for a client you control. The client must show the entire preview
@@ -529,7 +543,12 @@ keeps attempt IDs, timestamps and content hashes in app preferences. The next
 reservation prunes expired entries.
 
 SMTP bypasses Mail's Outbox. Optional IMAP actions use TLS on port 993 and the
-same password, with a separate username if needed. Enable Sent filing only when
+same password, with a separate username if needed. Enable **Verify Sent copies
+via IMAP** to read back the outgoing Message-ID in Sent after SMTP acceptance.
+Only a single match with the exact header yields `sentCopyVerification: verified`.
+This confirms a copy in your mailbox, not delivery or reading by the recipient.
+A missing, ambiguous or unconfirmed copy is never a reason to resend.
+Enable **Save missing Sent copies** only when
 the provider does not file its own copy. A provider may create a delayed copy.
 Use `checkIMAP: true` for a read-only preflight. It cannot guarantee that writing
 will succeed. Check the Sent and Answered results separately. An IMAP failure

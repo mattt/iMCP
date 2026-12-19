@@ -432,7 +432,7 @@ final class MailIndexTests: XCTestCase {
 
     func testSenderReportsDistinctSMTPAndIMAPStatusForProfile() async throws {
         let remote = RemoteMail()
-        remote.authorize(.init(id: "paired", name: "test", issuedAt: Date(), isTrusted: true), unattended: true)
+        remote.authorize(.init(id: "paired", name: "test", issuedAt: Date(), isTrusted: true), mode: .unrestricted)
         let account = RemoteMail.SMTPAccount(
             sender: "me@example.org",
             host: "smtp.example.org",
@@ -483,7 +483,7 @@ final class MailIndexTests: XCTestCase {
             )
         }
         let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
-        remote.authorize(client, unattended: true)
+        remote.authorize(client, mode: .unrestricted)
         try remote.configure(account("bad"), for: "paired")
         XCTAssertNil(remote.routes())
         try await ToolCallContext.$trustedRecordID.withValue("paired") {
@@ -516,7 +516,7 @@ final class MailIndexTests: XCTestCase {
                 XCTFail("Reused token")
             } catch { XCTAssertEqual(error as? AutomaticMailError, .remoteExpired) }
             remote.removeAccount("me@example.org")
-            remote.authorize(client, unattended: true)
+            remote.authorize(client, mode: .unrestricted)
             try remote.configure(account("good"), for: "paired")
             XCTAssertEqual(remote.routes()?["me@example.org"], "untested")
             let next = try await service.call(tool: "mail_remote_prepare", with: args)
@@ -583,7 +583,7 @@ final class MailIndexTests: XCTestCase {
                 accepted.fulfill()
             }
         )
-        remote.authorize(.init(id: "paired", name: "test", issuedAt: Date(), isTrusted: true), unattended: true)
+        remote.authorize(.init(id: "paired", name: "test", issuedAt: Date(), isTrusted: true), mode: .unrestricted)
         let account = RemoteMail.SMTPAccount(
             sender: "me@example.org",
             host: "mail.example.org",
@@ -643,6 +643,13 @@ final class MailIndexTests: XCTestCase {
             let token = try XCTUnwrap(preview?.objectValue?["draftID"])
             let status = try await service.call(tool: "mail_remote_send", with: ["draftID": token])
             XCTAssertEqual(status?.objectValue?["status"], "acceptedBySMTP")
+            let second = try await service.call(tool: "mail_remote_prepare", with: args)
+            let stale = try XCTUnwrap(second?.objectValue?["draftID"])
+            try fixture.writeMessage(rowID: 1, mime: "Message-ID: <message-1@example.com>\nSubject: Hello\n\nChanged")
+            do {
+                _ = try await service.call(tool: "mail_remote_send", with: ["draftID": stale])
+                XCTFail("Changed source reached SMTP")
+            } catch { XCTAssertEqual(error as? MailActionError, .stale) }
             let grant = try remote.access()
             XCTAssertThrowsError(try remote.smtpAccount("other@example.org", grant: grant))
             remote.removeAccount(account.sender)
@@ -1295,37 +1302,41 @@ final class RemoteMailboxTests: XCTestCase {
     }
 
     func testPreflightPreservesBothSkippedActionsInReceipt() async throws {
-        var reply = draft
-        reply.sentCopyPlan = .attemptAfterAcceptance
-        reply.answeredPlan = .attemptAfterAcceptance
-        reply.applyPreflight(
-            .init(
-                sent: "notFiled",
-                answered: "notMarked",
-                sentReason: "login.authenticationFailed",
-                answeredReason: "login.skippedAfterRejection"
-            )
-        )
-        XCTAssertFalse(reply.fileSent)
-        XCTAssertFalse(reply.markAnswered)
         let suite = "MailTests-\(UUID().uuidString)"
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let remote = RemoteMail(attempts: MailAttempts(suite: suite), smtp: { _, _, _ in })
-        let service = MailService(remote: remote, automationEnabled: { true })
+        let fixture = try MailFixture()
+        try fixture.writeMessage(rowID: 1, mime: "Message-ID: <message-1@example.com>\nSubject: Hello\n\nOriginal")
+        let service = MailService(mailDirectoryURL: fixture.root, remote: remote, automationEnabled: { true }) { call in
+            switch call.name {
+            case "remoteRecipients", "remoteIdentities": return ["sender@example.org"]
+            case "remoteDestination": return ["other@example.org", "other@example.org"]
+            default: XCTFail(call.name); return []
+            }
+        }
         var profile = account
         profile.imap = .init(host: "imap.example.org", fileSent: true, markAnswered: true)
         let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
-        remote.authorize(client, unattended: true)
+        remote.authorize(client, mode: .repliesOnly)
         try remote.configure(profile, for: client.id)
-        reply.wireMessage = try MailMIME.render(
-            from: reply.sender,
-            to: reply.recipient,
-            subject: reply.subject,
-            body: reply.body,
-            original: nil,
-            id: reply.outgoingUUID
-        )
+        XCTAssertEqual(remote.mode, .repliesOnly)
         try await ToolCallContext.$trustedRecordID.withValue(client.id) {
+            var reply = try await service.preparedMail(
+                ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello"],
+                grant: remote.access()
+            )
+            reply.sentCopyPlan = .attemptAfterAcceptance
+            reply.answeredPlan = .attemptAfterAcceptance
+            reply.applyPreflight(
+                .init(
+                    sent: "notFiled",
+                    answered: "notMarked",
+                    sentReason: "login.authenticationFailed",
+                    answeredReason: "login.skippedAfterRejection"
+                )
+            )
+            XCTAssertFalse(reply.fileSent)
+            XCTAssertFalse(reply.markAnswered)
             try remote.insert(reply, grant: remote.access())
             let result = try await service.call(
                 tool: "mail_remote_send",
@@ -1365,12 +1376,72 @@ final class RemoteMailboxTests: XCTestCase {
         XCTAssertEqual(other.reconcile(.init(sent: "notAuthorized")).sent, "notAuthorized")
     }
 
+    func testRestrictedRepliesRejectNewMailAndRedirects() throws {
+        let mode = RemoteMail.DeliveryMode.repliesOnly
+        try mode.validate(author: draft.author, recipient: draft.recipient)
+        XCTAssertThrowsError(try mode.validate(author: nil, recipient: draft.recipient))
+        XCTAssertThrowsError(try mode.validate(author: draft.author, recipient: "redirect@example.org"))
+        try RemoteMail.DeliveryMode.unrestricted.validate(author: nil, recipient: draft.recipient)
+    }
+
+    func testReadOnlySentVerificationRequiresOneExactHeader() async {
+        let id = MailMIME.outgoingID(from: draft.sender, id: draft.outgoingUUID)
+        for (actual, status) in [(id, "verified"), ("wrong@example.org", "headerMismatch")] {
+            let header = "Message-ID: <\(actual)>\n\n"
+            let wire = Script(
+                listing + "* SEARCH 7\nM4 OK found\n* SEARCH 7\nM5 OK found\n"
+                    + "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (MESSAGE-ID)] {\(header.utf8.count + 2)}\n"
+                    + header + ")\nM6 OK fetched"
+            )
+            var client = MailIMAP(wire: wire, allowed: { true })
+            let settings = MailIMAP.Settings(
+                host: "imap.example.org",
+                fileSent: false,
+                markAnswered: false,
+                verifySent: true
+            )
+            let result = await client.run(settings: settings, account: account, draft: draft, bytes: message)
+            XCTAssertEqual(result.verification, status)
+            let commands = await wire.writes.map { String(decoding: $0, as: UTF8.self) }
+            XCTAssertTrue(commands.last?.contains("BODY.PEEK") == true)
+            XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+        }
+    }
+
+    func testVerifyOnlyNeverAppendsMissingCopy() async {
+        let wire = Script(listing + "* SEARCH\nM4 OK none\n* SEARCH\nM5 OK none\n* SEARCH\nM6 OK none")
+        let settings = MailIMAP.Settings(
+            host: "imap.example.org",
+            fileSent: false,
+            markAnswered: false,
+            verifySent: true
+        )
+        let result = await MailIMAP.perform(
+            settings: settings,
+            account: account,
+            draft: draft,
+            bytes: message,
+            allowed: { true },
+            connect: { _, _ in wire }
+        )
+        XCTAssertEqual(result.verification, "notFound")
+        let commands = await wire.writes.map { String(decoding: $0, as: UTF8.self) }
+        XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+    }
+
+    func testAmbiguousSentReadBackNeverAppends() async {
+        let (result, commands) = await run(listing + "* SEARCH 7 8\nM4 OK found\n* SEARCH 7 8\nM5 OK found", sent: true)
+        XCTAssertEqual(result.verification, "ambiguous")
+        XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+    }
+
     func testIMAPAppendOnlyAfterTwoEmptySearchesAndContinuation() async {
         let (result, commands) = await run(listing + none + "M6 OK stored\n* SEARCH 77\nM7 OK counted", sent: true)
         XCTAssertEqual(result.sent, "appended")
         XCTAssertEqual(result.sentCount, 1)
         XCTAssertEqual(result.sentFolderName, "Sent Messages")
-        XCTAssertEqual(commands.count, 8)
+        XCTAssertEqual(commands.count, 9)
+        XCTAssertEqual(result.verification, "unconfirmed")
         XCTAssertTrue(commands.contains("M3 EXAMINE \"Sent Messages\"\r\n"))
         XCTAssertTrue(commands.contains("M6 APPEND \"Sent Messages\" (\\Seen) {\(message.count)}\r\n"))
         XCTAssertTrue(commands.contains(String(decoding: message, as: UTF8.self) + "\r\n"))
