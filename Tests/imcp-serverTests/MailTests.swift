@@ -1429,6 +1429,16 @@ final class RemoteMailboxTests: XCTestCase {
                 XCTFail("Mode accepted in send")
             } catch { XCTAssertEqual(error as? AutomaticMailError, .invalid) }
             XCTAssertEqual(remote.mode, .repliesOnly)
+
+            let multipart =
+                prefix + "From: alice@example.com\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n"
+            let plain = multipart + "--b\nContent-Type: text/plain\n\nOriginal\n--b--"
+            try fixture.writeMessage(rowID: 1, mime: plain)
+            let first = try await service.preparedMail(args, grant: remote.access())
+            try fixture.writeMessage(rowID: 1, mime: plain.replacingOccurrences(of: "text/plain", with: "text/html"))
+            let second = try await service.preparedMail(args, grant: remote.access())
+            XCTAssertNotEqual(first.sourceDigest, second.sourceDigest)
+            XCTAssertThrowsError(try first.validateReply(second))
         }
     }
 
@@ -1486,6 +1496,29 @@ final class RemoteMailboxTests: XCTestCase {
         let commands = await wire.writes.map { String(decoding: $0, as: UTF8.self) }
         XCTAssertEqual(commands.filter { $0.contains("UID FETCH") }.count, 1)
         XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
+    }
+
+    func testInterruptedReadBackDoesNotReportMissingCopy() async {
+        let wire = Script(listing + "* SEARCH\nM4 OK none\n* SEARCH\nM5 OK none\n* SEARCH 7\nM6 OK found")
+        var client = MailIMAP(wire: wire, allowed: { true })
+        let settings = MailIMAP.Settings(
+            host: "imap.example.org",
+            fileSent: false,
+            markAnswered: false,
+            verifySent: true
+        )
+        let result = await client.run(settings: settings, account: account, draft: draft, bytes: message)
+        XCTAssertEqual(result.sentCount, 1)
+        XCTAssertEqual(result.sent, "verificationUnconfirmed")
+        XCTAssertEqual(result.verification, "unconfirmed")
+    }
+
+    func testMissingFlagsCannotVerifySentCopy() async {
+        let rows = listing + "* SEARCH 7\nM4 OK found\n* SEARCH 7\nM5 OK found\n"
+        let header = sentHeader("", tag: 6).replacingOccurrences(of: " FLAGS ()", with: "")
+        let (result, _) = await run(rows + header, sent: true)
+        XCTAssertEqual(result.sent, "verificationUnconfirmed")
+        XCTAssertEqual(result.verification, "unconfirmed")
     }
 
     func testDeletedSentCopyIsNotVerifiedOrReplaced() async {
@@ -1625,7 +1658,8 @@ final class RemoteMailboxTests: XCTestCase {
     func testIMAPExistingDelayedOrAmbiguousCopyIsNeverAppended() async {
         for suffix in ["* SEARCH 12\nM4 OK found", "* SEARCH\nM4 OK none\n* SEARCH 12 13\nM5 OK found"] {
             let (result, commands) = await run(listing + suffix, sent: true)
-            XCTAssertEqual(result.sent, "matchingIDFound")
+            XCTAssertEqual(result.sent, "verificationUnconfirmed")
+            XCTAssertEqual(result.verification, "unconfirmed")
             XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
         }
         let (unknown, commands) = await run("M1 OK in\nM2 OK none", sent: true)
@@ -1725,7 +1759,7 @@ final class RemoteMailboxTests: XCTestCase {
                 + "* SEARCH 14\nM6 OK now-present",
             sent: true
         )
-        XCTAssertEqual(fallback.sent, "matchingIDFound")
+        XCTAssertEqual(fallback.sent, "verificationUnconfirmed")
         XCTAssertTrue(commands.contains { $0.contains("SEARCH NOT HEADER") })
         XCTAssertFalse(commands.contains { $0.contains(" APPEND ") })
     }

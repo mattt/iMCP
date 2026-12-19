@@ -541,6 +541,7 @@ struct MailIMAP {
                             }
                         } catch {
                             result.verification = "unconfirmed"
+                            if result.sent != "appended" { result.sent = "verificationUnconfirmed" }
                             result.sentReason = reason(error)
                             result.sentCount = sentCount
                             result.sentFolderName = sentName
