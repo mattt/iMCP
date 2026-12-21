@@ -294,10 +294,19 @@ final class ServiceWritesTests: XCTestCase {
         XCTAssertEqual(picture.details.map(\.label), ["Camera", "Delay"])
         XCTAssertEqual(picture.details.map(\.value), ["FaceTime HD Camera", "2.5 seconds"])
 
-        let audio = CaptureConfirmation.audio(microphone: "Studio Display Microphone", duration: 300, clientName: nil)
+        let audio = CaptureConfirmation.audio(
+            currentInput: "Studio Display Microphone",
+            duration: 300,
+            clientName: nil
+        )
         XCTAssertEqual(audio.action, "Record Audio")
         XCTAssertNil(audio.clientName)
-        XCTAssertEqual(audio.details.map(\.value), ["Studio Display Microphone", "300 seconds"])
+        XCTAssertEqual(
+            audio.details.map(\.value),
+            ["The system input when recording starts, now \"Studio Display Microphone\"", "300 seconds"]
+        )
+        let noInput = CaptureConfirmation.audio(currentInput: nil, duration: 10, clientName: nil)
+        XCTAssertEqual(noInput.details.first?.value, "The system input when recording starts")
 
         let screenshot = CaptureConfirmation.screenshot(target: "The window \"Inbox\" of Mail", clientName: nil)
         XCTAssertEqual(screenshot.action, "Take Screenshot")

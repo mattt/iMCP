@@ -353,9 +353,11 @@ final class CaptureService: NSObject, Service {
             let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
             let quality = arguments["quality"]?.stringValue ?? "medium"
 
+            // `AVAudioRecorder` records from the system's input when it starts,
+            // so the window names the current input only as the current one.
             try await self.confirmer.approve(
                 CaptureConfirmation.audio(
-                    microphone: AVCaptureDevice.default(for: .audio)?.localizedName ?? "The default input",
+                    currentInput: AVCaptureDevice.default(for: .audio)?.localizedName,
                     duration: duration,
                     clientName: ToolCallContext.clientName
                 )

@@ -29,8 +29,19 @@ enum CaptureConfirmation {
         )
     }
 
-    static func audio(microphone: String, duration: Double, clientName: String?) -> OutboundConfirmationRequest {
-        OutboundConfirmationRequest(
+    /// `currentInput` is the name of the system's input device while the window is open, if there is one.
+    ///
+    /// The recording uses the system's input when it starts,
+    /// which can change while the window is open, such as when a headset disconnects,
+    /// so the window describes the input that way and gives the current name only as the current one.
+    static func audio(currentInput: String?, duration: Double, clientName: String?) -> OutboundConfirmationRequest {
+        let microphone =
+            if let currentInput, !currentInput.isEmpty {
+                "The system input when recording starts, now \"\(currentInput)\""
+            } else {
+                "The system input when recording starts"
+            }
+        return OutboundConfirmationRequest(
             action: "Record Audio",
             clientName: clientName,
             details: [
