@@ -65,47 +65,66 @@ enum NotedContactSave {
         }
     }
 
+    /// `saveCard` adds the new entries before it removes any earlier one.
+    /// When an entry can't be added, it takes back the ones it added, so the card keeps what it had.
+    /// It removes only the entries that were there when it started.
     static let scriptSource = """
         on saveCard(personID, setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setPhones, phoneLabels, phoneValues, setEmails, emailLabels, emailValues, setAddresses, addressLabels, streets, cities, states, zips, countries, setBirthday, birthDay, birthMonth, birthYear)
+            if setBirthday then
+                set theDate to current date
+                set day of theDate to 1
+                set year of theDate to (birthYear as integer)
+                set month of theDate to (birthMonth as integer)
+                set day of theDate to (birthDay as integer)
+                set time of theDate to 43200
+            end if
             tell application id "com.apple.AddressBook"
                 set thePerson to person id personID
-                if setFirst then set first name of thePerson to firstValue
-                if setLast then set last name of thePerson to lastValue
-                if setOrg then set organization of thePerson to orgValue
-                if setJob then set job title of thePerson to jobValue
-                if setPhones then
-                    repeat while (count of phones of thePerson) > 0
-                        delete phone 1 of thePerson
+                set {oldPhones, oldEmails, oldAddresses, addedEntries} to {{}, {}, {}, {}}
+                if setPhones then set oldPhones to id of phones of thePerson
+                if setEmails then set oldEmails to id of emails of thePerson
+                if setAddresses then set oldAddresses to id of addresses of thePerson
+                try
+                    if setPhones then
+                        repeat with i from 1 to count of phoneValues
+                            set end of addedEntries to (make new phone at end of phones of thePerson with properties {label:item i of phoneLabels, value:item i of phoneValues})
+                        end repeat
+                    end if
+                    if setEmails then
+                        repeat with i from 1 to count of emailValues
+                            set end of addedEntries to (make new email at end of emails of thePerson with properties {label:item i of emailLabels, value:item i of emailValues})
+                        end repeat
+                    end if
+                    if setAddresses then
+                        repeat with i from 1 to count of streets
+                            set end of addedEntries to (make new address at end of addresses of thePerson with properties {label:item i of addressLabels, street:item i of streets, city:item i of cities, state:item i of states, zip:item i of zips, country:item i of countries})
+                        end repeat
+                    end if
+                on error addMessage number addNumber
+                    repeat with i from (count of addedEntries) to 1 by -1
+                        delete (item i of addedEntries)
                     end repeat
-                    repeat with i from 1 to count of phoneValues
-                        make new phone at end of phones of thePerson with properties {label:item i of phoneLabels, value:item i of phoneValues}
+                    error "nothing was changed, because a new entry couldn't be added: " & addMessage number addNumber
+                end try
+                try
+                    if setFirst then set first name of thePerson to firstValue
+                    if setLast then set last name of thePerson to lastValue
+                    if setOrg then set organization of thePerson to orgValue
+                    if setJob then set job title of thePerson to jobValue
+                    if setBirthday then set birth date of thePerson to theDate
+                    repeat with i from (count of phones of thePerson) to 1 by -1
+                        if oldPhones contains (id of phone i of thePerson) then delete phone i of thePerson
                     end repeat
-                end if
-                if setEmails then
-                    repeat while (count of emails of thePerson) > 0
-                        delete email 1 of thePerson
+                    repeat with i from (count of emails of thePerson) to 1 by -1
+                        if oldEmails contains (id of email i of thePerson) then delete email i of thePerson
                     end repeat
-                    repeat with i from 1 to count of emailValues
-                        make new email at end of emails of thePerson with properties {label:item i of emailLabels, value:item i of emailValues}
+                    repeat with i from (count of addresses of thePerson) to 1 by -1
+                        if oldAddresses contains (id of address i of thePerson) then delete address i of thePerson
                     end repeat
-                end if
-                if setAddresses then
-                    repeat while (count of addresses of thePerson) > 0
-                        delete address 1 of thePerson
-                    end repeat
-                    repeat with i from 1 to count of streets
-                        make new address at end of addresses of thePerson with properties {label:item i of addressLabels, street:item i of streets, city:item i of cities, state:item i of states, zip:item i of zips, country:item i of countries}
-                    end repeat
-                end if
-                if setBirthday then
-                    set theDate to current date
-                    set day of theDate to 1
-                    set year of theDate to (birthYear as integer)
-                    set month of theDate to (birthMonth as integer)
-                    set day of theDate to (birthDay as integer)
-                    set time of theDate to 43200
-                    set birth date of thePerson to theDate
-                end if
+                on error changeMessage number changeNumber
+                    save
+                    error "the new entries were added, but the rest of the change wasn't finished, so read the card before trying again: " & changeMessage number changeNumber
+                end try
                 save
             end tell
         end saveCard

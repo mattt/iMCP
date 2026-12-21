@@ -1,13 +1,76 @@
 import Contacts
 import Foundation
+import MCP
 import Ontology
 import XCTest
+import os
 
 final class ContactsTests: XCTestCase {
     func testNotedContactScriptCompiles() throws {
         let script = try XCTUnwrap(NSAppleScript(source: NotedContactSave.scriptSource))
         var errorInfo: NSDictionary?
         XCTAssertTrue(script.compileAndReturnError(&errorInfo), String(describing: errorInfo))
+    }
+
+    /// Removing entries first would lose them if a new one couldn't be added.
+    func testNotedContactScriptAddsBeforeItRemoves() throws {
+        let source = NotedContactSave.scriptSource
+        let lastAdded = try XCTUnwrap(source.range(of: "make new", options: .backwards))
+        let firstRemoved = try XCTUnwrap(source.range(of: "then delete"))
+        XCTAssertLessThan(lastAdded.lowerBound, firstRemoved.lowerBound)
+    }
+
+    /// Contacts.app rewrites only what the call really changed, so a value that is ignored leaves the card alone.
+    func testOnlyEditedPropertiesAreSaved() {
+        let contact = CNMutableContact()
+        let address = CNMutablePostalAddress()
+        address.city = "Montpelier"
+        address.subLocality = "Downtown"
+        contact.postalAddresses = [CNLabeledValue(label: CNLabelHome, value: address)]
+
+        let edited = contact.populate(from: [
+            "identifier": "id",
+            "jobTitle": "Editor",
+            "familyName": 3,
+            "phoneNumbers": ["mobile": "+1-202-555-0100"],
+            "emailAddresses": "a@example.com",
+            "postalAddresses": .null,
+            "birthday": ["day": 3],
+        ])
+        XCTAssertEqual(edited, ["jobTitle", "phoneNumbers"])
+        XCTAssertEqual(contact.postalAddresses.first?.value.subLocality, "Downtown")
+
+        // Each list has its flag before its labels and values.
+        let parameters = NotedContactSave.Request(contact, fields: edited).subroutine.parameters
+        let flags = parameters.compactMap { if case .boolean(let flag) = $0 { flag } else { nil } }
+        XCTAssertEqual(flags, [false, false, false, true, true, false, false, false])
+    }
+
+    /// An update waits for the one before it, including the part that Contacts.app saves.
+    func testUpdatesRunOneAtATime() async {
+        let updates = SerialOperations()
+        let log = OSAllocatedUnfairLock(initialState: [String]())
+        await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 5 {
+                group.addTask {
+                    try await updates.run {
+                        log.withLock { $0.append("start \(index)") }
+                        try await Task.sleep(for: .milliseconds(5))
+                        log.withLock { $0.append("end \(index)") }
+                        if index == 2 { throw CocoaError(.fileNoSuchFile) }
+                    }
+                }
+            }
+            while await group.nextResult() != nil {}
+        }
+        let entries = log.withLock { $0 }
+        XCTAssertEqual(entries.count, 10)
+        for pair in stride(from: 0, to: entries.count, by: 2) {
+            XCTAssertEqual(
+                entries[pair].replacingOccurrences(of: "start", with: "end"),
+                entries[pair + 1]
+            )
+        }
     }
 
     func testPersonKeepsItsExistingJSON() throws {
