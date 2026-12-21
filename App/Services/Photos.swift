@@ -28,14 +28,25 @@ private let jpegQuality = 0.8
 /// Base64 makes the result about a third larger,
 /// and one client limits a tool result to about 1 MB.
 private let maxContactSheetBytes = 700_000
+/// The most bytes that `photos_save` takes as base64 `data`, after decoding.
+/// `imcp-server` refuses a message longer than 10 MiB (`MCPStdinFrames.maximumFrameBytes`),
+/// and base64 makes data about a third larger,
+/// so 7 MiB of data leaves room for the rest of the message.
+/// A larger file can be saved from a folder shared with the Files service.
+let maxSaveDataBytes = 7 * 1024 * 1024
 
-/// Reads photos and videos from the Photos library with PhotoKit.
+/// Reads photos and videos from the Photos library with PhotoKit,
+/// and (when the person allows it) adds a photo or a video to it.
 ///
-/// PhotoKit has no read-only access level, so the service asks for read and write access,
-/// but no tool changes the library.
+/// PhotoKit has no read-only access level, so the service asks for read and write access.
+/// The one tool that changes the library, `photos_save`, only adds to it,
+/// and it follows the service's "Allow tools that make changes" setting, which starts off.
 /// Hidden photos are never returned.
 final class PhotosService: Service {
     static let shared = PhotosService()
+
+    /// Saving to the library is new, so it stays off until the person turns it on.
+    var writesEnabledByDefault: Bool { false }
 
     func activate() async throws {
         log.debug("Requesting Photos library access")
@@ -346,6 +357,79 @@ final class PhotosService: Service {
             let request = try Self.pickRequest(from: arguments)
             try await self.requireAccess()
             return try await self.pick(request, clientName: ToolCallContext.clientName)
+        }
+
+        Tool(
+            name: "photos_save",
+            description: """
+                Save an image or a video file to the Photos library as a new item, unchanged. \
+                Give the file as base64 data, up to \(maxSaveDataBytes) bytes after decoding, \
+                or as the path of a file in a folder shared with the Files service, for a larger file. \
+                Photos accepts JPEG, PNG, GIF, TIFF, HEIC, and HEIF images and MOV, MP4, and M4V videos; \
+                the type is read from the content, not from the file name. \
+                Returns the new item as photos_fetch does; pass its @id to photo_image_fetch to see it. \
+                If Photos saves the item without giving its identifier, \
+                the result has no @id, and its description says so; don't save the file again. \
+                photos_fetch lists items by creation date, newest first, \
+                so an item saved with an old dateCreated, or with an old date in the file, can be far down the list. \
+                Each call adds a new item, even for a file that is already in the library. \
+                Allowed only while "Allow tools that make changes" is on in iMCP's Photos settings.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "data": .string(
+                        description: """
+                            The file's content in base64, or as a data URL that ends in base64 data. \
+                            Give data or path, not both.
+                            """
+                    ),
+                    "path": .string(
+                        description: """
+                            A file in a folder shared with the Files service: the shared folder's name, \
+                            then the path inside it, such as "Downloads/sunset.heic". \
+                            Needs the Files service on. Give data or path, not both.
+                            """
+                    ),
+                    "filename": .string(
+                        description: """
+                            The file name that Photos keeps as the original name, such as "sunset.jpg". \
+                            The extension is changed to match the content. \
+                            Defaults to the file's name for path, and to none for data.
+                            """
+                    ),
+                    "dateCreated": .string(
+                        description: """
+                            The date to show the item at in Photos, in ISO 8601 format. \
+                            If timezone is omitted, local time is assumed. \
+                            Without it, Photos uses the date in the file, or the time of saving.
+                            """,
+                        format: .dateTime
+                    ),
+                    "location": .object(
+                        description: "Where the photo or video was taken, which Photos shows on its map",
+                        properties: [
+                            "latitude": .number(minimum: -90, maximum: 90),
+                            "longitude": .number(minimum: -180, maximum: 180),
+                        ],
+                        required: ["latitude", "longitude"],
+                        additionalProperties: false
+                    ),
+                ],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Save to Photos",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false
+            )
+        ) { arguments in
+            // `Service.call` refuses the call first; this keeps the tool safe where it is called directly.
+            guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "photos_save") }
+            let request = try Self.saveRequest(from: arguments)
+            try await self.requireAccess()
+            return try await self.save(request)
         }
     }
 
@@ -902,26 +986,33 @@ final class PhotosService: Service {
     }
 
     private static func region(from object: [String: Value]) throws -> Region {
-        func coordinate(_ name: String, within range: ClosedRange<Double>) throws -> Double {
-            guard let value = object[name].flatMap(number), range.contains(value) else {
-                throw PhotosError.invalidArgument(
-                    "near.\(name) must be a number from \(Int(range.lowerBound)) to \(Int(range.upperBound))"
-                )
-            }
-            return value
-        }
         let unknown = Set(object.keys).subtracting(["latitude", "longitude", "radius"])
         guard unknown.isEmpty else {
             throw PhotosError.invalidArgument(
                 "near has unknown properties: \(unknown.sorted().joined(separator: ", "))"
             )
         }
-        let latitude = try coordinate("latitude", within: -90 ... 90)
-        let longitude = try coordinate("longitude", within: -180 ... 180)
+        let latitude = try coordinate("latitude", of: "near", in: object, within: -90 ... 90)
+        let longitude = try coordinate("longitude", of: "near", in: object, within: -180 ... 180)
         guard let radius = object["radius"].flatMap(number), radius > 0, radius.isFinite else {
             throw PhotosError.invalidArgument("near.radius must be a positive number of meters")
         }
         return Region(latitude: latitude, longitude: longitude, radius: radius)
+    }
+
+    /// The latitude or longitude `name` of the object argument `parent`, checked to be within `range`.
+    private static func coordinate(
+        _ name: String,
+        of parent: String,
+        in object: [String: Value],
+        within range: ClosedRange<Double>
+    ) throws -> Double {
+        guard let value = object[name].flatMap(number), range.contains(value) else {
+            throw PhotosError.invalidArgument(
+                "\(parent).\(name) must be a number from \(Int(range.lowerBound)) to \(Int(range.upperBound))"
+            )
+        }
+        return value
     }
 
     /// Whether an asset's caption, keywords, or file name contains the query,
@@ -2141,6 +2232,440 @@ final class PhotosService: Service {
         }
     }
 
+    // MARK: - Saving
+
+    /// The types of file that `photos_save` gives to Photos, told apart by their first bytes.
+    enum SaveFormat: String, CaseIterable, Equatable, Sendable {
+        case jpeg, png, gif, tiff, heic, heif, mov, mp4, m4v
+
+        /// How many bytes at the start of a file ``detect(_:)`` reads.
+        static let headerLength = 64
+
+        var isVideo: Bool { [.mov, .mp4, .m4v].contains(self) }
+
+        /// The extensions of a file of this type; iMCP gives a file the first one.
+        var pathExtensions: [String] {
+            switch self {
+            case .jpeg: ["jpg", "jpeg", "jpe"]
+            case .png: ["png"]
+            case .gif: ["gif"]
+            case .tiff: ["tiff", "tif"]
+            case .heic: ["heic"]
+            case .heif: ["heif", "hif"]
+            case .mov: ["mov", "qt"]
+            case .mp4: ["mp4"]
+            case .m4v: ["m4v"]
+            }
+        }
+
+        var mimeType: String {
+            switch self {
+            case .jpeg: "image/jpeg"
+            case .png: "image/png"
+            case .gif: "image/gif"
+            case .tiff: "image/tiff"
+            case .heic: "image/heic"
+            case .heif: "image/heif"
+            case .mov: "video/quicktime"
+            case .mp4: "video/mp4"
+            case .m4v: "video/x-m4v"
+            }
+        }
+
+        /// The brands of an ISO base media file (`ftyp`) for each type.
+        /// AVIF also uses `mif1`, so its brands are checked first and refused.
+        private static let avifBrands: Set<String> = ["avif", "avis"]
+        private static let heicBrands: Set<String> = ["heic", "heix", "heim", "heis", "hevc", "hevx"]
+        private static let heifBrands: Set<String> = ["mif1", "msf1", "heif"]
+        private static let m4vBrands: Set<String> = ["M4V ", "M4VH", "M4VP"]
+        private static let mp4Brands: Set<String> = [
+            "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "mmp4", "MSNV", "XAVC",
+        ]
+        /// The major brands of MPEG-4 audio, which also lists video brands as compatible.
+        private static let audioBrands: Set<String> = ["M4A ", "M4B ", "M4P "]
+        /// The atoms that a QuickTime movie without an `ftyp` atom can start with.
+        private static let quickTimeAtoms: Set<String> = ["moov", "mdat", "wide", "free"]
+
+        /// The type of a file from its first bytes, or nil for a type that Photos doesn't get from iMCP.
+        static func detect(_ header: Data) -> SaveFormat? {
+            let bytes = [UInt8](header.prefix(headerLength))
+            func starts(with prefix: [UInt8]) -> Bool { bytes.starts(with: prefix) }
+            func fourCC(at offset: Int) -> String? {
+                guard offset + 4 <= bytes.count else { return nil }
+                let code = bytes[offset ..< offset + 4]
+                guard code.allSatisfy({ (0x20 ... 0x7E).contains($0) }) else { return nil }
+                return String(decoding: code, as: UTF8.self)
+            }
+
+            if starts(with: [0xFF, 0xD8, 0xFF]) { return .jpeg }
+            if starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return .png }
+            if starts(with: Array("GIF87a".utf8)) || starts(with: Array("GIF89a".utf8)) { return .gif }
+            if starts(with: [0x49, 0x49, 0x2A, 0x00]) || starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return .tiff }
+
+            guard let atom = fourCC(at: 4) else { return nil }
+            if quickTimeAtoms.contains(atom) { return .mov }
+            guard atom == "ftyp", let major = fourCC(at: 8) else { return nil }
+            // The box's size is its first four bytes, big-endian; compatible brands follow the minor version.
+            let size = bytes[0 ..< 4].reduce(0) { $0 << 8 | Int($1) }
+            let compatible = stride(from: 16, to: min(size, bytes.count), by: 4).compactMap(fourCC(at:))
+            let brands = Set([major] + compatible)
+
+            if !brands.isDisjoint(with: avifBrands) || audioBrands.contains(major) { return nil }
+            if !brands.isDisjoint(with: heicBrands) { return .heic }
+            if !brands.isDisjoint(with: heifBrands) { return .heif }
+            if major == "qt  " { return .mov }
+            if m4vBrands.contains(major) { return .m4v }
+            if mp4Brands.contains(major) { return .mp4 }
+            if brands.contains("qt  ") { return .mov }
+            if !brands.isDisjoint(with: mp4Brands) { return .mp4 }
+            return nil
+        }
+    }
+
+    struct Coordinate: Equatable, Sendable {
+        var latitude: Double
+        var longitude: Double
+    }
+
+    struct SaveRequest: Equatable, Sendable {
+        enum Source: Equatable, Sendable {
+            /// The file's content, decoded from base64.
+            case data(Data)
+            /// A path in a folder shared with the Files service.
+            case path(String)
+        }
+
+        var source: Source
+        var filename: String?
+        var creationDate: Date?
+        var location: Coordinate?
+    }
+
+    static func saveRequest(from arguments: [String: Value]) throws -> SaveRequest {
+        let data = try saveData(in: arguments)
+        let path = try argument("path", in: arguments, as: \.stringValue)
+        let source: SaveRequest.Source
+        switch (data, path) {
+        case (let data?, nil):
+            source = .data(data)
+        case (nil, let path?):
+            guard !path.isEmpty else {
+                throw PhotosError.invalidArgument("path must not be empty")
+            }
+            source = .path(path)
+        case (nil, nil):
+            throw PhotosError.invalidArgument(
+                "give data, the file in base64, or path, a file in a folder shared with the Files service"
+            )
+        case (_?, _?):
+            throw PhotosError.invalidArgument("give data or path, not both")
+        }
+
+        var request = SaveRequest(source: source)
+        if let filename = try argument("filename", in: arguments, as: \.stringValue) {
+            let trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.contains("/") else {
+                throw PhotosError.invalidArgument("filename must be a file name, without \"/\"")
+            }
+            request.filename = trimmed
+        }
+        if let date = try argument("dateCreated", in: arguments, as: \.stringValue) {
+            guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: date) else {
+                throw PhotosError.invalidArgument("dateCreated must be an ISO 8601 date")
+            }
+            request.creationDate = Calendar.current.normalizedStartDate(
+                from: parsed.date,
+                isDateOnly: parsed.isDateOnly
+            )
+        }
+        if let location = try argument("location", in: arguments, as: \.objectValue) {
+            let unknown = Set(location.keys).subtracting(["latitude", "longitude"])
+            guard unknown.isEmpty else {
+                throw PhotosError.invalidArgument(
+                    "location has unknown properties: \(unknown.sorted().joined(separator: ", "))"
+                )
+            }
+            request.location = Coordinate(
+                latitude: try coordinate("latitude", of: "location", in: location, within: -90 ... 90),
+                longitude: try coordinate("longitude", of: "location", in: location, within: -180 ... 180)
+            )
+        }
+        return request
+    }
+
+    /// The `data` argument, decoded and checked, or nil if it is absent.
+    ///
+    /// The MCP SDK decodes a JSON string that is a valid data URL as `Value.data`,
+    /// and leaves other strings, such as plain base64, as `Value.string`,
+    /// so `data` can arrive as either.
+    static func saveData(in arguments: [String: Value]) throws -> Data? {
+        switch arguments["data"] {
+        case nil, .null?:
+            return nil
+        case .string(let text)?:
+            return try saveData(fromBase64: text)
+        case .data(_, let data)?:
+            return try checkedSaveData(data)
+        default:
+            throw PhotosError.invalidArgument("data must be a string of base64, or a data URL")
+        }
+    }
+
+    /// Decodes `data`, which is base64 or a data URL with base64 content,
+    /// and checks that it is within ``maxSaveDataBytes``.
+    static func saveData(fromBase64 text: String) throws -> Data {
+        var encoded = Substring(text)
+        if encoded.hasPrefix("data:") {
+            guard let comma = encoded.firstIndex(of: ","), encoded[..<comma].hasSuffix(";base64") else {
+                throw PhotosError.invalidArgument(
+                    "a data URL in data must have base64 content, such as \"data:image/png;base64,iVBORw0KGgo...\""
+                )
+            }
+            encoded = encoded[encoded.index(after: comma)...]
+        }
+        // Base64 can be wrapped onto lines, so whitespace is removed; any other character is an error.
+        let characters = encoded.utf8.filter { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D }
+        guard let data = Data(base64Encoded: Data(characters)) else {
+            throw PhotosError.invalidArgument("data must be the file's content in base64")
+        }
+        return try checkedSaveData(data)
+    }
+
+    /// Checks that decoded data is not empty and is within ``maxSaveDataBytes``.
+    private static func checkedSaveData(_ data: Data) throws -> Data {
+        guard !data.isEmpty else {
+            throw PhotosError.invalidArgument("data must be the file's content in base64")
+        }
+        guard data.count <= maxSaveDataBytes else {
+            throw PhotosError.dataTooLarge(data.count)
+        }
+        return data
+    }
+
+    /// The file name for Photos to keep: `name` with an extension that matches the content.
+    static func originalFilename(_ name: String?, format: SaveFormat) -> String? {
+        guard let name, !name.isEmpty else { return nil }
+        let text = name as NSString
+        if format.pathExtensions.contains(text.pathExtension.lowercased()) { return name }
+        let base = text.pathExtension.isEmpty ? name : text.deletingPathExtension
+        return "\(base).\(format.pathExtensions[0])"
+    }
+
+    /// A copy of the file to save, in iMCP's temporary folder.
+    struct StagedFile: Equatable, Sendable {
+        var url: URL
+        var format: SaveFormat
+        var size: Int
+        /// The name of the file that `path` named, or nil for `data`.
+        var sourceName: String?
+    }
+
+    /// The folder for the copies that `photos_save` gives to PhotoKit.
+    static let saveStagingDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("PhotosSave", isDirectory: true)
+
+    /// Whether the Files service is on, as iMCP's menu stores it.
+    private static var isFilesServiceOn: Bool {
+        UserDefaults.standard.bool(forKey: FilesService.enabledKey)
+    }
+
+    /// Checks the file's type and copies it to a new file in `directory`, named with the type's extension,
+    /// so that PhotoKit reads the type that iMCP checked and never the client's file.
+    ///
+    /// A path goes through the Files service's rules, and its file is read through a descriptor
+    /// that `FilesDirectory` opened without following links, while the shared folders are open.
+    /// The copy is removed if anything fails; after success, the caller removes it.
+    /// `isCancelled` is checked before each part of a file that is copied from a path,
+    /// so that a cancelled call stops a long copy with `CancellationError`.
+    static func stage(
+        _ source: SaveRequest.Source,
+        in directory: URL,
+        files: any FilesRootProviding,
+        isFilesServiceOn: Bool,
+        isCancelled: () -> Bool = { false }
+    ) throws -> StagedFile {
+        switch source {
+        case .data(let data):
+            guard let format = SaveFormat.detect(data) else { throw PhotosError.unsupportedFileType }
+            let url = try newStagingFile(format, in: directory)
+            do {
+                try data.write(to: url)
+            } catch {
+                removeStagedFile(url)
+                throw error
+            }
+            return StagedFile(url: url, format: format, size: data.count)
+
+        case .path(let path):
+            guard isFilesServiceOn else { throw PhotosError.filesServiceOff }
+            return try files.withAccess { access in
+                guard !access.roots.isEmpty else { throw PhotosError.noSharedFolders }
+                let file = try access.resolve(path)
+                guard !file.isRoot, let name = file.canonicalComponents.last else {
+                    throw FilesError.notAFile(file.displayPath)
+                }
+                let parent = try FilesDirectory.openParent(of: file)
+                let descriptor = try parent.openFile(name, flags: O_RDONLY, displayPath: file.displayPath)
+                let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                defer { try? input.close() }
+
+                let header = try input.read(upToCount: SaveFormat.headerLength) ?? Data()
+                guard let format = SaveFormat.detect(header) else { throw PhotosError.unsupportedFileType }
+                let url = try newStagingFile(format, in: directory)
+                do {
+                    let output = try FileHandle(forWritingTo: url)
+                    defer { try? output.close() }
+                    try output.write(contentsOf: header)
+                    var size = header.count
+                    while true {
+                        if isCancelled() { throw CancellationError() }
+                        guard let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
+                        try output.write(contentsOf: chunk)
+                        size += chunk.count
+                    }
+                    return StagedFile(url: url, format: format, size: size, sourceName: name)
+                } catch {
+                    removeStagedFile(url)
+                    throw error
+                }
+            }
+        }
+    }
+
+    private static func newStagingFile(_ format: SaveFormat, in directory: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(format.pathExtensions[0])
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw PhotosError.fileNotWritten(url.path)
+        }
+        return url
+    }
+
+    static func removeStagedFile(_ url: URL) {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            log.error("Failed to remove the Photos file to save at \(url.path): \(error.localizedDescription)")
+        }
+    }
+
+    /// Copies the file with ``stage(_:in:files:isFilesServiceOn:isCancelled:)``, runs `submit` with the copy,
+    /// and removes the copy in every case.
+    ///
+    /// The copy runs in its own task, which a cancelled call cancels.
+    /// That task runs on the cooperative thread pool like the caller,
+    /// so a long copy keeps one of its threads busy until the copy ends or stops at a cancellation check.
+    /// A copy can take a while, so right before `submit`,
+    /// a cancelled call and "Allow tools that make changes" are checked again,
+    /// and `submit` doesn't run if the call was cancelled or the setting was turned off.
+    static func withStagedFile<T>(
+        _ source: SaveRequest.Source,
+        in directory: URL,
+        files: any FilesRootProviding,
+        isFilesServiceOn: Bool,
+        areWritesEnabled: () -> Bool,
+        submit: (StagedFile) async throws -> T
+    ) async throws -> T {
+        let copy = Task.detached {
+            try Self.stage(
+                source,
+                in: directory,
+                files: files,
+                isFilesServiceOn: isFilesServiceOn,
+                isCancelled: { Task.isCancelled }
+            )
+        }
+        let file = try await withTaskCancellationHandler {
+            try await copy.value
+        } onCancel: {
+            copy.cancel()
+        }
+        // PhotoKit copies the file into the library, so the copy goes whether or not the save succeeds.
+        // `shouldMoveFile` would save that copy, but nothing says that it works from a sandboxed app's
+        // temporary folder, and a failed move would leave the file behind.
+        defer { removeStagedFile(file.url) }
+
+        try Task.checkCancellation()
+        guard areWritesEnabled() else { throw WritesDisabledError(tool: "photos_save") }
+        return try await submit(file)
+    }
+
+    private func save(_ request: SaveRequest) async throws -> Value {
+        try await Self.withStagedFile(
+            request.source,
+            in: Self.saveStagingDirectory,
+            files: FilesRootStore.shared,
+            isFilesServiceOn: Self.isFilesServiceOn,
+            areWritesEnabled: { self.areWritesEnabled() }
+        ) { file in
+            try await Self.createAsset(from: file, for: request)
+        }
+    }
+
+    /// Adds the staged file to the library, and returns the new item as `photos_fetch` does.
+    private static func createAsset(from file: StagedFile, for request: SaveRequest) async throws -> Value {
+        let filename = originalFilename(request.filename ?? file.sourceName, format: file.format)
+        let createdID = LockedValue<String?>(nil)
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let creation = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = filename
+                creation.addResource(with: file.format.isVideo ? .video : .photo, fileURL: file.url, options: options)
+                if let date = request.creationDate {
+                    creation.creationDate = date
+                }
+                if let location = request.location {
+                    creation.location = CLLocation(latitude: location.latitude, longitude: location.longitude)
+                }
+                createdID.withLock { $0 = creation.placeholderForCreatedAsset?.localIdentifier }
+            }
+        } catch {
+            throw PhotosError.saveFailed(file.format, error.localizedDescription)
+        }
+        log.info("Saved a \(file.format.rawValue) file of \(file.size) bytes to Photos")
+
+        // PhotoKit declares the placeholder optional. Without it the save still succeeded,
+        // so the result says so instead of an error that would make a client save the file again.
+        let id = createdID.withLock { $0 }
+        let item = id.flatMap { PHAsset.fetchAssets(withLocalIdentifiers: [$0], options: nil).firstObject }.map {
+            value(of: $0, metadata: metadata(of: $0, resource: primaryResource(of: $0)))
+        }
+        return saveResult(item: item?.objectValue, id: id, file: file, filename: filename)
+    }
+
+    static let unresolvedSavedItem =
+        "The file was saved to Photos, but PhotoKit did not give its identifier. Use photos_fetch to find it by its creation date, which can be dateCreated or the date in the file rather than the time of saving; don't save the file again."
+
+    /// The result of a save that succeeded: the new item as `photos_fetch` returns it,
+    /// with what iMCP knows of the file for anything the item lacks.
+    ///
+    /// - Parameters:
+    ///   - item: The item as `photos_fetch` returns it, or nil if it could not be fetched.
+    ///   - id: The new item's local identifier, or nil if PhotoKit did not give one.
+    static func saveResult(item: [String: Value]?, id: String?, file: StagedFile, filename: String?) -> Value {
+        var object = item ?? ["@type": file.format.isVideo ? "VideoObject" : "ImageObject"]
+        object["@context"] = "https://schema.org"
+        if let id {
+            object["@id"] = .string(id)
+        } else {
+            object["description"] = .string(unresolvedSavedItem)
+        }
+        if object["name"] == nil, let filename {
+            object["name"] = .string(filename)
+        }
+        if object["encodingFormat"] == nil {
+            object["encodingFormat"] = .string(file.format.mimeType)
+        }
+        if object["contentSize"] == nil {
+            object["contentSize"] = .int(file.size)
+        }
+        return .object(object)
+    }
+
     // MARK: - Reference Files
 
     /// The image files that tools return by reference, in the app's `Library/Caches/Photos` folder.
@@ -2354,6 +2879,11 @@ final class PhotosService: Service {
         case connectionClosed
         case pickerOpen
         case pickerTimedOut(Duration)
+        case dataTooLarge(Int)
+        case unsupportedFileType
+        case filesServiceOff
+        case noSharedFolders
+        case saveFailed(SaveFormat, String)
 
         static func failure(_ id: String, info: [AnyHashable: Any]?) -> PhotosError {
             let error = info?[PHImageErrorKey] as? Error
@@ -2430,6 +2960,21 @@ final class PhotosService: Service {
             case .pickerTimedOut(let timeout):
                 return
                     "The user did not choose in the photo picker within \(timeout.components.seconds) seconds, so it closed; ask the user before you call photos_pick again"
+            case .dataTooLarge(let size):
+                return
+                    "data is \(size) bytes after decoding, over the \(maxSaveDataBytes) bytes that photos_save takes as data; save the file in a folder shared with the Files service and pass its path instead. Nothing was saved."
+            case .unsupportedFileType:
+                return
+                    "The file is not a type that photos_save saves: JPEG, PNG, GIF, TIFF, HEIC, or HEIF images, or MOV, MP4, or M4V videos. The type is read from the content, not the file name, so check that the file is complete. Nothing was saved."
+            case .filesServiceOff:
+                return
+                    "path is a file in a folder shared with the Files service, and the Files service is off in iMCP. Ask the person to turn on Files and share the folder that holds the file, or pass the file as data instead. Nothing was saved."
+            case .noSharedFolders:
+                return
+                    "path is a file in a folder shared with the Files service, and no shared folder is available. Ask the person to add the folder that holds the file in iMCP's Files settings, or pass the file as data instead. Nothing was saved."
+            case .saveFailed(let format, let message):
+                return
+                    "Photos did not save the \(format.rawValue.uppercased()) file: \(message). Photos may not accept this file, or the file may be damaged."
             }
         }
     }

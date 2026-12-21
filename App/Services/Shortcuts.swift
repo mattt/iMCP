@@ -9,6 +9,12 @@ final class ShortcutsService: Service {
 
     private let shortcutsPath = "/usr/bin/shortcuts"
     private let executionTimeout: Duration = .seconds(300)
+    /// Asks the person before each run.
+    private let confirmer: any OutboundConfirming
+
+    init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
+        self.confirmer = confirmer
+    }
 
     var tools: [Tool] {
         Tool(
@@ -58,7 +64,13 @@ final class ShortcutsService: Service {
 
             let input = arguments["input"]?.stringValue
 
-            return try await self.runShortcut(name: name, input: input)
+            return try await ShortcutRunConfirmation.approve(
+                ShortcutRunConfirmation.request(name: name, input: input, clientName: ToolCallContext.clientName),
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            ) {
+                try await self.runShortcut(name: name, input: input)
+            }
         }
     }
 
@@ -164,6 +176,9 @@ final class ShortcutsService: Service {
         process.standardError = errorPipe
         let errorHandle = errorPipe.fileHandleForReading
         defer { errorHandle.closeFile() }
+
+        // Writing the input file is the last step before the launch; a call cancelled by then runs nothing.
+        try Task.checkCancellation()
 
         var errorData = Data()
         do {

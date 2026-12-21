@@ -1034,6 +1034,619 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(cancelled.recorded, [4])
     }
 
+    // MARK: - Saving
+
+    private typealias SaveFormat = PhotosService.SaveFormat
+
+    /// An ISO base media file's `ftyp` box with these brands, followed by padding.
+    private func ftyp(_ major: String, _ compatible: [String]) -> Data {
+        let size = 16 + 4 * compatible.count
+        var data = Data([0, 0, 0, UInt8(size)])
+        data.append(contentsOf: Array("ftyp".utf8) + Array(major.utf8) + [0, 0, 0, 0])
+        for brand in compatible { data.append(contentsOf: Array(brand.utf8)) }
+        data.append(Data(count: 32))
+        return data
+    }
+
+    func testDetectsImagesFromEncodedData() throws {
+        let image = noiseImage(width: 8, height: 8, seed: 1)
+        XCTAssertEqual(SaveFormat.detect(try PhotosService.jpegData(image, quality: 0.8)), .jpeg)
+        for (type, format) in [
+            ("public.png", SaveFormat.png), ("com.compuserve.gif", .gif), ("public.tiff", .tiff),
+            ("public.heic", .heic),
+        ] {
+            let data = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, type as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else {
+                // HEIC encoding needs hardware that a virtual machine may not have.
+                XCTAssertEqual(type, "public.heic")
+                continue
+            }
+            XCTAssertEqual(SaveFormat.detect(data as Data), format, type)
+        }
+    }
+
+    func testDetectsVideosAndHEIFFromBrands() {
+        XCTAssertEqual(SaveFormat.detect(ftyp("qt  ", ["qt  "])), .mov)
+        XCTAssertEqual(SaveFormat.detect(ftyp("isom", ["isom", "iso2", "avc1", "mp41"])), .mp4)
+        XCTAssertEqual(SaveFormat.detect(ftyp("mp42", ["mp42", "isom"])), .mp4)
+        XCTAssertEqual(SaveFormat.detect(ftyp("M4V ", ["M4V ", "M4A ", "mp42", "isom"])), .m4v)
+        XCTAssertEqual(SaveFormat.detect(ftyp("heic", ["mif1", "heic"])), .heic)
+        XCTAssertEqual(SaveFormat.detect(ftyp("mif1", ["mif1", "heic"])), .heic)
+        XCTAssertEqual(SaveFormat.detect(ftyp("mif1", ["mif1"])), .heif)
+        // A brand that no supported type has, with a compatible one that names the type.
+        XCTAssertEqual(SaveFormat.detect(ftyp("XYZ1", ["qt  "])), .mov)
+    }
+
+    func testDetectsQuickTimeMoviesWithoutAFileTypeAtom() {
+        for atom in ["moov", "mdat", "wide", "free"] {
+            var data = Data([0, 0, 0, 8])
+            data.append(contentsOf: Array(atom.utf8))
+            data.append(Data(count: 32))
+            XCTAssertEqual(SaveFormat.detect(data), .mov, atom)
+        }
+    }
+
+    func testRefusesOtherTypes() {
+        XCTAssertNil(SaveFormat.detect(Data()))
+        XCTAssertNil(SaveFormat.detect(Data("%PDF-1.7\n".utf8)))
+        XCTAssertNil(SaveFormat.detect(Data("hello, world".utf8)))
+        XCTAssertNil(SaveFormat.detect(Data("RIFF\u{0}\u{0}\u{0}\u{0}WEBPVP8 ".utf8)))
+        XCTAssertNil(SaveFormat.detect(ftyp("avif", ["avif", "mif1", "miaf"])))
+        XCTAssertNil(SaveFormat.detect(ftyp("mif1", ["mif1", "avif"])))
+        XCTAssertNil(SaveFormat.detect(ftyp("M4A ", ["M4A ", "mp42", "isom"])))
+        XCTAssertNil(SaveFormat.detect(ftyp("crx ", ["crx "])))
+        // A JPEG's first two bytes alone are not enough.
+        XCTAssertNil(SaveFormat.detect(Data([0xFF, 0xD8])))
+    }
+
+    func testOriginalFilenameMatchesTheContent() {
+        XCTAssertNil(PhotosService.originalFilename(nil, format: .jpeg))
+        XCTAssertEqual(PhotosService.originalFilename("beach.JPEG", format: .jpeg), "beach.JPEG")
+        XCTAssertEqual(PhotosService.originalFilename("beach.jpg", format: .jpeg), "beach.jpg")
+        XCTAssertEqual(PhotosService.originalFilename("beach.png", format: .jpeg), "beach.jpg")
+        XCTAssertEqual(PhotosService.originalFilename("beach", format: .heic), "beach.heic")
+        XCTAssertEqual(PhotosService.originalFilename("clip.mp4", format: .mov), "clip.mov")
+    }
+
+    func testSaveArguments() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        let request = try PhotosService.saveRequest(from: [
+            "data": .string(png.base64EncodedString()),
+            "filename": "  chart.png ",
+            "dateCreated": "2026-06-01T12:30:00Z",
+            "location": ["latitude": 37.33, "longitude": .int(-122)],
+        ])
+        XCTAssertEqual(request.source, .data(png))
+        XCTAssertEqual(request.filename, "chart.png")
+        XCTAssertEqual(request.creationDate, Date(timeIntervalSince1970: 1_780_317_000))
+        XCTAssertEqual(request.location, PhotosService.Coordinate(latitude: 37.33, longitude: -122))
+
+        let fromURL = try PhotosService.saveRequest(from: [
+            "data": .string("data:image/png;base64,\(png.base64EncodedString())")
+        ])
+        XCTAssertEqual(fromURL.source, .data(png))
+
+        let fromPath = try PhotosService.saveRequest(from: ["path": "Downloads/sunset.heic"])
+        XCTAssertEqual(fromPath, PhotosService.SaveRequest(source: .path("Downloads/sunset.heic")))
+    }
+
+    /// Arguments decoded from JSON text by the MCP SDK, as a client's tool call arrives.
+    private func decodedArguments(_ json: String) throws -> [String: Value] {
+        try JSONDecoder().decode([String: Value].self, from: Data(json.utf8))
+    }
+
+    func testSaveArgumentsDecodedFromJSONAcceptDataURLsAndBase64() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        let base64 = png.base64EncodedString()
+        let inputs = [
+            "data:image/png;base64,\(base64)",
+            "data:image/png;charset=utf-8;base64,\(base64)",
+            "data:image/png;name=a.png;base64,\(base64)",
+            "data:;base64,\(base64)",
+            base64,
+        ]
+        for input in inputs {
+            let arguments = try decodedArguments(#"{"data": "\#(input)"}"#)
+            let request = try PhotosService.saveRequest(from: arguments)
+            XCTAssertEqual(request.source, .data(png), input)
+        }
+        // The SDK turns a valid data URL into data, so the tool must take both kinds of value.
+        let decoded = try decodedArguments(#"{"data": "data:image/png;base64,\#(base64)"}"#)
+        XCTAssertEqual(decoded["data"]?.dataValue?.1, png)
+    }
+
+    func testSaveArgumentsDecodedFromJSONApplyTheSameChecks() throws {
+        let empty = try decodedArguments(#"{"data": "data:image/png;base64,"}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: empty)) { error in
+            XCTAssertTrue("\(error)".contains("data must be the file's content in base64"), "\(error)")
+        }
+
+        let over = Data(count: maxSaveDataBytes + 1).base64EncodedString()
+        for input in ["data:image/png;base64,\(over)", over] {
+            let arguments = try decodedArguments(#"{"data": "\#(input)"}"#)
+            XCTAssertThrowsError(try PhotosService.saveRequest(from: arguments)) { error in
+                XCTAssertTrue("\(error)".contains("\(maxSaveDataBytes + 1) bytes"), "\(error)")
+            }
+        }
+
+        let both = try decodedArguments(#"{"data": "data:image/png;base64,iVBORw0KGgo=", "path": "Shared/a.png"}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: both))
+        let number = try decodedArguments(#"{"data": 1}"#)
+        XCTAssertThrowsError(try PhotosService.saveRequest(from: number))
+    }
+
+    func testInvalidSaveArgumentsAreErrors() {
+        let data = Value.string(Data([0xFF, 0xD8, 0xFF]).base64EncodedString())
+        let invalid: [[String: Value]] = [
+            [:],
+            ["data": data, "path": "Downloads/a.jpg"],
+            ["data": ""],
+            ["data": "data:image/png,plain"],
+            ["path": ""],
+            ["data": .int(1)],
+            ["data": data, "filename": "a/b.jpg"],
+            ["data": data, "filename": " "],
+            ["data": data, "dateCreated": "yesterday"],
+            ["data": data, "location": ["latitude": 91, "longitude": 0]],
+            ["data": data, "location": ["latitude": 0]],
+            ["data": data, "location": ["latitude": 0, "longitude": 0, "radius": 5]],
+        ]
+        for arguments in invalid {
+            XCTAssertThrowsError(try PhotosService.saveRequest(from: arguments), "\(arguments)")
+        }
+    }
+
+    func testBase64AllowsWhitespaceButNoOtherCharacters() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: "iVBORw0KGgo="), png)
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: " iVBO\r\nRw0K\tGgo=\n"), png)
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: "data:image/png;base64,iVBORw0K\nGgo="), png)
+        for text in ["iVB!ORw0KGgo=", "iVBORw0KGgo=.", "data:image/png;base64,iVB*ORw0KGgo=", "iVBORw0KGgo"] {
+            XCTAssertThrowsError(try PhotosService.saveData(fromBase64: text), text)
+        }
+    }
+
+    func testDataOverTheLimitIsRefusedWithAClearError() throws {
+        let atLimit = Data(count: maxSaveDataBytes)
+        XCTAssertEqual(try PhotosService.saveData(fromBase64: atLimit.base64EncodedString()).count, maxSaveDataBytes)
+        let over = Data(count: maxSaveDataBytes + 1).base64EncodedString()
+        XCTAssertThrowsError(try PhotosService.saveData(fromBase64: over)) { error in
+            let message = "\(error)"
+            XCTAssertTrue(message.contains("\(maxSaveDataBytes + 1) bytes"), message)
+            XCTAssertTrue(message.contains("path"), message)
+        }
+        // The largest data, in base64, fits in one message that imcp-server accepts (10 MiB).
+        XCTAssertLessThan((maxSaveDataBytes + 2) / 3 * 4, 10 * 1024 * 1024 - 64 * 1024)
+    }
+
+    private struct SaveFolders: FilesRootProviding {
+        var access: FilesAccess
+        func statuses() -> [FilesRootStatus] {
+            access.roots.map { FilesRootStatus(name: $0.name, path: $0.url.path, state: .available) }
+        }
+        func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T { try body(access) }
+    }
+
+    /// A temporary shared folder named `Shared`, a staging folder, and a folder outside both.
+    private func saveFixture() throws -> (shared: URL, staging: URL, outside: URL, folders: SaveFolders) {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imcp-photos-save-tests-\(UUID().uuidString)")
+        let root = URL(fileURLWithPath: try XCTUnwrap(FilesAccess.realPath(createFolder(base).path)))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let shared = try createFolder(root.appendingPathComponent("Shared"))
+        let outside = try createFolder(root.appendingPathComponent("Outside"))
+        let folders = SaveFolders(access: FilesAccess(roots: [FilesRoot(name: "Shared", url: shared)]))
+        return (shared, root.appendingPathComponent("Staging"), outside, folders)
+    }
+
+    @discardableResult
+    private func createFolder(_ url: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func stagedFiles(_ staging: URL) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []
+    }
+
+    func testStagingDataKeepsTheBytesAndNamesTheType() throws {
+        let fixture = try saveFixture()
+        let jpeg = try PhotosService.jpegData(noiseImage(width: 16, height: 16, seed: 2), quality: 0.8)
+        let staged = try PhotosService.stage(
+            .data(jpeg),
+            in: fixture.staging,
+            files: fixture.folders,
+            isFilesServiceOn: false
+        )
+        XCTAssertEqual(staged.format, .jpeg)
+        XCTAssertEqual(staged.size, jpeg.count)
+        XCTAssertNil(staged.sourceName)
+        XCTAssertEqual(staged.url.pathExtension, "jpg")
+        XCTAssertEqual(try Data(contentsOf: staged.url), jpeg)
+        PhotosService.removeStagedFile(staged.url)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testStagingAPathCopiesTheFileUnchanged() throws {
+        let fixture = try saveFixture()
+        // Larger than one chunk of the copy, with a name whose extension doesn't match.
+        var movie = ftyp("qt  ", ["qt  "])
+        movie.append(Data((0 ..< 1_500_000).map { UInt8(truncatingIfNeeded: $0) }))
+        try createFolder(fixture.shared.appendingPathComponent("Clips"))
+        try movie.write(to: fixture.shared.appendingPathComponent("Clips/clip.mp4"))
+
+        let staged = try PhotosService.stage(
+            .path("Shared/Clips/clip.mp4"),
+            in: fixture.staging,
+            files: fixture.folders,
+            isFilesServiceOn: true
+        )
+        defer { PhotosService.removeStagedFile(staged.url) }
+        XCTAssertEqual(staged.format, .mov)
+        XCTAssertEqual(staged.size, movie.count)
+        XCTAssertEqual(staged.sourceName, "clip.mp4")
+        XCTAssertEqual(staged.url.pathExtension, "mov")
+        XCTAssertEqual(try Data(contentsOf: staged.url), movie)
+        XCTAssertEqual(PhotosService.originalFilename(staged.sourceName, format: staged.format), "clip.mov")
+    }
+
+    func testStagingAPathNeedsTheFilesServiceAndASharedFolder() throws {
+        let fixture = try saveFixture()
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: fixture.shared.appendingPathComponent("a.jpg"))
+
+        XCTAssertThrowsError(
+            try PhotosService.stage(
+                .path("Shared/a.jpg"),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: false
+            )
+        ) { error in
+            XCTAssertTrue("\(error)".contains("Files service is off"), "\(error)")
+        }
+        XCTAssertThrowsError(
+            try PhotosService.stage(
+                .path("Shared/a.jpg"),
+                in: fixture.staging,
+                files: SaveFolders(access: FilesAccess(roots: [])),
+                isFilesServiceOn: true
+            )
+        ) { error in
+            XCTAssertTrue("\(error)".contains("no shared folder"), "\(error)")
+        }
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testStagingAPathFollowsTheFilesRules() throws {
+        let fixture = try saveFixture()
+        let secret = fixture.outside.appendingPathComponent("secret.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: secret)
+        try FileManager.default.createSymbolicLink(
+            at: fixture.shared.appendingPathComponent("link.jpg"),
+            withDestinationURL: secret
+        )
+        try createFolder(fixture.shared.appendingPathComponent("Folder"))
+
+        let refused: [(String, FilesError)] = [
+            ("Shared/link.jpg", .escapesFolder("Shared/link.jpg")),
+            ("Shared/../Outside/secret.jpg", .invalidPath("")),
+            ("Other/a.jpg", .unknownFolder("Other", available: ["Shared"])),
+            ("Shared/missing.jpg", .notFound("Shared/missing.jpg")),
+            ("Shared/Folder", .notAFile("Shared/Folder")),
+            ("Shared", .notAFile("Shared")),
+        ]
+        for (path, expected) in refused {
+            XCTAssertThrowsError(
+                try PhotosService.stage(
+                    .path(path),
+                    in: fixture.staging,
+                    files: fixture.folders,
+                    isFilesServiceOn: true
+                ),
+                path
+            ) { error in
+                guard let error = error as? FilesError else {
+                    return XCTFail("\(path): \(error)")
+                }
+                if case .invalidPath = expected, case .invalidPath = error { return }
+                XCTAssertEqual(error, expected, path)
+            }
+        }
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testStagingRefusesAnUnsupportedTypeAndLeavesNoCopy() throws {
+        let fixture = try saveFixture()
+        try Data("%PDF-1.7\n".utf8).write(to: fixture.shared.appendingPathComponent("photo.jpg"))
+        for source in [PhotosService.SaveRequest.Source.path("Shared/photo.jpg"), .data(Data("%PDF-1.7\n".utf8))] {
+            XCTAssertThrowsError(
+                try PhotosService.stage(source, in: fixture.staging, files: fixture.folders, isFilesServiceOn: true)
+            ) { error in
+                XCTAssertTrue("\(error)".contains("not a type that photos_save saves"), "\(error)")
+            }
+        }
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    /// Shared folders whose access waits until the test lets it go on,
+    /// so that the test can cancel a call while its copy is running.
+    private final class GatedFolders: FilesRootProviding, @unchecked Sendable {
+        let access: FilesAccess
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        /// Whether the task that copies saw the cancellation when the folders opened.
+        private(set) var copySawCancellation = false
+
+        init(access: FilesAccess) { self.access = access }
+
+        func statuses() -> [FilesRootStatus] { [] }
+        func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T {
+            entered.signal()
+            proceed.wait()
+            copySawCancellation = Task.isCancelled
+            return try body(access)
+        }
+
+        func waitUntilEntered() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    self.entered.wait()
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    /// Records whether the step that changes the library ran.
+    private final class SubmitRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var files: [PhotosService.StagedFile] = []
+        func record(_ file: PhotosService.StagedFile) { lock.withLock { files.append(file) } }
+        var recorded: [PhotosService.StagedFile] { lock.withLock { files } }
+    }
+
+    func testCancellingDuringTheCopyRemovesTheFileAndSubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        var movie = ftyp("qt  ", ["qt  "])
+        movie.append(Data(count: 3_000_000))
+        try movie.write(to: fixture.shared.appendingPathComponent("clip.mov"))
+        let folders = GatedFolders(access: fixture.folders.access)
+        let recorder = SubmitRecorder()
+        let staging = fixture.staging
+
+        let call = Task {
+            try await PhotosService.withStagedFile(
+                .path("Shared/clip.mov"),
+                in: staging,
+                files: folders,
+                isFilesServiceOn: true,
+                areWritesEnabled: { true }
+            ) { file in
+                recorder.record(file)
+            }
+        }
+        await folders.waitUntilEntered()
+        call.cancel()
+        folders.proceed.signal()
+
+        do {
+            try await call.value
+            XCTFail("A cancelled call submitted the change")
+        } catch is CancellationError {}
+        XCTAssertTrue(folders.copySawCancellation, "The cancellation didn't reach the copy")
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        XCTAssertEqual(stagedFiles(staging), [])
+    }
+
+    func testACancelledCopyStopsBetweenPartsAndRemovesTheFile() throws {
+        let fixture = try saveFixture()
+        var movie = ftyp("qt  ", ["qt  "])
+        movie.append(Data(count: 3_000_000))
+        try movie.write(to: fixture.shared.appendingPathComponent("clip.mov"))
+        var checks = 0
+        XCTAssertThrowsError(
+            try PhotosService.stage(
+                .path("Shared/clip.mov"),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: true,
+                isCancelled: {
+                    checks += 1
+                    return checks > 1
+                }
+            )
+        ) { error in
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        // The copy wrote one part, then stopped at the next check.
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    /// A call cancelled before a copy of `data`, which doesn't check for cancellation,
+    /// still makes the copy, so only the check right before the submit stops the change.
+    func testACallCancelledBeforeTheSubmitRemovesTheFileAndSubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        let recorder = SubmitRecorder()
+        let staging = fixture.staging
+        let folders = fixture.folders
+
+        let call = Task {
+            // Wait until the test cancels the call, so that the whole copy runs cancelled.
+            try? await Task.sleep(for: .seconds(60))
+            try await PhotosService.withStagedFile(
+                .data(Data([0xFF, 0xD8, 0xFF, 0xE0])),
+                in: staging,
+                files: folders,
+                isFilesServiceOn: false,
+                areWritesEnabled: { true }
+            ) { file in
+                recorder.record(file)
+            }
+        }
+        call.cancel()
+
+        do {
+            try await call.value
+            XCTFail("A cancelled call submitted the change")
+        } catch is CancellationError {}
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        // The staging folder exists only once a copy was made.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staging.path), "The copy was never made")
+        XCTAssertEqual(stagedFiles(staging), [])
+    }
+
+    /// The value of "Allow tools that make changes", which a test changes while a copy runs.
+    private final class WritesSetting: @unchecked Sendable {
+        private let lock = NSLock()
+        private var enabled = true
+        var isEnabled: Bool {
+            get { lock.withLock { enabled } }
+            set { lock.withLock { enabled = newValue } }
+        }
+    }
+
+    func testTurningWritesOffDuringTheCopySubmitsNothing() async throws {
+        let fixture = try saveFixture()
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: fixture.shared.appendingPathComponent("a.jpg"))
+        let folders = GatedFolders(access: fixture.folders.access)
+        let setting = WritesSetting()
+        let recorder = SubmitRecorder()
+        let staging = fixture.staging
+
+        let call = Task {
+            try await PhotosService.withStagedFile(
+                .path("Shared/a.jpg"),
+                in: staging,
+                files: folders,
+                isFilesServiceOn: true,
+                areWritesEnabled: { setting.isEnabled }
+            ) { file in
+                recorder.record(file)
+            }
+        }
+        // The setting is on when the call starts, and goes off while the copy waits.
+        await folders.waitUntilEntered()
+        setting.isEnabled = false
+        folders.proceed.signal()
+
+        do {
+            try await call.value
+            XCTFail("The change was submitted while writes were off")
+        } catch let error as WritesDisabledError {
+            XCTAssertEqual(error.tool, "photos_save")
+        }
+        XCTAssertTrue(recorder.recorded.isEmpty)
+        XCTAssertEqual(stagedFiles(staging), [])
+    }
+
+    func testTheCopyIsRemovedAfterASubmitThatSucceedsOrFails() async throws {
+        let fixture = try saveFixture()
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
+        let size = try await PhotosService.withStagedFile(
+            .data(jpeg),
+            in: fixture.staging,
+            files: fixture.folders,
+            isFilesServiceOn: false,
+            areWritesEnabled: { true }
+        ) { file in
+            XCTAssertEqual(try Data(contentsOf: file.url), jpeg)
+            return file.size
+        }
+        XCTAssertEqual(size, jpeg.count)
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+
+        struct Refused: Error {}
+        do {
+            try await PhotosService.withStagedFile(
+                .data(jpeg),
+                in: fixture.staging,
+                files: fixture.folders,
+                isFilesServiceOn: false,
+                areWritesEnabled: { true }
+            ) { _ in throw Refused() }
+            XCTFail("The submit error was lost")
+        } catch is Refused {}
+        XCTAssertEqual(stagedFiles(fixture.staging), [])
+    }
+
+    func testSaveResultWithoutAnIdentifierIsASuccessThatPointsToPhotosFetch() throws {
+        let file = PhotosService.StagedFile(
+            url: URL(fileURLWithPath: "/tmp/x.mov"),
+            format: .mov,
+            size: 1234,
+            sourceName: "clip.mov"
+        )
+        let result = try XCTUnwrap(
+            PhotosService.saveResult(item: nil, id: nil, file: file, filename: "clip.mov").objectValue
+        )
+        XCTAssertNil(result["@id"])
+        XCTAssertEqual(result["@type"], "VideoObject")
+        XCTAssertEqual(result["contentSize"], .int(1234))
+        XCTAssertEqual(result["encodingFormat"], "video/quicktime")
+        XCTAssertEqual(result["name"], "clip.mov")
+        let description = try XCTUnwrap(result["description"]?.stringValue)
+        XCTAssertTrue(description.contains("was saved"), description)
+        XCTAssertTrue(description.contains("photos_fetch"), description)
+    }
+
+    func testSaveResultKeepsTheFetchedItemAndItsIdentifier() throws {
+        let file = PhotosService.StagedFile(url: URL(fileURLWithPath: "/tmp/x.jpg"), format: .jpeg, size: 10)
+        let item: [String: Value] = [
+            "@type": "ImageObject", "@id": "ABC/L0/001", "encodingFormat": "image/jpeg", "width": 4032,
+        ]
+        let result = try XCTUnwrap(
+            PhotosService.saveResult(item: item, id: "ABC/L0/001", file: file, filename: nil).objectValue
+        )
+        // Only the fetched item has a width.
+        XCTAssertEqual(result["width"], .int(4032))
+        XCTAssertEqual(result["@id"], "ABC/L0/001")
+        XCTAssertEqual(result["@context"], "https://schema.org")
+        XCTAssertEqual(result["contentSize"], .int(10))
+        XCTAssertNil(result["description"])
+
+        // An item that could not be fetched still has its identifier.
+        let unfetched = try XCTUnwrap(
+            PhotosService.saveResult(item: nil, id: "ABC/L0/001", file: file, filename: nil).objectValue
+        )
+        XCTAssertEqual(unfetched["@id"], "ABC/L0/001")
+        XCTAssertEqual(unfetched["@type"], "ImageObject")
+    }
+
+    func testSaveIsAWriteToolThatStartsOff() throws {
+        let suite = "imcp-photos-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = PhotosService.shared
+
+        XCTAssertFalse(service.writesEnabledByDefault)
+        XCTAssertEqual(service.writeToolNames, ["photos_save"])
+        let tool = try XCTUnwrap(service.tools.first { $0.name == "photos_save" })
+        XCTAssertEqual(tool.annotations.readOnlyHint, false)
+        XCTAssertEqual(tool.annotations.destructiveHint, false)
+        XCTAssertEqual(tool.annotations.idempotentHint, false)
+
+        XCTAssertFalse(service.isToolListed("photos_save", defaults: defaults))
+        XCTAssertTrue(service.isToolListed("photos_fetch", defaults: defaults))
+        ServiceWrites.setEnabled(true, serviceID: service.serviceID, defaults: defaults)
+        XCTAssertTrue(service.isToolListed("photos_save", defaults: defaults))
+    }
+
+    func testSaveIsRefusedWhileWritesAreOff() async throws {
+        let suite = "imcp-photos-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let arguments: [String: Value] = ["data": .string(Data([0xFF, 0xD8, 0xFF]).base64EncodedString())]
+        do {
+            _ = try await PhotosService.shared.call(tool: "photos_save", with: arguments, defaults: defaults)
+            XCTFail("photos_save ran while writes were off")
+        } catch let error as WritesDisabledError {
+            XCTAssertEqual(error.tool, "photos_save")
+        }
+    }
+
     // MARK: - Helpers
 
     private func asset(

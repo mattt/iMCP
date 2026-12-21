@@ -24,16 +24,82 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)
     }
 
+    func testRunningAShortcutNamesItAndShowsItsInputAsItIs() {
+        let input = "line one\n\tline  two\u{7}"
+        let request = ShortcutRunConfirmation.request(name: "Unlock Front Door", input: input, clientName: "Claude")
+        XCTAssertEqual(request.action, "Run Shortcut")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertEqual(request.details.map(\.label), ["Shortcut", "Input"])
+        XCTAssertEqual(request.details.map(\.value), ["Unlock Front Door", "\(input.count) characters, shown below"])
+        XCTAssertEqual(request.body, input, "the input is shown as the shortcut receives it")
+    }
+
+    func testALongShortcutInputSaysThatItIsCutOff() {
+        let length = ShortcutRunConfirmation.inputLength
+        let input = String(repeating: "x", count: length + 1)
+        let request = ShortcutRunConfirmation.request(name: "Morning", input: input, clientName: nil)
+        XCTAssertEqual(
+            request.details[1].value,
+            "\(length + 1) characters; only the first \(length) are shown below"
+        )
+        XCTAssertEqual(request.body, String(repeating: "x", count: length))
+    }
+
+    func testAnEmptyShortcutInputIsToldApartFromNoInput() {
+        let none = ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil)
+        let empty = ShortcutRunConfirmation.request(name: "Morning", input: "", clientName: nil)
+        XCTAssertEqual(none.details.map(\.value), ["Morning", "None"])
+        XCTAssertEqual(empty.details.map(\.value), ["Morning", "Empty text"])
+        XCTAssertNil(none.body)
+        XCTAssertNil(empty.body)
+    }
+
+    /// Approves after running `whileOpen`, as if the person did something while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testAShortcutDoesNotRunWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        do {
+            try await ShortcutRunConfirmation.approve(
+                ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            ) { counter.increment() }
+            XCTFail("an approved shortcut ran after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "shortcuts_run"))
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    func testAShortcutRunsWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        try await ShortcutRunConfirmation.approve(
+            ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        ) { counter.increment() }
+        XCTAssertEqual(counter.value, 1)
+    }
+
     // MARK: - Asking
 
     /// A window that answers when the test says so.
     @MainActor
     private final class FakeWindow {
-        var answer: (@MainActor (Bool) -> Void)?
+        var answer: (@MainActor (OutboundConfirmationAnswer) -> Void)?
         private(set) var shown = 0
         private(set) var dismissed = 0
 
-        func present(_ onAnswer: @escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void {
+        func present(_ onAnswer: @escaping @MainActor (OutboundConfirmationAnswer) -> Void) -> @MainActor () -> Void {
             shown += 1
             answer = onAnswer
             return { self.dismissed += 1 }
@@ -48,7 +114,7 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(true)
+        window.answer?(.approved)
         let result = await task.value
         XCTAssertEqual(result, .approved)
         XCTAssertEqual(window.dismissed, 1)
@@ -63,7 +129,7 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(false)
+        window.answer?(.declined)
         let result = await task.value
         XCTAssertEqual(result, .declined)
     }
@@ -86,8 +152,8 @@ final class OutboundConfirmationTests: XCTestCase {
             await OutboundConfirmation.ask(timeout: .seconds(5), gate: gate, present: window.present)
         }
         await settle(until: { window.answer != nil })
-        window.answer?(false)
-        window.answer?(true)
+        window.answer?(.declined)
+        window.answer?(.approved)
         let result = await task.value
         XCTAssertEqual(result, .declined)
     }
@@ -106,7 +172,7 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(busy, .busy)
         XCTAssertEqual(second.shown, 0, "a refused confirmation shows no window")
 
-        first.answer?(true)
+        first.answer?(.approved)
         _ = await task.value
         XCTAssertFalse(gate.isOpen)
     }
@@ -147,6 +213,7 @@ final class OutboundConfirmationTests: XCTestCase {
     func testTheActionNeverRunsWithoutApproval() async {
         let cases: [(OutboundConfirmationAnswer, OutboundConfirmationError)] = [
             (.declined, .declined(action: "Send Message")),
+            (.dismissed, .dismissed(action: "Send Message")),
             (.timedOut, .timedOut(action: "Send Message")),
             (.busy, .busy(action: "Send Message")),
         ]
@@ -227,5 +294,16 @@ final class OutboundConfirmationTests: XCTestCase {
         for _ in 0 ..< 200 where !condition() {
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

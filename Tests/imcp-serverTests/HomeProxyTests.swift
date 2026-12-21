@@ -649,6 +649,49 @@ final class HomeHelperPairingTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    /// A Home tool call that the client cancels gets no response, not a late error result.
+    func testACancelledToolCallGetsNoResponse() async throws {
+        let key = HomeHelperPairing.generateKey()
+        let backend = WaitingHomeBackend()
+        let server = HelperServer(backend: backend, credential: .key(key))
+        let port = try await server.start()
+        let client = try await RawClient(
+            transport: NetworkTransport(
+                connection: NWConnection(
+                    host: .ipv4(.loopback),
+                    port: port,
+                    using: HomeHelperPairing.parameters(key: key)
+                ),
+                heartbeatConfig: .init(enabled: false),
+                reconnectionConfig: .disabled
+            )
+        )
+        try await client.send(
+            id: "initialize",
+            method: Initialize.name,
+            params: [
+                "protocolVersion": "2025-06-18",
+                "capabilities": [String: Any](),
+                "clientInfo": ["name": "iMCP", "version": "1"],
+            ]
+        )
+        try await client.assertResult(id: "initialize")
+        try await client.notify(method: InitializedNotification.name)
+
+        try await client.send(id: "call", method: CallTool.name, params: ["name": "homes_list"])
+        await backend.waitUntilCalled()
+        try await client.notify(method: CancelledNotification.name, params: ["requestId": "call", "reason": "test"])
+        await backend.waitUntilFinished()
+
+        // The SDK answers each request in its own task, so two round trips give a response to the call time to arrive.
+        try await client.send(id: "ping", method: Ping.name)
+        try await client.assertResult(id: "ping")
+        try await client.send(id: "ping-again", method: Ping.name)
+        try await client.assertResult(id: "ping-again")
+        XCTAssertFalse(client.receivedResponse(to: "call"), "The cancelled call got a response")
+        withExtendedLifetime(server) {}
+    }
+
     func testKeepsEachHelpersLatestResultAcrossPasses() {
         let rejected = HomeService.PairingError.rejected.localizedDescription
         // The chosen helper runs without advertising while another helper rejects the code,
@@ -846,6 +889,36 @@ private struct SlowHomeBackend: HomeBackend {
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
         try await Task.sleep(for: .seconds(2))
         return .object(["homes": .array([])])
+    }
+}
+
+/// A backend whose calls wait until they are cancelled,
+/// and that wraps errors as `HomeKitBackend` does.
+private final class WaitingHomeBackend: HomeBackend, Sendable {
+    private let started = AsyncStream<Void>.makeStream()
+    private let finished = AsyncStream<Void>.makeStream()
+
+    func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
+        defer { finished.continuation.yield() }
+        started.continuation.yield()
+        do {
+            try await Task.sleep(for: .seconds(60))
+            return .object(["homes": .array([])])
+        } catch {
+            throw HomeError.toolCallError(for: error) { "\($0)" }
+        }
+    }
+
+    /// Returns once a call has started.
+    func waitUntilCalled() async {
+        var events = started.stream.makeAsyncIterator()
+        await events.next()
+    }
+
+    /// Returns once a call has ended.
+    func waitUntilFinished() async {
+        var events = finished.stream.makeAsyncIterator()
+        await events.next()
     }
 }
 

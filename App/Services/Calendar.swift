@@ -714,9 +714,7 @@ final class CalendarService: Service {
                 event = anyOccurrence
             }
 
-            // The occurrence that was resolved searches every calendar, so it
-            // can land in one the person deselected. Check the calendar of the
-            // event that is actually removed.
+            // Check write access in the calendar of the event that is actually removed.
             try self.requireWrite(event)
             let oldKey = self.key(for: event)
             try store.remove(event, span: span, commit: true)
@@ -1014,9 +1012,7 @@ final class CalendarService: Service {
                 )
             }
 
-            // The occurrence that was resolved searches every calendar, so it
-            // can land in one the person deselected. Check the calendar of the
-            // event that is actually updated.
+            // Check write access in the calendar of the event that is actually updated.
             try self.requireWrite(event)
             let oldKey = self.key(for: event)
 
@@ -1606,7 +1602,12 @@ final class CalendarService: Service {
                 CalendarAccount(
                     name: source,
                     calendars: calendars.sorted(byLocalizedName: \.title, tieBreaker: \.calendarIdentifier).map {
-                        CalendarAccount.Calendar(id: $0.calendarIdentifier, title: $0.title, color: $0.cgColor)
+                        CalendarAccount.Calendar(
+                            id: $0.calendarIdentifier,
+                            title: $0.title,
+                            color: $0.cgColor,
+                            allowsContentModifications: $0.allowsContentModifications
+                        )
                     }
                 )
             }
@@ -1628,12 +1629,22 @@ final class CalendarService: Service {
             calendars: nil
         )
         return eventStore.events(matching: predicate).first {
-            guard let occurrenceIdentifier = $0.eventIdentifier else { return false }
+            guard let occurrenceIdentifier = $0.eventIdentifier, isShared($0) else { return false }
             return
                 (occurrenceIdentifier == identifier || occurrenceIdentifier.hasPrefix(identifier + "/"))
                 && abs($0.startDate.timeIntervalSince(date)) < 1
         }
     }
+
+    /// Whether the event is in a shared calendar.
+    ///
+    /// An event in a calendar that isn't shared is treated as if it didn't exist,
+    /// so a client that sends only its identifier learns nothing about the calendar.
+    private func isShared(_ event: EKEvent) -> Bool {
+        guard let calendar = event.calendar else { return false }
+        return calendarSelectionStore.selection.isSelected(calendar.calendarIdentifier)
+    }
+
     /// Resolves an event identifier that may carry a detached-exception
     /// suffix ("<series>/RID=<n>"), which `event(withIdentifier:)` does not
     /// resolve, returning the event and the series identifier its occurrences
@@ -1642,11 +1653,11 @@ final class CalendarService: Service {
         event: EKEvent, seriesIdentifier: String
     )? {
         if let event = eventStore.event(withIdentifier: identifier) {
-            return (event, identifier)
+            return isShared(event) ? (event, identifier) : nil
         }
         guard let separator = identifier.range(of: "/RID=") else { return nil }
         let prefix = String(identifier[..<separator.lowerBound])
-        guard let event = eventStore.event(withIdentifier: prefix) else { return nil }
+        guard let event = eventStore.event(withIdentifier: prefix), isShared(event) else { return nil }
         return (event, prefix)
     }
 }
@@ -1692,6 +1703,7 @@ struct CalendarAccount {
         let title: String
         /// The calendar's color; a new calendar can have none.
         let color: CGColor?
+        var allowsContentModifications = true
 
         var selectionIdentifier: String { id }
         var selectionTitle: String { title }
