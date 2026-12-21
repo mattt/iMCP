@@ -194,7 +194,8 @@ actor HomeService: Service, HomeBackend {
     /// Calls `tool` in the helper.
     ///
     /// A change needs the person's approval first.
-    /// This connects before it asks, so that the person isn't asked about a change
+    /// A change with too many parts is refused before anything is looked up.
+    /// Then this connects before it asks, so that the person isn't asked about a change
     /// that can't be sent, and so that the window can name what the change refers to.
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
         guard !isRead(tool) else {
@@ -204,6 +205,7 @@ actor HomeService: Service, HomeBackend {
         guard let confirmer else {
             throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
         }
+        try HomeConfirmation.checkItemCount(of: input)
         try await activate()
         let request = try HomeConfirmation.request(
             tool: tool,
@@ -1173,6 +1175,32 @@ enum HomeConfirmation {
     /// A change with a longer line is refused rather than cut short.
     static let lineLength = 1000
 
+    /// The most values that a change can have, counting each string, number, true or false, and null
+    /// in every list and object, so that the person can read the whole change before the window times out.
+    /// A change with more is refused before anything is looked up.
+    static let itemCount = 500
+
+    /// The most characters that the window's body shows.
+    /// A change with a longer body is refused rather than cut short.
+    static let bodyLength = 20_000
+
+    /// Throws when `input` has more than `itemCount` values.
+    static func checkItemCount(of input: [String: Value]) throws {
+        var remaining = itemCount
+        func count(_ value: Value) throws {
+            switch value {
+            case .array(let items): try items.forEach(count)
+            case .object(let object): try object.values.forEach(count)
+            default:
+                remaining -= 1
+                guard remaining >= 0 else {
+                    throw HomeError("This change has too many parts for iMCP to show, so nothing was changed.")
+                }
+            }
+        }
+        try count(.object(input))
+    }
+
     /// The identifiers in `input`, read the way the helper reads them, so any spelling of a UUID counts.
     static func identifiers(in input: [String: Value]) -> [UUID] {
         func collect(_ value: Value) -> [UUID] {
@@ -1260,13 +1288,15 @@ enum HomeConfirmation {
     ///
     /// Each argument has a row. A list or an object, such as a scene's actions, has a row that says
     /// how much there is, and the window's body, which scrolls, has a line for each part of it.
-    /// Throws when a line is too long to show in full.
+    /// Throws when the change has more than `itemCount` values,
+    /// or when a line or the body is too long to show in full.
     static func request(
         tool: String,
         input: [String: Value],
         names: [UUID: String],
         clientName: String?
     ) throws -> OutboundConfirmationRequest {
+        try checkItemCount(of: input)
         func describe(_ value: Value) -> String {
             switch value {
             case .string(let text): UUID(uuidString: text).flatMap { names[$0] }.map { "\($0) (\(text))" } ?? text
@@ -1312,11 +1342,15 @@ enum HomeConfirmation {
             }
             details.append(.init(label: label, value: summary, maxLength: lineLength))
         }
+        let body = sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+        guard (body?.count ?? 0) <= bodyLength else {
+            throw HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
+        }
         return OutboundConfirmationRequest(
             action: action(for: tool),
             clientName: clientName,
             details: details,
-            body: sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+            body: body
         )
     }
 

@@ -220,6 +220,63 @@ final class HomeToolsTests: XCTestCase {
         }
     }
 
+    /// A change with more values than a person can read in time is refused, however short each one is.
+    func testConfirmationsRefuseTooManyItems() throws {
+        let id = Value.string(UUID().uuidString)
+        let many: [String: Value] = [
+            "room": id, "accessories": .array(Array(repeating: id, count: 100_000)),
+        ]
+        XCTAssertThrowsError(try HomeConfirmation.checkItemCount(of: many)) {
+            XCTAssertTrue($0.localizedDescription.contains("too many parts"))
+        }
+        XCTAssertThrowsError(
+            try HomeConfirmation.request(tool: "accessories_assign_room", input: many, names: [:], clientName: nil)
+        ) { XCTAssertTrue($0.localizedDescription.contains("nothing was changed")) }
+
+        // Values in nested lists and objects count too.
+        let actions = Value.array(
+            Array(repeating: ["characteristic": id, "value": true], count: HomeConfirmation.itemCount / 2 + 1)
+        )
+        XCTAssertThrowsError(try HomeConfirmation.checkItemCount(of: ["add_actions": actions]))
+
+        let most: [String: Value] = ["accessories": .array(Array(repeating: "a", count: HomeConfirmation.itemCount))]
+        XCTAssertNoThrow(try HomeConfirmation.checkItemCount(of: most))
+        XCTAssertThrowsError(try HomeConfirmation.checkItemCount(of: most.merging(["room": id]) { $1 }))
+    }
+
+    /// A body longer than a person can read in time is refused, from one long item or from many shorter ones.
+    func testConfirmationsRefuseALongBody() throws {
+        let long = Value.string(String(repeating: "a", count: 5_000_000))
+        XCTAssertThrowsError(
+            try HomeConfirmation.request(
+                tool: "accessories_assign_room",
+                input: ["accessories": [long]],
+                names: [:],
+                clientName: nil
+            )
+        ) { XCTAssertTrue($0.localizedDescription.contains("nothing was changed")) }
+
+        let line = Value.string(String(repeating: "a", count: HomeConfirmation.lineLength - 10))
+        let count = HomeConfirmation.bodyLength / HomeConfirmation.lineLength + 1
+        XCTAssertLessThan(count, HomeConfirmation.itemCount)
+        XCTAssertThrowsError(
+            try HomeConfirmation.request(
+                tool: "accessories_assign_room",
+                input: ["accessories": .array(Array(repeating: line, count: count))],
+                names: [:],
+                clientName: nil
+            )
+        ) { XCTAssertTrue($0.localizedDescription.contains("too long")) }
+
+        let shorter = try HomeConfirmation.request(
+            tool: "accessories_assign_room",
+            input: ["accessories": .array(Array(repeating: line, count: count - 2))],
+            names: [:],
+            clientName: nil
+        )
+        XCTAssertLessThanOrEqual(try XCTUnwrap(shorter.body).count, HomeConfirmation.bodyLength)
+    }
+
     /// A lookup that fails stops the change instead of asking about identifiers alone.
     func testAFailedLookupStopsTheChange() async throws {
         let id = UUID()
