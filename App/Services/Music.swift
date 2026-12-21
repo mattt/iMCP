@@ -5,8 +5,8 @@ import OSLog
 private let log = Logger.service("music")
 private let defaultSearchLimit = 10
 private let artworkSize = 512
-private let defaultPlaylistTrackLimit = 100
-private let maximumPlaylistTrackLimit = 500
+let defaultPlaylistTrackLimit = 100
+let maximumPlaylistTrackLimit = 500
 
 /// Reads and controls the Music app, searches the Apple Music catalog,
 /// and (when the person allows it) adds catalog items to the Music library.
@@ -35,7 +35,8 @@ final class MusicService: Service {
     /// Only the catalog tools, `music_catalog_search` and `music_library_add`, use MusicKit.
     /// The playback tools send Apple events to Music,
     /// and macOS asks for Automation permission the first time they do.
-    /// A MusicKit denial therefore leaves the service on with only the playback tools working.
+    /// A MusicKit denial therefore leaves the service on with the playback tools working,
+    /// and the playlist tools with only what Music's scripting tells them.
     func activate() async throws {
         let status = await MusicAuthorization.request()
         if status != .authorized {
@@ -153,7 +154,9 @@ final class MusicService: Service {
             return try await self.searchCatalog(with: arguments)
         }
 
-        musicLibraryTools
+        musicLibraryReadTools
+
+        musicLibraryWriteTools
 
         Tool(
             name: "music_library_add",
@@ -855,7 +858,7 @@ struct MusicPlaylistTrack: Encodable {
     let artist: String
     let album: String
     let duration: Double?
-    /// The exact Apple Music catalog (store) ID, from the library index.
+    /// The exact Apple Music catalog (store) ID.
     var catalogID: String? = nil
     /// When the track was added to the library, in ISO 8601.
     var dateAdded: String? = nil
@@ -1022,6 +1025,7 @@ extension MusicService {
         """
     }
 
+    /// Reads the playlists through Music, for when iMCP can't read the library itself.
     func fetchPlaylistsByScript() async throws -> [MusicPlaylist] {
         let descriptor = try await executeAppleScript(Self.playlistsScript)
         return listItems(from: descriptor).compactMap { item in

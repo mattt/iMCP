@@ -5,7 +5,7 @@ import iTunesLibrary
 import os
 
 // Reading the Music library through the iTunesLibrary framework, and the Apple Music API calls
-// that put catalog songs in a playlist or the library.
+// that put catalog songs in a playlist.
 //
 // Music's scripting interface has no catalog ID, explicit flag, or songs that are only in playlists.
 // iTunesLibrary has all three, and lists the playlists in folders that scripting leaves out.
@@ -27,7 +27,7 @@ struct MusicLibrarySnapshot: Sendable {
         let contentRating: String?
         /// False for a song that is only in playlists.
         let inLibrary: Bool
-        let duration: Double?
+        var duration: Double? = nil
     }
 
     struct Playlist: Sendable, Equatable {
@@ -38,8 +38,8 @@ struct MusicLibrarySnapshot: Sendable {
         let parentID: String?
         /// Track IDs in playlist order. A folder's are empty.
         let trackIDs: [String]
-        let dateAdded: Date?
-        let globalID: String?
+        var dateAdded: Date? = nil
+        var globalID: String? = nil
     }
 
     let tracks: [String: Track]
@@ -56,19 +56,21 @@ struct MusicLibrarySnapshot: Sendable {
         }
         return result
     }
+}
 
-    /// The tracks with a catalog ID, by that ID.
-    var tracksByCatalogID: [String: [Track]] {
-        var result: [String: [Track]] = [:]
-        for track in tracks.values {
-            if let catalogID = track.catalogID { result[catalogID, default: []].append(track) }
+/// Why a library read failed.
+enum MusicLibraryError: LocalizedError, Equatable {
+    case invalid(String)
+    case unreadable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let message):
+            return "Invalid argument: \(message)"
+        case .unreadable(let reason):
+            return
+                "iMCP can't read the Music library (\(reason)). Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
         }
-        return result
-    }
-
-    /// Whether a library track has exactly this catalog ID.
-    func isInLibrary(catalogID: String) -> Bool {
-        tracks.values.contains { $0.catalogID == catalogID && $0.inLibrary }
     }
 }
 
@@ -86,9 +88,7 @@ enum MusicLibraryIndex {
         do {
             library = try ITLibrary(apiVersion: "1.1", options: .lazyLoadData)
         } catch {
-            throw MusicPlaylistWriteError.scriptFailed(
-                "iMCP can't read the Music library (\(error.localizedDescription)). Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
-            )
+            throw MusicLibraryError.unreadable(error.localizedDescription)
         }
         var tracks: [String: MusicLibrarySnapshot.Track] = [:]
         for item in library.allMediaItems {
@@ -306,6 +306,76 @@ actor MusicCreations {
         }
         for try await value in stream { return value }
         throw CancellationError()
+    }
+}
+
+/// Telling the playlist or folder that Apple Music just made from others with the same name.
+///
+/// Apple Music gives its own ID for what it made, and Music shows it later under another, so the two are matched by
+/// name and place. Creations with the same name run one at a time, so that two of them never wait for each other's.
+actor MusicNewItems {
+    private struct Key: Hashable {
+        var kind: String
+        var name: String
+    }
+
+    static let shared = MusicNewItems()
+    /// How long one that Music never showed can still turn up and be taken for a later one.
+    static let lifetime: TimeInterval = 600
+
+    private var running: Set<Key> = []
+    private var waiting: [Key: [CheckedContinuation<Void, Never>]] = [:]
+    private var unseen: [Key: [(folderID: String?, at: Date)]] = [:]
+
+    /// Runs `work` once no other creation of this kind and name is running.
+    func oneAtATime(kind: String, name: String, _ work: @Sendable () async throws -> Value) async throws -> Value {
+        let key = Key(kind: kind, name: name)
+        if !running.insert(key).inserted {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
+        defer {
+            if var next = waiting[key], !next.isEmpty {
+                next.removeFirst().resume()
+                waiting[key] = next.isEmpty ? nil : next
+            } else {
+                running.remove(key)
+            }
+        }
+        return try await work()
+    }
+
+    /// Notes a creation that Music hadn't shown when its call gave up.
+    func gaveUp(kind: String, name: String, folderID: String?, at date: Date = Date()) {
+        unseen[Key(kind: kind, name: name), default: []].append((folderID, date))
+    }
+
+    /// The folders of the creations with this name that Music may still show; nil is the top level.
+    func unseenFolders(kind: String, name: String, now: Date = Date()) -> [String?] {
+        let key = Key(kind: kind, name: name)
+        unseen[key]?.removeAll { now.timeIntervalSince($0.at) > Self.lifetime }
+        return unseen[key]?.map(\.folderID) ?? []
+    }
+
+    /// The ID of the new playlist or folder, or nil while Music doesn't show one that can only be it.
+    ///
+    /// It is the one new item of its name in the right folder. Music can show an item at the top level before it puts
+    /// it in its folder, so that one counts too, unless an earlier creation may be the one that turned up.
+    static func find(
+        kind: String,
+        name: String,
+        folderID: String?,
+        before: Set<String>,
+        unseenFolders: [String?],
+        in playlists: [MusicLibrarySnapshot.Playlist]
+    ) -> String? {
+        let new = playlists.filter { !before.contains($0.id) && $0.kind == kind && $0.name == name }
+        let inPlace = new.filter { $0.parentID == folderID }
+        if !inPlace.isEmpty {
+            let mayBeEarlier = folderID == nil ? !unseenFolders.isEmpty : unseenFolders.contains(folderID)
+            return inPlace.count == 1 && !mayBeEarlier ? inPlace[0].id : nil
+        }
+        let atTop = new.filter { $0.parentID == nil }
+        return atTop.count == 1 && unseenFolders.isEmpty ? atTop[0].id : nil
     }
 }
 
@@ -617,9 +687,14 @@ enum MusicCloudLibrary {
     }
 
     /// Appends catalog songs to a library playlist, in order. It doesn't add them to the library.
-    static func appendToPlaylist(_ catalogIDs: [String], cloudPlaylistID: String) async throws {
-        for start in stride(from: 0, to: catalogIDs.count, by: 25) {
-            let chunk = catalogIDs[start ..< min(start + 25, catalogIDs.count)]
+    ///
+    /// The songs go in several requests. `willSend` gets each request's songs just before it, and stops there by throwing.
+    static func appendToPlaylist(
+        _ catalogIDs: [String],
+        cloudPlaylistID: String,
+        willSend: ([String]) throws -> Void
+    ) async throws {
+        try await inRequests(catalogIDs, willSend: willSend) { chunk in
             let body = try JSONSerialization.data(withJSONObject: [
                 "data": chunk.map { ["id": $0, "type": "songs"] }
             ])
@@ -628,6 +703,18 @@ enum MusicCloudLibrary {
                 method: "POST",
                 body: body
             )
+        }
+    }
+
+    static func inRequests(
+        _ catalogIDs: [String],
+        willSend: ([String]) throws -> Void,
+        send: ([String]) async throws -> Void
+    ) async throws {
+        for start in stride(from: 0, to: catalogIDs.count, by: 25) {
+            let chunk = Array(catalogIDs[start ..< min(start + 25, catalogIDs.count)])
+            try willSend(chunk)
+            try await send(chunk)
         }
     }
 

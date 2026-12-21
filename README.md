@@ -75,7 +75,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/music.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Music</strong></td>
-    <td>See what's playing in the Music app, control playback, list your playlists and their tracks, search the Apple Music catalog, and add songs, albums, playlists, and music videos from the catalog to your library. Playback and playlist tools need Automation permission for Music; the catalog tools need Apple Music access, and adding to your library needs an Apple Music subscription with Sync Library on.</td>
+    <td>See what's playing in the Music app, control playback, list your playlists, folders, and their tracks, list and filter the songs in your library, search the Apple Music catalog, and add songs, albums, playlists, and music videos from the catalog to your library. Playback and playlist tools need Automation permission for Music; the catalog tools and the library's song and folder lists need Apple Music access, and adding to your library needs an Apple Music subscription with Sync Library on.</td>
   </tr>
   <tr>
     <th width="48">
@@ -110,7 +110,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/shortcuts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Shortcuts</strong></td>
-    <td>List and run shortcuts on your Mac, with optional text input.</td>
+    <td>List and run shortcuts on your Mac, with optional text input. iMCP asks you before each run.</td>
   </tr>
   <tr>
     <th width="48">
@@ -258,6 +258,16 @@ and has no "always allow",
 so each send needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
+Capture asks in the same window before each picture, recording, or screenshot,
+and names the camera and delay, the microphone and length,
+or the screen, window, or app that it will capture.
+A recording uses the Mac's sound input when it starts,
+so the window names the current input only as the current one:
+if the input changes while the window is open,
+such as when a headset disconnects,
+the recording comes from the new input.
+Capture's tools count as tools that make changes,
+and its switch starts on, so they stay available after an update.
 
 ### Approve connections
 

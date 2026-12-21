@@ -2,149 +2,15 @@ import Foundation
 import MCP
 import OSLog
 
-// The Music tools for playlists, folders and the library.
+// The Music tools that change playlists and folders; `MusicLibraryReads.swift` has the ones that read them.
 // Playlist and library membership stay independent; see `MusicPlaylistWrites.swift`.
 
 private let log = Logger.service("music")
 private let writesNote =
     "Allowed only while \"Allow tools that make changes\" is on in iMCP's Music settings."
-private let defaultLibraryLimit = 100
-private let maximumLibraryLimit = 1000
-
-private func iso(_ date: Date?) -> Value {
-    date.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null
-}
 
 extension MusicService {
-    @ToolBuilder var musicLibraryTools: [Tool] {
-        Tool(
-            name: "music_playlists_list",
-            description:
-                "List every playlist and folder in the user's Music library, including the ones inside folders, with each one's ID, kind (user, smart, folder or system), number of tracks, and parentID, the folder it is in. Pass an ID to music_playlist_tracks to read a playlist's tracks; music_folders_list shows the folders as a tree.",
-            inputSchema: .object(properties: [:], additionalProperties: false),
-            annotations: .init(title: "List Playlists", readOnlyHint: true, openWorldHint: false)
-        ) { _ in
-            guard let snapshot = try? await MusicLibraryIndex.read() else {
-                return try await self.fetchPlaylistsByScript()
-            }
-            return snapshot.playlists.map {
-                MusicPlaylist(
-                    id: $0.id,
-                    name: $0.name,
-                    kind: $0.kind,
-                    trackCount: $0.trackIDs.count,
-                    parentID: $0.parentID
-                )
-            }
-        }
-
-        Tool(
-            name: "music_folders_list",
-            description:
-                "List the user's playlist folders as a tree: each folder's ID and name, the playlists in it (ID, name, kind, track count) and the folders inside it. Playlists at the top level are under topLevelPlaylists.",
-            inputSchema: .object(properties: [:], additionalProperties: false),
-            annotations: .init(title: "List Playlist Folders", readOnlyHint: true, openWorldHint: false)
-        ) { _ in
-            let snapshot = try await MusicLibraryIndex.read()
-            let shown = snapshot.playlists.filter { $0.kind != "system" }
-            func entry(_ playlist: MusicLibrarySnapshot.Playlist) -> Value {
-                [
-                    "id": .string(playlist.id), "name": .string(playlist.name), "kind": .string(playlist.kind),
-                    "trackCount": .int(playlist.trackIDs.count),
-                ]
-            }
-            func folder(_ playlist: MusicLibrarySnapshot.Playlist) -> Value {
-                let children = shown.filter { $0.parentID == playlist.id }
-                return [
-                    "id": .string(playlist.id), "name": .string(playlist.name),
-                    "parentID": playlist.parentID.map(Value.string) ?? .null,
-                    "playlists": .array(children.filter { $0.kind != "folder" }.map(entry)),
-                    "folders": .array(children.filter { $0.kind == "folder" }.map(folder)),
-                ]
-            }
-            return [
-                "folders": .array(shown.filter { $0.kind == "folder" && $0.parentID == nil }.map(folder)),
-                "topLevelPlaylists": .array(shown.filter { $0.kind != "folder" && $0.parentID == nil }.map(entry)),
-            ] as Value
-        }
-
-        Tool(
-            name: "music_playlist_tracks",
-            description:
-                "Get the tracks of a playlist in the user's Music library, in playlist order, one page at a time. Each track has its ID, name, artist, album, duration, exact Apple Music catalogID, dateAdded (to the library, ISO 8601), contentRating (explicit or clean) and inLibrary (false for a song that is only in playlists). The result includes the playlist's total track count and nextOffset; pass nextOffset as offset to get the next page, until it is null.",
-            inputSchema: .object(
-                properties: [
-                    "id": .string(description: "The playlist's ID, from music_playlists_list"),
-                    "limit": .integer(
-                        description: "Maximum number of tracks to return",
-                        default: 100,
-                        minimum: 1,
-                        maximum: 500
-                    ),
-                    "offset": .integer(
-                        description: "Number of tracks to skip from the start of the playlist",
-                        default: 0,
-                        minimum: 0
-                    ),
-                ],
-                required: ["id"],
-                additionalProperties: false
-            ),
-            annotations: .init(title: "Get Playlist Tracks", readOnlyHint: true, openWorldHint: false)
-        ) { arguments in
-            let id = try Self.playlistID(from: arguments["id"])
-            let (offset, limit) = try Self.playlistTrackPage(from: arguments)
-            var page = try await self.fetchPlaylistTracks(id: id, offset: offset, limit: limit)
-            if let snapshot = try? await MusicLibraryIndex.read() {
-                page.tracks = page.tracks.map { track in
-                    guard let info = snapshot.tracks[track.id] else { return track }
-                    var track = track
-                    track.catalogID = info.catalogID
-                    track.dateAdded = info.dateAdded.map { ISO8601DateFormatter().string(from: $0) }
-                    track.contentRating = info.contentRating
-                    track.inLibrary = info.inLibrary
-                    return track
-                }
-            }
-            return page
-        }
-
-        Tool(
-            name: "music_library_tracks",
-            description:
-                "List the songs in the user's Music library, newest first, with filters. Each track has its ID, name, artist, album, genre, dateAdded (ISO 8601), exact Apple Music catalogID, contentRating (explicit or clean; absent when neither), explicit (true or false), inLibrary, and playlists: the playlists the user filled that it is in (smart playlists are left out). Songs that are only in playlists are left out unless includePlaylistOnly is true. Text filters match any part, ignoring case.",
-            inputSchema: .object(
-                properties: [
-                    "addedAfter": .string(description: "Only songs added at or after this time, ISO 8601"),
-                    "addedBefore": .string(description: "Only songs added before this time, ISO 8601"),
-                    "artist": .string(description: "Only songs whose artist contains this text"),
-                    "album": .string(description: "Only songs whose album contains this text"),
-                    "genre": .string(description: "Only songs whose genre contains this text"),
-                    "name": .string(description: "Only songs whose title contains this text"),
-                    "catalogIDs": .array(
-                        description: "Only songs with these exact catalog IDs",
-                        items: .string()
-                    ),
-                    "explicit": .boolean(description: "Only explicit songs (true) or only songs that aren't (false)"),
-                    "includePlaylistOnly": .boolean(
-                        description: "Also list songs that are in playlists but not in the library",
-                        default: false
-                    ),
-                    "limit": .integer(
-                        description: "Maximum number of songs to return",
-                        default: .int(defaultLibraryLimit),
-                        minimum: 1,
-                        maximum: maximumLibraryLimit
-                    ),
-                    "offset": .integer(description: "Number of matching songs to skip", default: 0, minimum: 0),
-                ],
-                additionalProperties: false
-            ),
-            annotations: .init(title: "List Library Songs", readOnlyHint: true, openWorldHint: false)
-        ) { arguments in
-            try await self.libraryTracks(arguments)
-        }
-
+    @ToolBuilder var musicLibraryWriteTools: [Tool] {
         Tool(
             name: "music_playlist_create",
             description:
@@ -181,7 +47,9 @@ extension MusicService {
                 .init(kind: "playlist", name: validName, folderID: folderID),
                 again: arguments["allowDuplicate"]?.boolValue == true
             ) {
-                try await self.createPlaylist(name: validName, description: description, folderID: folderID)
+                try await MusicNewItems.shared.oneAtATime(kind: "user", name: validName) {
+                    try await self.createPlaylist(name: validName, description: description, folderID: folderID)
+                }
             }
         }
 
@@ -216,7 +84,9 @@ extension MusicService {
                 .init(kind: "folder", name: validName, folderID: parentID),
                 again: arguments["allowDuplicate"]?.boolValue == true
             ) {
-                try await self.createFolder(name: validName, parentID: parentID)
+                try await MusicNewItems.shared.oneAtATime(kind: "folder", name: validName) {
+                    try await self.createFolder(name: validName, parentID: parentID)
+                }
             }
         }
 
@@ -470,7 +340,15 @@ extension MusicService {
         return try MusicPlaylistWrites.validatedID(value, name: name)
     }
 
+    /// Stops a change that was cancelled, or whose permission was turned off, since its call began.
+    /// A change can wait minutes for iCloud or for Music, so this runs right before each step that changes something.
+    private func requireWritesAllowed() throws {
+        try Task.checkCancellation()
+        guard areWritesEnabled() else { throw MusicPlaylistWriteError.writesTurnedOff }
+    }
+
     func runPlaylistScript(_ call: NSAppleScript.Subroutine) async throws -> NSAppleEventDescriptor {
+        if MusicPlaylistScripts.changesMusic(call) { try requireWritesAllowed() }
         guard let target = MusicPlaylistScripts.wakeTarget(of: call) else {
             return try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
         }
@@ -482,6 +360,7 @@ extension MusicService {
                 MusicPlaylistScripts.source,
                 calling: MusicPlaylistScripts.wakeCloud(playlistID: target)
             )
+            try requireWritesAllowed()
         }
         let result = try await executeAppleScript(MusicPlaylistScripts.source, calling: call)
         await MusicCloudEdits.shared.edited()
@@ -579,84 +458,6 @@ extension MusicService {
         return job.value()
     }
 
-    // MARK: Library
-
-    func libraryTracks(_ arguments: [String: Value]) async throws -> Value {
-        func text(_ key: String) -> String? {
-            arguments[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        func date(_ key: String) throws -> Date? {
-            guard let raw = text(key) else { return nil }
-            guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: raw) else {
-                throw MusicPlaylistWriteError.invalid("\(key) must be an ISO 8601 date or time")
-            }
-            return parsed.date
-        }
-        let after = try date("addedAfter")
-        let before = try date("addedBefore")
-        let catalogIDs = Set(try MusicPlaylistWrites.validatedCatalogIDs(from: arguments["catalogIDs"]))
-        let explicit = arguments["explicit"]?.boolValue
-        let includePlaylistOnly = arguments["includePlaylistOnly"]?.boolValue ?? false
-        let limit =
-            try arguments["limit"].map { value -> Int in
-                guard let limit = Self.exactInt(from: value), (1 ... maximumLibraryLimit).contains(limit) else {
-                    throw MusicPlaylistWriteError.invalid("limit must be an integer from 1 to \(maximumLibraryLimit)")
-                }
-                return limit
-            } ?? defaultLibraryLimit
-        let offset =
-            try arguments["offset"].map { value -> Int in
-                guard let offset = Self.exactInt(from: value), offset >= 0 else {
-                    throw MusicPlaylistWriteError.invalid("offset must be a non-negative integer")
-                }
-                return offset
-            } ?? 0
-
-        let snapshot = try await MusicLibraryIndex.read()
-        let memberships = snapshot.memberships
-        func contains(_ field: String, _ key: String) -> Bool {
-            guard let wanted = text(key) else { return true }
-            return field.localizedCaseInsensitiveContains(wanted)
-        }
-        let matching = snapshot.tracks.values
-            .filter { track in
-                (includePlaylistOnly || track.inLibrary)
-                    && after.map { (track.dateAdded ?? .distantPast) >= $0 } ?? true
-                    && before.map { (track.dateAdded ?? .distantFuture) < $0 } ?? true
-                    && contains(track.artist, "artist") && contains(track.album, "album")
-                    && contains(track.genre, "genre") && contains(track.name, "name")
-                    && (catalogIDs.isEmpty || track.catalogID.map(catalogIDs.contains) == true)
-                    && explicit.map { ($0 == (track.contentRating == "explicit")) } ?? true
-            }
-            .sorted { ($0.dateAdded ?? .distantPast, $0.id) > ($1.dateAdded ?? .distantPast, $1.id) }
-        let page = matching.dropFirst(offset).prefix(limit)
-        let next = offset + limit < matching.count ? Value.int(offset + limit) : .null
-        return [
-            "total": .int(matching.count),
-            "offset": .int(offset),
-            "nextOffset": next,
-            "libraryTrackCount": .int(snapshot.tracks.values.filter(\.inLibrary).count),
-            "tracks": .array(
-                page.map { track in
-                    [
-                        "id": .string(track.id), "name": .string(track.name), "artist": .string(track.artist),
-                        "album": .string(track.album), "genre": .string(track.genre),
-                        "dateAdded": iso(track.dateAdded),
-                        "catalogID": track.catalogID.map(Value.string) ?? .null,
-                        "contentRating": track.contentRating.map(Value.string) ?? .null,
-                        "explicit": .bool(track.contentRating == "explicit"),
-                        "inLibrary": .bool(track.inLibrary),
-                        "playlists": .array(
-                            (memberships[track.id] ?? []).map {
-                                ["id": .string($0.id), "name": .string($0.name)] as Value
-                            }
-                        ),
-                    ] as Value
-                }
-            ),
-        ] as Value
-    }
-
     // MARK: Adding to a playlist
 
     func addToPlaylist(_ id: String, trackIDs: [String], catalogIDs: [String], background: Bool?) async throws
@@ -752,6 +553,8 @@ extension MusicService {
 
     private func runPlaylistAdd(job jobID: String, wait: Duration) async {
         guard let playlistID = await MusicCatalogAdd.Jobs.shared.job(jobID)?.playlistID else { return }
+        // The songs that Apple Music was asked to add, whether or not it answered.
+        var sent = Set<String>()
         await runJob(jobID) { progress in
             let clock = ContinuousClock()
             var mark = clock.now
@@ -779,7 +582,18 @@ extension MusicService {
 
             mark = clock.now
             let sending = progress.songs.filter { $0.error == nil }.map(\.catalogID)
-            try await MusicCloudLibrary.appendToPlaylist(sending, cloudPlaylistID: cloudID)
+            do {
+                try await MusicCloudLibrary.appendToPlaylist(sending, cloudPlaylistID: cloudID) { songs in
+                    try self.requireWritesAllowed()
+                    sent.formUnion(songs)
+                }
+            } catch let stop as MusicPlaylistWriteError where stop == .writesTurnedOff && !sent.isEmpty {
+                // Some are on their way, so the job goes on to report those.
+                for index in progress.songs.indices where progress.songs[index].error == nil {
+                    guard !sent.contains(progress.songs[index].catalogID) else { continue }
+                    progress.songs[index].error = stop.localizedDescription
+                }
+            }
             progress.timing["sendSeconds"] = mark.seconds
             await progress.save(nil)
 
@@ -794,7 +608,7 @@ extension MusicService {
                 snapshot = try await MusicLibraryIndex.read()
                 let after = snapshot.playlist(playlistID)?.trackIDs ?? []
                 let entries = MusicCatalogAdd.newEntries(before: before, after: after)
-                let final = entries.count >= sending.count || clock.now >= deadline
+                let final = entries.count >= sent.count || clock.now >= deadline
                 MusicCatalogAdd.assign(
                     &progress.songs,
                     entries: entries,
@@ -830,6 +644,12 @@ extension MusicService {
                 if final || !progress.songs.contains(where: \.isAwaited) { break }
             }
         }
+        // A song that was never sent isn't on its way, so adding it again must send it.
+        let songs = await MusicCatalogAdd.Jobs.shared.job(jobID)?.songs ?? []
+        await MusicCatalogAdd.InFlightSongs.shared.arrived(
+            songs.map(\.catalogID).filter { !sent.contains($0) },
+            playlistID: playlistID
+        )
     }
 
     /// Waits, after a script edit to the playlist, until the cloud copy lists the same songs in the same order as
@@ -923,6 +743,7 @@ extension MusicService {
         var cloudID: String?
         var parent: String?
         if let folder { parent = try await cloudFolderID(folder, in: snapshot) }
+        try requireWritesAllowed()
         var canUseAppleMusic = false
         do {
             try await authorizeCatalogAccess()
@@ -944,7 +765,7 @@ extension MusicService {
         }
         var id: String?
         if let cloudID {
-            guard let shown = try await waitForNew(kind: "user", name: name, before: before) else {
+            guard let shown = try await waitForNew(kind: "user", name: name, folderID: folderID, before: before) else {
                 throw MusicPlaylistWriteError.failed(
                     "Apple Music made the playlist \"\(name)\" (cloud ID \(cloudID)), but Music hasn't shown it yet. Look for it with music_playlists_list in a minute rather than creating it again."
                 )
@@ -995,6 +816,7 @@ extension MusicService {
                     throw MusicPlaylistWriteError.failed("Apple Music couldn't be asked about the parent folder.")
                 }
             }
+            try requireWritesAllowed()
             cloudID = try await MusicCloudLibrary.createFolder(name: name, parent: parent)
         } catch {
             throw MusicPlaylistWriteError.failed(
@@ -1002,7 +824,7 @@ extension MusicService {
             )
         }
         let before = Set(snapshot.playlists.map(\.id))
-        guard let id = try await waitForNew(kind: "folder", name: name, before: before) else {
+        guard let id = try await waitForNew(kind: "folder", name: name, folderID: parentID, before: before) else {
             throw MusicPlaylistWriteError.failed(
                 "Apple Music made the folder \"\(name)\" (cloud ID \(cloudID)), but Music hasn't shown it yet. Look for it with music_folders_list in a minute rather than creating it again."
             )
@@ -1050,15 +872,27 @@ extension MusicService {
     }
 
     /// Waits for Music to show what Apple Music just made. Music only brings it down from iCloud while it's open.
-    private func waitForNew(kind: String, name: String, before: Set<String>) async throws -> String? {
+    private func waitForNew(
+        kind: String,
+        name: String,
+        folderID: String?,
+        before: Set<String>
+    ) async throws -> String? {
+        let unseen = await MusicNewItems.shared.unseenFolders(kind: kind, name: name)
         let deadline = ContinuousClock.now + .seconds(90)
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .seconds(2))
-            let found = try await MusicLibraryIndex.read().playlists.first {
-                !before.contains($0.id) && $0.kind == kind && $0.name == name
-            }
-            if let found { return found.id }
+            let found = MusicNewItems.find(
+                kind: kind,
+                name: name,
+                folderID: folderID,
+                before: before,
+                unseenFolders: unseen,
+                in: try await MusicLibraryIndex.read().playlists
+            )
+            if let found { return found }
         }
+        await MusicNewItems.shared.gaveUp(kind: kind, name: name, folderID: folderID)
         return nil
     }
 
@@ -1290,6 +1124,11 @@ extension MusicService {
         else {
             throw MusicPlaylistWriteError.scriptFailed(
                 "the playlist changed while the track was being added, so the old track was left in place. The new one is at the end."
+            )
+        }
+        guard areWritesEnabled() else {
+            throw MusicPlaylistWriteError.failed(
+                "\"Allow tools that make changes\" was turned off while the track was being added, so the old track was left in place. The new one is at the end."
             )
         }
         let (name, confirmed) = try await moveNewEntry(

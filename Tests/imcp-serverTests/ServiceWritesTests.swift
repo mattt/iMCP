@@ -79,6 +79,20 @@ final class ServiceWritesTests: XCTestCase {
         XCTAssertEqual(MailService.shared.writeToolNames, ["mail_compose"])
     }
 
+    /// The camera, microphone, and screen tools need "Allow tools that make changes", like any write.
+    func testCaptureToolsAreWrites() {
+        let annotations = CaptureConfirmation.annotations(title: "Take Picture")
+        XCTAssertEqual(annotations.readOnlyHint, false)
+        XCTAssertEqual(annotations.destructiveHint, false)
+        let tool = Tool(
+            name: "capture_take_picture",
+            description: "Takes a picture.",
+            inputSchema: .object(properties: [:], additionalProperties: false),
+            annotations: annotations
+        ) { _ in "captured" }
+        XCTAssertTrue(tool.isWrite)
+    }
+
     // MARK: - Defaults
 
     func testServicesThatAlreadyHadWritesStartWithThemOn() {
@@ -89,22 +103,30 @@ final class ServiceWritesTests: XCTestCase {
     func testMusicWritesAreOffForNewInstallsOnly() {
         let music = MusicService.shared
         XCTAssertFalse(music.writesEnabledByDefault)
-        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifSet: "musicEnabled", defaults: defaults)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
         XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
 
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(true, forKey: "musicEnabled")
-        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifSet: "musicEnabled", defaults: defaults)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
         XCTAssertTrue(music.areWritesEnabled(defaults: defaults))
+
+        // Someone who has Music off gets the new default, also when they turn it on later.
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(false, forKey: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        defaults.set(true, forKey: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
 
         // A choice the person made is kept, and the step runs once.
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(true, forKey: "musicEnabled")
         ServiceWrites.setEnabled(false, serviceID: music.serviceID, defaults: defaults)
-        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifSet: "musicEnabled", defaults: defaults)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
         XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
         defaults.removeObject(forKey: ServiceWrites.settingKey(forService: music.serviceID))
-        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifSet: "musicEnabled", defaults: defaults)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
         XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
     }
 
@@ -306,6 +328,105 @@ final class ServiceWritesTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - Capture confirmations
+
+    func testCaptureConfirmationsNameWhatWillBeCaptured() {
+        let picture = CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 2.5, clientName: "Claude")
+        XCTAssertEqual(picture.action, "Take Picture")
+        XCTAssertEqual(picture.clientName, "Claude")
+        XCTAssertEqual(picture.details.map(\.label), ["Camera", "Delay"])
+        XCTAssertEqual(picture.details.map(\.value), ["FaceTime HD Camera", "2.5 seconds"])
+
+        let audio = CaptureConfirmation.audio(
+            currentInput: "Studio Display Microphone",
+            duration: 300,
+            clientName: nil
+        )
+        XCTAssertEqual(audio.action, "Record Audio")
+        XCTAssertNil(audio.clientName)
+        XCTAssertEqual(
+            audio.details.map(\.value),
+            ["The system input when recording starts, now \"Studio Display Microphone\"", "300 seconds"]
+        )
+        let noInput = CaptureConfirmation.audio(currentInput: nil, duration: 10, clientName: nil)
+        XCTAssertEqual(noInput.details.first?.value, "The system input when recording starts")
+
+        XCTAssertEqual(CaptureConfirmation.seconds(1), "1 second")
+        XCTAssertEqual(CaptureConfirmation.seconds(0), "0 seconds")
+        XCTAssertEqual(CaptureConfirmation.seconds(0.25), "0.3 seconds")
+    }
+
+    func testScreenshotConfirmationsNameTheAppBeforeTheTitle() {
+        let display = CaptureConfirmation.screenshot(.display(id: 1), clientName: nil)
+        XCTAssertEqual(display.action, "Take Screenshot")
+        XCTAssertEqual(display.details.map(\.value), ["The whole screen of display 1"])
+
+        let title = String(repeating: "A long title ", count: 100)
+        let window = CaptureConfirmation.screenshot(.window(id: 42, app: "Mail", title: title), clientName: nil)
+        XCTAssertEqual(window.details.map(\.label), ["Captures", "App", "Window ID", "Title"])
+        XCTAssertEqual(window.details.prefix(3).map(\.value), ["One window", "Mail", "42"])
+        XCTAssertTrue(window.details[3].value.hasSuffix("…"))
+
+        let untitled = CaptureConfirmation.screenshot(.window(id: 7, app: nil, title: ""), clientName: nil)
+        XCTAssertEqual(untitled.details.map(\.value), ["One window", "An unknown app", "7"])
+
+        let app = CaptureConfirmation.screenshot(
+            .application(name: "Mail", bundleID: "com.apple.mail", displayID: 2),
+            clientName: nil
+        )
+        XCTAssertEqual(app.details.map(\.label), ["Captures", "App", "Bundle ID"])
+        XCTAssertEqual(
+            app.details.map(\.value),
+            ["The app's on-screen windows on display 2", "Mail", "com.apple.mail"]
+        )
+
+    }
+
+    /// Approves after turning the setting off, as if the person turned it off while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testACaptureStopsWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        do {
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+                tool: "capture_take_picture",
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            )
+            XCTFail("An approved capture went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "capture_take_picture"))
+        }
+    }
+
+    func testACaptureGoesAheadWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        try await CaptureConfirmation.approve(
+            CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+            tool: "capture_take_picture",
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        )
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
 

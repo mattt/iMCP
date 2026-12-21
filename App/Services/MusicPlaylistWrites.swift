@@ -20,6 +20,8 @@ enum MusicPlaylistWriteError: LocalizedError, CustomStringConvertible, Equatable
     case scriptFailed(String)
     /// A failure whose text is already complete.
     case failed(String)
+    /// The person turned off the Music service's write switch while the call was waiting.
+    case writesTurnedOff
 
     var description: String { localizedDescription }
 
@@ -38,6 +40,9 @@ enum MusicPlaylistWriteError: LocalizedError, CustomStringConvertible, Equatable
             return "Music could not complete the request: \(message)"
         case .failed(let message):
             return message
+        case .writesTurnedOff:
+            return
+                "\"Allow tools that make changes\" was turned off in iMCP's Music settings, so this change wasn't made."
         }
     }
 }
@@ -116,28 +121,10 @@ enum MusicPlaylistWrites {
     /// Checks a list of Apple Music catalog song IDs, as music_catalog_search returns them:
     /// up to ``maximumTracks`` IDs made of digits, without repeats. Absent or null is no IDs.
     static func validatedCatalogIDs(from value: Value?) throws -> [String] {
-        guard let value, !value.isNull else { return [] }
-        guard let items = value.arrayValue else {
-            throw MusicPlaylistWriteError.invalid("catalogIDs must be an array of catalog song IDs")
-        }
-        var ids: [String] = []
-        for item in items {
-            guard let id = item.stringValue?.trimmingCharacters(in: .whitespaces), isCatalogID(id) else {
-                throw MusicPlaylistWriteError.invalid(
-                    "each catalog ID must be a song's numeric ID, as music_catalog_search returns it for type song"
-                )
-            }
-            if !ids.contains(id) { ids.append(id) }
-        }
-        guard ids.count <= maximumTracks else {
-            throw MusicPlaylistWriteError.invalid("catalogIDs can have at most \(maximumTracks) IDs")
-        }
-        return ids
+        try MusicLibraryQuery.catalogIDs(from: value)
     }
 
-    static func isCatalogID(_ id: String) -> Bool {
-        (1 ... 20).contains(id.count) && id.allSatisfy { $0.isASCII && $0.isNumber }
-    }
+    static func isCatalogID(_ id: String) -> Bool { MusicLibraryQuery.isCatalogID(id) }
 
     /// The track IDs and catalog IDs of one add: at least one of either, and no more than ``maximumTracks`` together.
     static func validatedAddition(
@@ -362,17 +349,39 @@ enum MusicPlaylistScripts {
             end tell
         end tracktitles
 
+        on samelist(someIDs, otherIDs)
+            if (count of someIDs) is not (count of otherIDs) then return false
+            repeat with i from 1 to count of someIDs
+                if ((item i of someIDs) as text) is not ((item i of otherIDs) as text) then return false
+            end repeat
+            return true
+        end samelist
+
         on requireorder(thePlaylist, expectedIDs)
             -- Positions are only good for the order they were read from: refuse if the playlist changed since.
             tell application id "com.apple.Music"
                 set currentIDs to persistent ID of every track of thePlaylist
             end tell
-            set changedMessage to "The playlist changed since it was read, so nothing was changed. Read it again and retry."
-            if (count of currentIDs) is not (count of expectedIDs) then error changedMessage number \(MusicPlaylistWrites.notEditableNumber)
-            repeat with i from 1 to count of expectedIDs
-                if ((item i of currentIDs) as text) is not ((item i of expectedIDs) as text) then error changedMessage number \(MusicPlaylistWrites.notEditableNumber)
-            end repeat
+            if not my samelist(currentIDs, expectedIDs) then error "The playlist changed since it was read, so nothing was changed. Read it again and retry." number \(MusicPlaylistWrites.notEditableNumber)
         end requireorder
+
+        on copiedpositions(currentIDs, countBefore, copiedIDs)
+            -- The positions past countBefore that hold copies, highest first. Another track there was added by
+            -- someone else, on another device for one, and stays.
+            copy copiedIDs to remainingIDs
+            set foundPositions to {}
+            repeat with p from (count of currentIDs) to (countBefore + 1) by -1
+                set theID to (item p of currentIDs) as text
+                repeat with i from (count of remainingIDs) to 1 by -1
+                    if ((item i of remainingIDs) as text) is theID then
+                        set item i of remainingIDs to ""
+                        set end of foundPositions to p
+                        exit repeat
+                    end if
+                end repeat
+            end repeat
+            return foundPositions
+        end copiedpositions
 
         on rebuild(playlistID, fromPosition, positions, expectedIDs)
             -- Replaces the tracks from fromPosition to the end with copies of the tracks at positions, in order.
@@ -382,24 +391,28 @@ enum MusicPlaylistScripts {
                     set thePlaylist to my findplaylist(playlistID)
                     my requireplain(thePlaylist)
                     my requireorder(thePlaylist, expectedIDs)
-                    set countBefore to count of tracks of thePlaylist
+                    set countBefore to count of expectedIDs
                     set firstPosition to fromPosition as integer
                     set replacedCount to countBefore - firstPosition + 1
                     if firstPosition < 1 or replacedCount < 1 or (count of positions) > replacedCount then error "The positions don't match the playlist." number \(MusicPlaylistWrites.notEditableNumber)
+                    set copiedIDs to {}
                     repeat with onePosition in positions
                         set p to (contents of onePosition) as integer
                         if p < firstPosition or p > countBefore then error "A position is outside the playlist." number \(MusicPlaylistWrites.notEditableNumber)
+                        set end of copiedIDs to (item p of expectedIDs) as text
                     end repeat
                     -- Copies go to the end, so the first countBefore positions keep their tracks while copying.
                     repeat with onePosition in positions
                         duplicate track ((contents of onePosition) as integer) of thePlaylist to thePlaylist
                     end repeat
-                    set countCopied to count of tracks of thePlaylist
-                    if countCopied is not (countBefore + (count of positions)) then
-                        repeat (countCopied - countBefore) times
-                            delete track (countBefore + 1) of thePlaylist
+                    set currentIDs to persistent ID of every track of thePlaylist
+                    if not my samelist(currentIDs, expectedIDs & copiedIDs) then
+                        -- Take back only the copies made here, never a track that arrived meanwhile.
+                        repeat with onePosition in my copiedpositions(currentIDs, countBefore, copiedIDs)
+                            set p to contents of onePosition
+                            if ((persistent ID of track p of thePlaylist) as text) is ((item p of currentIDs) as text) then delete track p of thePlaylist
                         end repeat
-                        error "Music didn't copy every track, so the playlist was left as it was." number \(MusicPlaylistWrites.notEditableNumber)
+                        error "The playlist changed while its tracks were being copied, or Music didn't copy every track. The copies were taken back and the original tracks left in place. Read it again and retry." number \(MusicPlaylistWrites.notEditableNumber)
                     end if
                     repeat replacedCount times
                         delete track firstPosition of thePlaylist
@@ -540,6 +553,11 @@ enum MusicPlaylistScripts {
         .init("wakecloud", [.string(playlistID)])
     }
 
+    /// Whether a call changes anything, rather than only read a playlist.
+    static func changesMusic(_ call: NSAppleScript.Subroutine) -> Bool {
+        !["trackids", "tracktitles"].contains(call.name)
+    }
+
     /// The playlist or folder to wake iCloud with before a call that changes it, or nil for a call that changes
     /// nothing, or that has no playlist to begin with.
     static func wakeTarget(of call: NSAppleScript.Subroutine) -> String? {
@@ -573,6 +591,8 @@ enum MusicCatalogAdd {
         var trackID: String?
         /// The playlist entry's catalog ID when Music shows an equivalent version in place of the one asked for.
         var shownCatalogID: String?
+        /// The entry was given to the song by its place, not by its catalog ID, so it may be another song.
+        var isMatchedByPlace = false
         var inLibraryBefore: Bool?
         var inLibrary: Bool?
         var addedToPlaylist = false
@@ -594,6 +614,7 @@ enum MusicCatalogAdd {
                 object["shownCatalogID"] = .string(shownCatalogID)
                 object["note"] = "Music shows this entry under another catalog ID, an equivalent version of the song."
             }
+            if isMatchedByPlace { object["matchedByPlace"] = true }
             if let inLibrary { object["inLibrary"] = .bool(inLibrary) }
             if let before = inLibraryBefore, let after = inLibrary, before != after {
                 object["libraryChanged"] = true
@@ -622,7 +643,8 @@ enum MusicCatalogAdd {
     }
 
     /// The song that a one-song add reports, and the job still adding it, if any. A job's answer leaves out songs
-    /// on their way, so one that says nothing about the song means it is pending.
+    /// on their way, so one that says nothing about the song means it is pending. A track that was only matched by its
+    /// place isn't known to be the song, so it never takes the old track's place.
     static func replacement(_ catalogID: String, in answer: Value) throws -> (song: [String: Value], jobID: String?) {
         let object = answer.objectValue ?? [:]
         let song = object["catalog"]?.arrayValue?.compactMap(\.objectValue)
@@ -634,6 +656,12 @@ enum MusicCatalogAdd {
         if song?["status"] == "alreadyInPlaylist" {
             throw MusicPlaylistWriteError.failed(
                 "The playlist already has that song, and Music didn't add a second copy. Nothing was replaced."
+            )
+        }
+        if song?["matchedByPlace"] == true {
+            let shown = song?["shownCatalogID"]?.stringValue.map { "catalog ID \($0)" } ?? "no catalog ID"
+            throw MusicPlaylistWriteError.failed(
+                "A new track reached the end of the playlist with \(shown), not \(catalogID), so it may be another song. The old track was left in place. Read the playlist to see both."
             )
         }
         if let song { return (song, jobID) }
@@ -681,6 +709,7 @@ enum MusicCatalogAdd {
             let entry = unused.removeFirst()
             songs[index].trackID = entry
             songs[index].shownCatalogID = catalogID(entry)
+            songs[index].isMatchedByPlace = true
             songs[index].addedToPlaylist = true
         }
     }

@@ -593,4 +593,135 @@ final class MusicPlaylistWritesTests: XCTestCase {
         let missing = await jobs.job("nope")
         XCTAssertNil(missing)
     }
+
+    // MARK: - Review fixes in mattt/iMCP#440
+
+    /// Music can show another new track while the song is on its way; it must not take the old track's place.
+    func testAReplacementRefusesATrackMatchedOnlyByItsPlace() throws {
+        for shown in ["999", nil] {
+            var songs = [MusicCatalogAdd.Song(catalogID: "111")]
+            MusicCatalogAdd.assign(&songs, entries: ["T"], catalogID: { _ in shown }, final: true)
+            XCTAssertEqual(songs[0].trackID, "T")
+            let answer: Value = ["catalog": [songs[0].value(finished: true)]]
+            XCTAssertThrowsError(try MusicCatalogAdd.replacement("111", in: answer))
+        }
+        var songs = [MusicCatalogAdd.Song(catalogID: "111")]
+        MusicCatalogAdd.assign(&songs, entries: ["T"], catalogID: { _ in "111" }, final: true)
+        let exact = try MusicCatalogAdd.replacement("111", in: ["catalog": [songs[0].value(finished: true)]])
+        XCTAssertEqual(exact.song["trackID"], "T")
+    }
+
+    func testTurningWritesOffStopsTheRequestsNotYetSent() async {
+        let ids = (0 ..< 60).map(String.init)
+        var asked = 0
+        var sent: [String] = []
+        do {
+            try await MusicCloudLibrary.inRequests(ids) { _ in
+                asked += 1
+                if asked == 2 { throw MusicPlaylistWriteError.writesTurnedOff }
+            } send: {
+                sent += $0
+            }
+            XCTFail("The stop must reach the caller.")
+        } catch {
+            XCTAssertEqual(error as? MusicPlaylistWriteError, .writesTurnedOff)
+        }
+        XCTAssertEqual(sent, Array(ids.prefix(25)))
+    }
+
+    func testOnlyReadingScriptsRunWithoutTheWriteSwitch() {
+        XCTAssertFalse(MusicPlaylistScripts.changesMusic(MusicPlaylistScripts.trackIDs(playlistID: "A")))
+        XCTAssertFalse(MusicPlaylistScripts.changesMusic(MusicPlaylistScripts.trackTitles(playlistID: "A")))
+        XCTAssertTrue(MusicPlaylistScripts.changesMusic(MusicPlaylistScripts.createPlaylist(name: "A")))
+        XCTAssertTrue(
+            MusicPlaylistScripts.changesMusic(MusicPlaylistScripts.removeTracks(playlistID: "A", trackIDs: []))
+        )
+    }
+
+    /// A rebuild that has to be taken back deletes its own copies and leaves a song another device added.
+    func testARebuildTakesBackOnlyItsOwnCopies() throws {
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") != nil else {
+            throw XCTSkip("Music isn't installed")
+        }
+        func positions(_ current: [String], copied: [String]) throws -> [String] {
+            let script = try XCTUnwrap(NSAppleScript(source: MusicPlaylistScripts.source))
+            let call = NSAppleScript.Subroutine(
+                "copiedpositions",
+                [.strings(current), .string("3"), .strings(copied)]
+            )
+            var errorInfo: NSDictionary?
+            let answer = script.executeAppleEvent(call.event(), error: &errorInfo)
+            XCTAssertNil(errorInfo)
+            return MusicPlaylistResults.strings(ofList: answer)
+        }
+        XCTAssertEqual(try positions(["A", "B", "C", "C", "NEW", "B"], copied: ["C", "B"]), ["6", "4"])
+        // One copy wasn't made: the song that arrived makes the count right, but stays.
+        XCTAssertEqual(try positions(["A", "B", "C", "C", "NEW"], copied: ["C", "B"]), ["4"])
+        // The original tracks are never among them.
+        XCTAssertEqual(try positions(["A", "B", "C"], copied: ["C", "B"]), [])
+    }
+
+    func testANewPlaylistIsToldFromOthersOfItsName() {
+        func playlist(_ id: String, in folder: String?, _ name: String = "Mix") -> MusicLibrarySnapshot.Playlist {
+            .init(id: id, name: name, kind: "user", parentID: folder, trackIDs: [])
+        }
+        func find(_ folderID: String?, unseen: [String?] = [], _ playlists: MusicLibrarySnapshot.Playlist...)
+            -> String?
+        {
+            MusicNewItems.find(
+                kind: "user",
+                name: "Mix",
+                folderID: folderID,
+                before: ["OLD"],
+                unseenFolders: unseen,
+                in: playlists
+            )
+        }
+        XCTAssertEqual(find("F", playlist("OLD", in: "F"), playlist("G1", in: "G"), playlist("F1", in: "F")), "F1")
+        XCTAssertNil(find("F", playlist("G1", in: "G"), playlist("X", in: "F", "Other")))
+        XCTAssertNil(find(nil, playlist("G1", in: "G")))
+        // Music can show it at the top level first, but not when an earlier one could be the one that turned up.
+        XCTAssertEqual(find("F", playlist("T", in: nil)), "T")
+        XCTAssertNil(find("F", unseen: ["G"], playlist("T", in: nil)))
+        XCTAssertEqual(find("F", unseen: ["G"], playlist("F1", in: "F")), "F1")
+        XCTAssertNil(find("F", unseen: ["F"], playlist("F1", in: "F")))
+        XCTAssertNil(find("F", playlist("F1", in: "F"), playlist("F2", in: "F")))
+    }
+
+    func testCreationsWithOneNameRunOneAtATime() async throws {
+        actor Log {
+            private(set) var active = 0
+            private(set) var most = 0
+            func enter() {
+                active += 1
+                most = max(most, active)
+            }
+            func leave() { active -= 1 }
+        }
+        let (items, log) = (MusicNewItems(), Log())
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 4 {
+                group.addTask {
+                    _ = try? await items.oneAtATime(kind: "user", name: "Mix") {
+                        await log.enter()
+                        try await Task.sleep(for: .milliseconds(20))
+                        await log.leave()
+                        // A creation that fails lets the next one run.
+                        if index == 0 { throw MusicPlaylistWriteError.failed("no") }
+                        return .null
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        let most = await log.most
+        XCTAssertEqual(most, 1)
+
+        let start = Date()
+        await items.gaveUp(kind: "user", name: "Mix", folderID: "F", at: start)
+        let soon = await items.unseenFolders(kind: "user", name: "Mix", now: start + 60)
+        XCTAssertEqual(soon, ["F"])
+        let later = await items.unseenFolders(kind: "user", name: "Mix", now: start + MusicNewItems.lifetime + 1)
+        XCTAssertEqual(later, [])
+    }
 }

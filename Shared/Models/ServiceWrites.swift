@@ -31,19 +31,19 @@ enum ServiceWrites {
         defaults.set(isEnabled, forKey: settingKey(forService: serviceID))
     }
 
-    /// For a service whose write tools became off by default: on an install that already used the service
-    /// (`usageKey` is set) and never changed the setting, stores the earlier default, so the change doesn't take
-    /// tools away. Runs once per service; installs after it get the new default.
+    /// For a service whose write tools became off by default: on an install that has the service on (`usageKey` is
+    /// true) and never changed the setting, stores the earlier default, so the change doesn't take tools away.
+    /// Runs once per service. New installs get the new default, and so do ones that have the service off.
     static func keepEarlierDefault(
         _ earlierDefault: Bool,
         serviceID: String,
-        ifSet usageKey: String,
+        ifOn usageKey: String,
         defaults: UserDefaults = .standard
     ) {
         let doneKey = "writesDefaultSettled.\(serviceID)"
         guard !defaults.bool(forKey: doneKey) else { return }
         defaults.set(true, forKey: doneKey)
-        if defaults.object(forKey: settingKey(forService: serviceID)) == nil, defaults.object(forKey: usageKey) != nil {
+        if defaults.object(forKey: settingKey(forService: serviceID)) == nil, defaults.bool(forKey: usageKey) {
             setEnabled(earlierDefault, serviceID: serviceID, defaults: defaults)
         }
     }

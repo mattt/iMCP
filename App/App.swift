@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before anything lists tools: Music's write tools became off by default.
-        ServiceWrites.keepEarlierDefault(true, serviceID: MusicService.shared.serviceID, ifSet: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: MusicService.shared.serviceID, ifOn: "musicEnabled")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
