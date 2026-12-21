@@ -37,9 +37,13 @@ enum FilesTags {
 
     // MARK: - Encoding
 
-    static func decode(_ data: Data) -> [Tag] {
+    /// The tags in the attribute's data. Data that isn't a list of strings throws rather than reading as no tags,
+    /// so that a change never replaces tags it couldn't read.
+    static func decode(_ data: Data, displayPath: String) throws -> [Tag] {
         guard let strings = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String] else {
-            return []
+            throw FilesError.invalidArgument(
+                "The Finder tags of \"\(displayPath)\" can't be read, so they were left alone"
+            )
         }
         return strings.compactMap { entry in
             let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
@@ -167,6 +171,11 @@ enum FilesTags {
         return descriptor
     }
 
+    private static func currentTags(of descriptor: Int32, displayPath: String) throws -> [Tag] {
+        guard let data = try attribute(tagsAttribute, of: descriptor, displayPath: displayPath) else { return [] }
+        return try decode(data, displayPath: displayPath)
+    }
+
     private static func attribute(_ name: String, of descriptor: Int32, displayPath: String) throws -> Data? {
         let size = fgetxattr(descriptor, name, nil, 0, 0, 0)
         if size < 0 {
@@ -191,7 +200,7 @@ enum FilesTags {
     static func tags(of item: FilesAccess.Resolved) throws -> [Tag] {
         let descriptor = try open(item)
         defer { close(descriptor) }
-        return try attribute(tagsAttribute, of: descriptor, displayPath: item.displayPath).map(decode) ?? []
+        return try currentTags(of: descriptor, displayPath: item.displayPath)
     }
 
     static func read(_ item: FilesAccess.Resolved) throws -> Value {
@@ -236,6 +245,9 @@ enum FilesTags {
         }
     }
 
+    /// Held from reading an item's tags to writing them, so that overlapping calls don't lose each other's tags.
+    private static let changes = NSLock()
+
     static func set(
         _ item: FilesAccess.Resolved,
         requests: [Request],
@@ -245,7 +257,14 @@ enum FilesTags {
     ) throws -> Value {
         let descriptor = try open(item)
         defer { close(descriptor) }
-        let current = try attribute(tagsAttribute, of: descriptor, displayPath: item.displayPath).map(decode) ?? []
+        // Tags belong to the file, not to its name, so another link outside the shared folders would change too.
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw FilesError.posix(errno, item.displayPath) }
+        guard !info.isRegularFile || info.st_nlink <= 1 else { throw FilesError.hardLinked(item.displayPath) }
+
+        changes.lock()
+        defer { changes.unlock() }
+        let current = try currentTags(of: descriptor, displayPath: item.displayPath)
         let tags = merged(current, requests, mode: mode, catalog: catalog, labels: labels)
         if tags != current {
             try setAttribute(
@@ -256,9 +275,9 @@ enum FilesTags {
             )
             let existingInfo = try attribute(finderInfoAttribute, of: descriptor, displayPath: item.displayPath)
             let label = tags.first { $0.color != 0 }?.color ?? 0
-            let info = finderInfo(existingInfo, color: label)
-            if info != existingInfo {
-                try setAttribute(finderInfoAttribute, info, on: descriptor, displayPath: item.displayPath)
+            let newInfo = finderInfo(existingInfo, color: label)
+            if newInfo != existingInfo {
+                try setAttribute(finderInfoAttribute, newInfo, on: descriptor, displayPath: item.displayPath)
             }
         }
         var result: [String: Value] = [
@@ -267,7 +286,7 @@ enum FilesTags {
             "changed": .bool(tags != current),
         ]
         // iCloud Drive stores every tag's color as gray about a minute after a write. Finder still shows each tag
-        // in the color it has in Finder's tag list, which files_tags reports.
+        // in the color it has in Finder's tag list.
         if tags != current, tags.contains(where: { $0.color > 1 }),
             (try? item.url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
         {
@@ -280,40 +299,6 @@ enum FilesTags {
     }
 
     // MARK: - The person's tag colors
-
-    /// The tag names in a files_tags result, item or batch.
-    static func names(in value: Value) -> [String] {
-        let items = value.objectValue?["items"]?.arrayValue ?? [value]
-        return items.flatMap { item in
-            (item.objectValue?["tags"]?.arrayValue ?? []).compactMap { $0.objectValue?["name"]?.stringValue }
-        }
-    }
-
-    /// A files_tags result with each tag in the color Finder shows: the color it has in Finder's tag list, which
-    /// Finder uses over the color stored on the item (iCloud Drive stores gray). Where the two differ, the stored
-    /// one is kept as storedColor.
-    static func shown(_ value: Value, catalog: [String: Int]) -> Value {
-        func color(for name: String) -> Int? {
-            catalog.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
-        }
-        func fix(_ item: Value) -> Value {
-            guard var object = item.objectValue, let tags = object["tags"]?.arrayValue else { return item }
-            object["tags"] = .array(
-                tags.map { tag in
-                    guard var fields = tag.objectValue, let name = fields["name"]?.stringValue,
-                        let listed = color(for: name), fields["color"]?.stringValue != colorNames[listed]
-                    else { return tag }
-                    fields["storedColor"] = fields["color"]
-                    fields["color"] = .string(colorNames[listed])
-                    return .object(fields)
-                }
-            )
-            return .object(object)
-        }
-        guard var object = value.objectValue, let items = object["items"]?.arrayValue else { return fix(value) }
-        object["items"] = .array(items.map(fix))
-        return .object(object)
-    }
 
     /// The names of the seven color labels, as Finder shows them, after the "None" entry.
     static func colorLabels() -> [String] {
@@ -346,7 +331,9 @@ enum FilesTags {
             return [:]
         }
         var colors: [String: Int] = [:]
-        for tag in decode(data) where tag.color != 0 { colors[tag.name] = tag.color }
+        for tag in (try? decode(data, displayPath: probe.lastPathComponent)) ?? [] where tag.color != 0 {
+            colors[tag.name] = tag.color
+        }
         return colors
     }
 }
