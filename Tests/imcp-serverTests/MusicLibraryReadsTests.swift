@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import MusicKit
 import XCTest
 
 /// These tests read made-up libraries, never the one on this Mac.
@@ -166,5 +167,31 @@ final class MusicLibraryReadsTests: XCTestCase {
         )
         XCTAssertEqual(video.catalogID, "500")
         XCTAssertEqual(video.contentRating, "explicit")
+    }
+
+    func testAFailedReadTellsTheClientWhatToDo() throws {
+        struct LoadFailed: LocalizedError {
+            var errorDescription: String? { "The library file is damaged." }
+        }
+        func text(_ error: MusicLibraryError) throws -> String? {
+            let result = try CallTool.Result(toolError: error)
+            XCTAssertEqual(result.isError, true)
+            guard case .text(let text, _, _) = result.content.first else { return nil }
+            return text
+        }
+        for status: MusicAuthorization.Status in [.denied, .restricted] {
+            XCTAssertEqual(
+                try text(.loadFailure(LoadFailed(), authorization: status)),
+                "Error: iMCP doesn't have access to the Music library. Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+            )
+        }
+        XCTAssertEqual(
+            try text(.loadFailure(LoadFailed(), authorization: .authorized)),
+            "Error: iMCP can't read the Music library: The library file is damaged."
+        )
+        XCTAssertEqual(
+            try text(.invalid("offset must be a non-negative integer")),
+            "Error: Invalid argument: offset must be a non-negative integer"
+        )
     }
 }

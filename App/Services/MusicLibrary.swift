@@ -1,4 +1,5 @@
 import Foundation
+import MusicKit
 import iTunesLibrary
 
 // Reading the Music library through the iTunesLibrary framework.
@@ -56,17 +57,32 @@ struct MusicLibrarySnapshot: Sendable {
 }
 
 /// Why a library read failed.
-enum MusicLibraryError: LocalizedError, Equatable {
+enum MusicLibraryError: LocalizedError, CustomStringConvertible, Equatable {
     case invalid(String)
+    /// The user denied iMCP access to the Music library, or a policy restricts it.
+    case denied
     case unreadable(String)
 
     var errorDescription: String? {
         switch self {
         case .invalid(let message):
             return "Invalid argument: \(message)"
-        case .unreadable(let reason):
+        case .denied:
             return
-                "iMCP can't read the Music library (\(reason)). Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+                "iMCP doesn't have access to the Music library. Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+        case .unreadable(let reason):
+            return "iMCP can't read the Music library: \(reason)"
+        }
+    }
+
+    /// The text that a client sees in the tool's error result.
+    var description: String { errorDescription! }
+
+    /// The error for a library that failed to load, given the app's Apple Music authorization.
+    static func loadFailure(_ error: any Error, authorization: MusicAuthorization.Status) -> Self {
+        switch authorization {
+        case .denied, .restricted: .denied
+        default: .unreadable(error.localizedDescription)
         }
     }
 }
@@ -85,7 +101,7 @@ enum MusicLibraryIndex {
         do {
             library = try ITLibrary(apiVersion: "1.1", options: .lazyLoadData)
         } catch {
-            throw MusicLibraryError.unreadable(error.localizedDescription)
+            throw MusicLibraryError.loadFailure(error, authorization: MusicAuthorization.currentStatus)
         }
         var tracks: [String: MusicLibrarySnapshot.Track] = [:]
         for item in library.allMediaItems {
