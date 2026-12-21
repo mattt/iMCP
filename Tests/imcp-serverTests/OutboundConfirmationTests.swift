@@ -24,23 +24,34 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)
     }
 
-    func testRunningAShortcutNamesItAndShowsTheStartOfItsInput() {
-        let request = ShortcutRunConfirmation.request(
-            name: "Unlock Front Door",
-            input: String(repeating: "x", count: 1000),
-            clientName: "Claude"
-        )
+    func testRunningAShortcutNamesItAndShowsItsInputAsItIs() {
+        let input = "line one\n\tline  two\u{7}"
+        let request = ShortcutRunConfirmation.request(name: "Unlock Front Door", input: input, clientName: "Claude")
         XCTAssertEqual(request.action, "Run Shortcut")
         XCTAssertEqual(request.clientName, "Claude")
         XCTAssertEqual(request.details.map(\.label), ["Shortcut", "Input"])
-        XCTAssertEqual(request.details[0].value, "Unlock Front Door")
-        XCTAssertEqual(request.details[1].value.count, ShortcutRunConfirmation.inputLength)
-        XCTAssertTrue(request.details[1].value.hasSuffix("…"))
+        XCTAssertEqual(request.details.map(\.value), ["Unlock Front Door", "\(input.count) characters, shown below"])
+        XCTAssertEqual(request.body, input, "the input is shown as the shortcut receives it")
+    }
 
-        for input in [nil, ""] {
-            let request = ShortcutRunConfirmation.request(name: "Morning", input: input, clientName: nil)
-            XCTAssertEqual(request.details.map(\.label), ["Shortcut"])
-        }
+    func testALongShortcutInputSaysThatItIsCutOff() {
+        let length = ShortcutRunConfirmation.inputLength
+        let input = String(repeating: "x", count: length + 1)
+        let request = ShortcutRunConfirmation.request(name: "Morning", input: input, clientName: nil)
+        XCTAssertEqual(
+            request.details[1].value,
+            "\(length + 1) characters; only the first \(length) are shown below"
+        )
+        XCTAssertEqual(request.body, String(repeating: "x", count: length))
+    }
+
+    func testAnEmptyShortcutInputIsToldApartFromNoInput() {
+        let none = ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil)
+        let empty = ShortcutRunConfirmation.request(name: "Morning", input: "", clientName: nil)
+        XCTAssertEqual(none.details.map(\.value), ["Morning", "None"])
+        XCTAssertEqual(empty.details.map(\.value), ["Morning", "Empty text"])
+        XCTAssertNil(none.body)
+        XCTAssertNil(empty.body)
     }
 
     // MARK: - Asking
