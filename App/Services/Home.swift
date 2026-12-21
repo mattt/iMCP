@@ -191,9 +191,38 @@ actor HomeService: Service, HomeBackend {
 
     // MARK: - HomeBackend
 
+    /// Calls `tool` in the helper.
+    ///
+    /// A change needs the person's approval first.
+    /// This connects before it asks, so that the person isn't asked about a change
+    /// that can't be sent, and so that the window can name what the change refers to.
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
-        if !isRead(tool) { try await approveChange(tool, input) }
+        guard !isRead(tool) else {
+            try await activate()
+            return try await send(tool, input)
+        }
+        guard let confirmer else {
+            throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
+        }
         try await activate()
+        let request = try HomeConfirmation.request(
+            tool: tool,
+            input: input,
+            names: try await HomeConfirmation.names(for: input) { try await call($0, $1) },
+            clientName: ToolCallContext.clientName
+        )
+        return try await HomeConfirmation.approve(
+            request,
+            tool: tool,
+            confirmer: confirmer,
+            connect: { try await activate() },
+            areWritesEnabled: { areWritesEnabled() },
+            send: { try await send(tool, input) }
+        )
+    }
+
+    /// Sends a call to the connected helper, and reconnects for a read whose connection was lost.
+    private func send(_ tool: String, _ input: [String: Value]) async throws -> Value {
         guard let active = client else { throw HomeError("iMCP Helper is not connected.") }
         do { return try await forward(active, tool, input) } catch let error as HomeError { throw error } catch {
             if client === active {
@@ -218,24 +247,6 @@ actor HomeService: Service, HomeBackend {
     /// Whether `tool` only reads. An unknown tool counts as a change.
     private func isRead(_ tool: String) -> Bool {
         tools.first(where: { $0.name == tool })?.annotations.readOnlyHint == true
-    }
-
-    /// Asks the person to approve a change, and throws unless they do.
-    ///
-    /// This connects first, so that the person isn't asked about a change
-    /// that can't be sent, and so that the window can name what the change refers to.
-    private func approveChange(_ tool: String, _ input: [String: Value]) async throws {
-        guard let confirmer else {
-            throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
-        }
-        try await activate()
-        let request = try HomeConfirmation.request(
-            tool: tool,
-            input: input,
-            names: try await HomeConfirmation.names(for: input) { try await call($0, $1) },
-            clientName: ToolCallContext.clientName
-        )
-        try await confirmer.approve(request) {}
     }
 
     // MARK: - Connection
@@ -1133,6 +1144,28 @@ enum HomeConfirmation {
         case "automations_update": "Change Automation"
         case "automations_remove": "Remove Automation"
         default: "Change Home"
+        }
+    }
+
+    /// Asks the person to approve `request`, then sends the change
+    /// if "Allow tools that make changes" is still on.
+    ///
+    /// The person can turn the setting off while the window is open,
+    /// so it is checked again after approval, once `connect` has finished,
+    /// immediately before `send`.
+    static func approve<T>(
+        _ request: OutboundConfirmationRequest,
+        tool: String,
+        confirmer: any OutboundConfirming,
+        connect: () async throws -> Void,
+        areWritesEnabled: () -> Bool,
+        send: () async throws -> T,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> T {
+        try await confirmer.approve(request) {
+            try await connect()
+            guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+            return try await send()
         }
     }
 
