@@ -229,29 +229,13 @@ actor HomeService: Service, HomeBackend {
             throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
         }
         try await activate()
-        let request = HomeConfirmation.request(
+        let request = try HomeConfirmation.request(
             tool: tool,
             input: input,
-            names: await names(for: input),
+            names: try await HomeConfirmation.names(for: input) { try await call($0, $1) },
             clientName: ToolCallContext.clientName
         )
         try await confirmer.approve(request) {}
-    }
-
-    /// Names by identifier for the identifiers in `input`, from the helper's export of each home.
-    /// What it can't name keeps its identifier.
-    private func names(for input: [String: Value]) async -> [String: String] {
-        guard !HomeConfirmation.identifiers(in: input).isEmpty,
-            let homes = try? await call("homes_list", [:]).objectValue?["homes"]?.arrayValue
-        else { return [:] }
-        var names: [String: String] = [:]
-        for home in homes {
-            guard let id = home.objectValue?["id"]?.stringValue,
-                let export = try? await call("home_export", ["home": .string(id)])
-            else { continue }
-            names.merge(HomeConfirmation.names(in: export)) { first, _ in first }
-        }
-        return names
     }
 
     // MARK: - Connection
@@ -1152,11 +1136,15 @@ enum HomeConfirmation {
         }
     }
 
-    /// The strings in `input` that are UUIDs, as HomeKit identifiers are.
-    static func identifiers(in input: [String: Value]) -> [String] {
-        func collect(_ value: Value) -> [String] {
+    /// The most characters that one line of the window shows.
+    /// A change with a longer line is refused rather than cut short.
+    static let lineLength = 1000
+
+    /// The identifiers in `input`, read the way the helper reads them, so any spelling of a UUID counts.
+    static func identifiers(in input: [String: Value]) -> [UUID] {
+        func collect(_ value: Value) -> [UUID] {
             switch value {
-            case .string(let text): UUID(uuidString: text) == nil ? [] : [text]
+            case .string(let text): UUID(uuidString: text).map { [$0] } ?? []
             case .array(let items): items.flatMap(collect)
             case .object(let object): object.keys.sorted().flatMap { object[$0].map(collect) ?? [] }
             default: []
@@ -1165,19 +1153,52 @@ enum HomeConfirmation {
         return collect(.object(input))
     }
 
+    /// Names by identifier for a change with `input`, from the export of each home that `read` returns.
+    ///
+    /// A failed lookup throws, so the person is never asked about a change that can't be named.
+    /// What a complete export doesn't name keeps its identifier.
+    static func names(
+        for input: [String: Value],
+        read: (_ tool: String, _ input: [String: Value]) async throws -> Value,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> [UUID: String] {
+        guard !identifiers(in: input).isEmpty else { return [:] }
+        do {
+            guard let homes = try await read("homes_list", [:]).objectValue?["homes"]?.arrayValue else {
+                throw HomeError("iMCP Helper returned no list of homes.")
+            }
+            var names: [UUID: String] = [:]
+            for home in homes {
+                guard let id = home.objectValue?["id"]?.stringValue else {
+                    throw HomeError("iMCP Helper returned a home without an identifier.")
+                }
+                let export = try await read("home_export", ["home": .string(id)])
+                names.merge(Self.names(in: export)) { first, _ in first }
+            }
+            return names
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw HomeError(
+                "iMCP couldn't look up what this change refers to, so nothing was changed. \(error.localizedDescription)"
+            )
+        }
+    }
+
     /// Names by identifier in a `home_export` result.
     ///
     /// Homes, rooms, zones, accessories, services, scenes, and automations have their own names.
     /// A characteristic is named by its accessory, its service, and what it is,
     /// such as "Front Door › Lock › Lock Target State".
-    static func names(in export: Value) -> [String: String] {
-        var names: [String: String] = [:]
+    static func names(in export: Value) -> [UUID: String] {
+        var names: [UUID: String] = [:]
         for detail in export.objectValue?["accessories"]?.arrayValue ?? [] {
             let accessory = detail.objectValue?["accessory"]?.objectValue?["name"]?.stringValue
             for service in detail.objectValue?["services"]?.arrayValue ?? [] {
                 let serviceName = service.objectValue?["service"]?.objectValue?["name"]?.stringValue
                 for characteristic in service.objectValue?["characteristics"]?.arrayValue ?? [] {
-                    guard let id = characteristic.objectValue?["id"]?.stringValue else { continue }
+                    guard let id = characteristic.objectValue?["id"]?.stringValue.flatMap(UUID.init(uuidString:))
+                    else { continue }
                     let kind = characteristic.objectValue?["description"]?.stringValue
                     names[id] = [accessory, serviceName, kind].compactMap { $0 }.joined(separator: " › ")
                 }
@@ -1186,7 +1207,9 @@ enum HomeConfirmation {
         func walk(_ value: Value) {
             switch value {
             case .object(let object):
-                if let id = object["id"]?.stringValue, let name = object["name"]?.stringValue, names[id] == nil {
+                if let id = object["id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                    let name = object["name"]?.stringValue, names[id] == nil
+                {
                     names[id] = name
                 }
                 object.values.forEach(walk)
@@ -1200,16 +1223,20 @@ enum HomeConfirmation {
         return names
     }
 
-    /// The request that names the change: one line for each argument, with names for identifiers.
+    /// The request that names the change, with names for identifiers.
+    ///
+    /// Each argument has a row. A list or an object, such as a scene's actions, has a row that says
+    /// how much there is, and the window's body, which scrolls, has a line for each part of it.
+    /// Throws when a line is too long to show in full.
     static func request(
         tool: String,
         input: [String: Value],
-        names: [String: String],
+        names: [UUID: String],
         clientName: String?
-    ) -> OutboundConfirmationRequest {
+    ) throws -> OutboundConfirmationRequest {
         func describe(_ value: Value) -> String {
             switch value {
-            case .string(let text): names[text].map { "\($0) (\(text))" } ?? text
+            case .string(let text): UUID(uuidString: text).flatMap { names[$0] }.map { "\($0) (\(text))" } ?? text
             case .bool(let flag): flag ? "true" : "false"
             case .int(let number): String(number)
             case .double(let number): String(number)
@@ -1221,14 +1248,43 @@ enum HomeConfirmation {
             default: "\(value)"
             }
         }
-        let details = input.keys.sorted().map { key in
-            OutboundConfirmationRequest.Detail(
-                label: label(for: key),
-                value: input[key].map(describe) ?? "",
-                maxLength: 300
-            )
+        func line(_ text: String) throws -> String {
+            let line = OutboundConfirmationRequest.sanitized(text, maxLength: .max)
+            guard line.count <= lineLength else {
+                throw HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
+            }
+            return line
         }
-        return OutboundConfirmationRequest(action: action(for: tool), clientName: clientName, details: details)
+        var details: [OutboundConfirmationRequest.Detail] = []
+        var sections: [String] = []
+        for key in input.keys.sorted() {
+            guard let value = input[key] else { continue }
+            let label = label(for: key)
+            let summary: String
+            switch value {
+            case .array(let items) where !items.isEmpty:
+                summary = "\(items.count), listed below"
+                let lines = try items.enumerated().map { try line("\($0.offset + 1). \(describe($0.element))") }
+                sections.append((["\(label):"] + lines).joined(separator: "\n"))
+            case .array:
+                summary = "none"
+            case .object(let object) where !object.isEmpty:
+                summary = "Listed below"
+                let lines = try object.keys.sorted().map {
+                    try line("\(Self.label(for: $0)): \(object[$0].map(describe) ?? "")")
+                }
+                sections.append((["\(label):"] + lines).joined(separator: "\n"))
+            default:
+                summary = try line(describe(value))
+            }
+            details.append(.init(label: label, value: summary, maxLength: lineLength))
+        }
+        return OutboundConfirmationRequest(
+            action: action(for: tool),
+            clientName: clientName,
+            details: details,
+            body: sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+        )
     }
 
     /// A label for an argument, such as "Add Rooms" for `add_rooms`.

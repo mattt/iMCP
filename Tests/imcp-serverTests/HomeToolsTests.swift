@@ -120,7 +120,7 @@ final class HomeToolsTests: XCTestCase {
         XCTAssertTrue(message.contains("iMCP Helper's window"))
     }
 
-    func testConfirmationsNameWhatAChangeRefersTo() {
+    func testConfirmationsNameWhatAChangeRefersTo() throws {
         let lock = "6F1C2A2E-6B0A-4C3E-9C6B-0D5F7C1E2A11"
         let scene = "0B7E9D44-1F7A-4F5C-8E2B-3C6A9D8E7F22"
         let export: Value = [
@@ -139,10 +139,10 @@ final class HomeToolsTests: XCTestCase {
             "scenes": [["id": .string(scene), "name": "Good Night"]],
         ]
         let names = HomeConfirmation.names(in: export)
-        XCTAssertEqual(names[lock], "Front Door › Lock › Lock Target State")
-        XCTAssertEqual(names[scene], "Good Night")
+        XCTAssertEqual(names[try XCTUnwrap(UUID(uuidString: lock))], "Front Door › Lock › Lock Target State")
+        XCTAssertEqual(names[try XCTUnwrap(UUID(uuidString: scene))], "Good Night")
 
-        let write = HomeConfirmation.request(
+        let write = try HomeConfirmation.request(
             tool: "characteristics_write",
             input: ["characteristic": .string(lock), "value": 1],
             names: names,
@@ -153,7 +153,7 @@ final class HomeToolsTests: XCTestCase {
         XCTAssertEqual(write.details.map(\.label), ["Characteristic", "Value"])
         XCTAssertEqual(write.details.map(\.value), ["Front Door › Lock › Lock Target State (\(lock))", "1"])
 
-        let run = HomeConfirmation.request(
+        let run = try HomeConfirmation.request(
             tool: "scenes_execute",
             input: ["scene": .string(scene)],
             names: names,
@@ -163,14 +163,89 @@ final class HomeToolsTests: XCTestCase {
         XCTAssertEqual(run.details.map(\.value), ["Good Night (\(scene))"])
 
         // What the export doesn't name keeps its identifier.
-        XCTAssertEqual(HomeConfirmation.identifiers(in: ["scene": .string(scene), "name": "Not an ID"]), [scene])
-        let unnamed = HomeConfirmation.request(
+        XCTAssertEqual(
+            HomeConfirmation.identifiers(in: ["scene": .string(scene), "name": "Not an ID"]),
+            [UUID(uuidString: scene)]
+        )
+        let unnamed = try HomeConfirmation.request(
             tool: "scenes_remove",
             input: ["scene": "other"],
             names: names,
             clientName: nil
         )
         XCTAssertEqual(unnamed.details.map(\.value), ["other"])
+    }
+
+    /// The helper accepts any spelling of a UUID, so the window names a lowercase one too.
+    func testConfirmationsNameLowercaseIdentifiers() throws {
+        let scene = "0B7E9D44-1F7A-4F5C-8E2B-3C6A9D8E7F22"
+        let names = HomeConfirmation.names(in: ["scenes": [["id": .string(scene), "name": "Good Night"]]])
+        let lowercase = scene.lowercased()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": .string(lowercase)],
+            names: names,
+            clientName: nil
+        )
+        XCTAssertEqual(request.details.map(\.value), ["Good Night (\(lowercase))"])
+    }
+
+    /// Every action of a scene is in the window, on its own line, and a change that can't be shown is refused.
+    func testConfirmationsShowEveryActionOrRefuse() throws {
+        let ids = (0 ..< 40).map { _ in UUID() }
+        let names = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, "Light \($0 + 1)\nTo: x") })
+        let actions = ids.map { Value.object(["characteristic": .string($0.uuidString), "value": true]) }
+        let request = try HomeConfirmation.request(
+            tool: "scenes_update",
+            input: ["scene": "id", "add_actions": .array(actions)],
+            names: names,
+            clientName: nil
+        )
+        XCTAssertEqual(request.details.map(\.value), ["40, listed below", "id"])
+        let lines = try XCTUnwrap(request.body).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 41)
+        XCTAssertEqual(lines.first, "Add Actions:")
+        for (index, id) in ids.enumerated() {
+            XCTAssertEqual(
+                lines[index + 1],
+                "\(index + 1). Characteristic: Light \(index + 1) To: x (\(id.uuidString)); Value: true"
+            )
+        }
+
+        let long = Value.string(String(repeating: "a", count: HomeConfirmation.lineLength + 1))
+        for input: [String: Value] in [["value": long], ["add_actions": [["value": long]]], ["trigger": ["a": long]]] {
+            XCTAssertThrowsError(
+                try HomeConfirmation.request(tool: "scenes_update", input: input, names: [:], clientName: nil)
+            ) { XCTAssertTrue($0.localizedDescription.contains("nothing was changed")) }
+        }
+    }
+
+    /// A lookup that fails stops the change instead of asking about identifiers alone.
+    func testAFailedLookupStopsTheChange() async throws {
+        let id = UUID()
+        let input: [String: Value] = ["scene": .string(id.uuidString)]
+        let homes: Value = ["homes": [["id": "1"], ["id": "2"]]]
+        let names = try await HomeConfirmation.names(for: input) { tool, input in
+            guard tool == "home_export" else { return homes }
+            return input["home"] == "2" ? ["scenes": [["id": .string(id.uuidString), "name": "Good Night"]]] : [:]
+        }
+        XCTAssertEqual(names, [id: "Good Night"])
+
+        for failing in ["homes_list", "home_export"] {
+            do {
+                _ = try await HomeConfirmation.names(for: input) { tool, _ in
+                    if tool == failing { throw HomeError("No answer.") }
+                    return homes
+                }
+                XCTFail("A failed \(failing) must stop the change.")
+            } catch let error as HomeError {
+                XCTAssertTrue(error.message.contains("nothing was changed"))
+                XCTAssertTrue(error.message.contains("No answer."))
+            }
+        }
+        // Without identifiers there is nothing to look up.
+        let none = try await HomeConfirmation.names(for: ["name": "Den"]) { _, _ in throw HomeError("No answer.") }
+        XCTAssertEqual(none, [:])
     }
 
     /// Every tool that changes the home has its own title in the confirmation window.
