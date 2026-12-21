@@ -422,7 +422,8 @@ final class ClientCredentialsTests: XCTestCase {
     }
 
     func testVerifiedSignatureWithUntrustedSettingsCredentialTrustsSignature() throws {
-        let store = makeStore()
+        var current = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = ClientCredentialStore(storage: storage, defaults: defaults, now: { current })
         let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
         guard
             case .ask(let request) = store.evaluate(
@@ -435,7 +436,23 @@ final class ClientCredentialsTests: XCTestCase {
         let trust = try store.alwaysTrust(request)
         XCTAssertNil(trust.credential)
         XCTAssertNotNil(trust.record.signature)
-        XCTAssertFalse(store.record(for: credential)?.isTrusted ?? true)
+        let credentialRecord = try XCTUnwrap(store.record(for: credential))
+        XCTAssertFalse(credentialRecord.isTrusted)
+
+        // The same calls that `ServerController` makes while the connection waits,
+        // after "Always allow this app", and on a tool call.
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        sessions.add(connection, credentialID: credentialRecord.id)
+        sessions.approve(connection, recordID: trust.record.id)
+        current = current.addingTimeInterval(5)
+        let approvedID = try XCTUnwrap(sessions.approvedRecordID(for: connection))
+        XCTAssertTrue(store.recordUse(id: approvedID))
+
+        XCTAssertEqual(approvedID, trust.record.id)
+        XCTAssertEqual(sessions.connections, [credentialRecord.id: [connection], trust.record.id: [connection]])
+        XCTAssertEqual(store.records[trust.record.id]?.lastUsedAt, current)
+        XCTAssertNil(store.records[credentialRecord.id]?.lastUsedAt)
     }
 
     func testRemovingSignatureReturnsItsConnectionsToClose() throws {
@@ -853,13 +870,33 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertNil(decoded.lastUsedAt)
     }
 
-    func testCredentialSessionsLooksUpCredentialForConnection() {
+    func testCredentialSessionsLooksUpApprovingRecordForConnection() {
         var sessions = CredentialSessions()
         let connection = UUID()
-        XCTAssertNil(sessions.credentialID(for: connection))
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        // A credential that a waiting connection presented didn't approve it.
         sessions.add(connection, credentialID: "cred-1")
-        XCTAssertEqual(sessions.credentialID(for: connection), "cred-1")
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        sessions.approve(connection, recordID: "signature-1")
+        XCTAssertEqual(sessions.approvedRecordID(for: connection), "signature-1")
         sessions.remove(connection)
-        XCTAssertNil(sessions.credentialID(for: connection))
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+    }
+
+    func testRevokingForgetsWhichRecordApprovedConnections() {
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        let other = UUID()
+        sessions.add(connection, credentialID: "cred-1")
+        sessions.approve(connection, recordID: "signature-1")
+        sessions.approve(other, recordID: "cred-2")
+
+        // Revoking the presented credential closes the connection that the signature approved.
+        XCTAssertEqual(sessions.revoke(credentialID: "cred-1"), [connection])
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        XCTAssertEqual(sessions.approvedRecordID(for: other), "cred-2")
+
+        XCTAssertEqual(sessions.revokeAll(), [connection, other])
+        XCTAssertNil(sessions.approvedRecordID(for: other))
     }
 }

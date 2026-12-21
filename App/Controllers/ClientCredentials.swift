@@ -410,10 +410,24 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
 /// The `credentialID` of a signature is its record identifier.
 struct CredentialSessions: Equatable {
     private(set) var connections: [String: Set<UUID>] = [:]
+    /// The record that approved each connection.
+    ///
+    /// A connection can be in ``connections`` under more than one record,
+    /// such as the untrusted credential that it presented
+    /// and the signature that the person then chose to trust,
+    /// so this keeps the one that approved it.
+    private(set) var approvedRecordIDs: [UUID: String] = [:]
 
     /// Records that `connectionID` presented, or was issued, the credential with `credentialID`.
     mutating func add(_ connectionID: UUID, credentialID: String) {
         connections[credentialID, default: []].insert(connectionID)
+    }
+
+    /// Records that the record with `recordID` approved `connectionID`,
+    /// so that removing the record closes the connection.
+    mutating func approve(_ connectionID: UUID, recordID: String) {
+        add(connectionID, credentialID: recordID)
+        approvedRecordIDs[connectionID] = recordID
     }
 
     /// Forgets a connection that closed.
@@ -422,21 +436,27 @@ struct CredentialSessions: Equatable {
             ids.remove(connectionID)
             connections[credentialID] = ids.isEmpty ? nil : ids
         }
+        approvedRecordIDs[connectionID] = nil
     }
 
-    /// Returns the credential or signature record identifier that admitted `connectionID`, if any.
-    func credentialID(for connectionID: UUID) -> String? {
-        connections.first { $0.value.contains(connectionID) }?.key
+    /// Returns the identifier of the credential or signature record that approved `connectionID`, if any.
+    func approvedRecordID(for connectionID: UUID) -> String? {
+        approvedRecordIDs[connectionID]
     }
 
     /// Forgets the credential with `credentialID` and returns its connections to close.
     mutating func revoke(credentialID: String) -> Set<UUID> {
-        connections.removeValue(forKey: credentialID) ?? []
+        let closed = connections.removeValue(forKey: credentialID) ?? []
+        approvedRecordIDs = approvedRecordIDs.filter { !closed.contains($0.key) && $0.value != credentialID }
+        return closed
     }
 
     /// Forgets every credential and returns all their connections to close.
     mutating func revokeAll() -> Set<UUID> {
-        defer { connections.removeAll() }
+        defer {
+            connections.removeAll()
+            approvedRecordIDs.removeAll()
+        }
         return connections.values.reduce(into: []) { $0.formUnion($1) }
     }
 }

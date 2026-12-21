@@ -489,7 +489,7 @@ final class ServerController: ObservableObject {
                 newCredential = trust.credential
                 // Removing the trusted client closes the connections that it was trusted for.
                 for case let (connectionID as UUID, _) in entry.waiters {
-                    credentialSessions.add(connectionID, credentialID: trust.record.id)
+                    credentialSessions.approve(connectionID, recordID: trust.record.id)
                 }
             } catch {
                 log.error("Failed to trust client: \(String(describing: error), privacy: .public)")
@@ -547,8 +547,8 @@ final class ServerController: ObservableObject {
 
     /// Records activity for the trusted client behind a connection, if any.
     private func recordTrustedClientUse(for connectionID: UUID) {
-        guard let credentialID = credentialSessions.credentialID(for: connectionID) else { return }
-        recordTrustedClientUse(id: credentialID)
+        guard let recordID = credentialSessions.approvedRecordID(for: connectionID) else { return }
+        recordTrustedClientUse(id: recordID)
     }
 
     /// Releases what the app holds for a connection that closed.
@@ -698,7 +698,7 @@ final class ServerController: ObservableObject {
             log.notice(
                 "Client \(record.displayName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
             )
-            credentialSessions.add(connectionID, credentialID: record.id)
+            credentialSessions.approve(connectionID, recordID: record.id)
             recordTrustedClientUse(id: record.id)
             approve(record.admission)
 
