@@ -11,7 +11,8 @@ final class MusicLibraryReadsTests: XCTestCase {
         day: Double? = nil,
         catalogID: String? = nil,
         rating: String? = nil,
-        inLibrary: Bool = true
+        inLibrary: Bool = true,
+        mediaKind: MusicLibrarySnapshot.Track.MediaKind = .song
     ) -> MusicLibrarySnapshot.Track {
         .init(
             id: id,
@@ -22,7 +23,8 @@ final class MusicLibraryReadsTests: XCTestCase {
             dateAdded: day.map { Date(timeIntervalSince1970: $0 * 86400) },
             catalogID: catalogID,
             contentRating: rating,
-            inLibrary: inLibrary
+            inLibrary: inLibrary,
+            mediaKind: mediaKind
         )
     }
 
@@ -39,11 +41,13 @@ final class MusicLibraryReadsTests: XCTestCase {
             track("C", "Gamma", artist: "Other", day: 2),
             track("D", "Delta", day: 4, catalogID: "400", inLibrary: false),
             track("E", "Epsilon"),
+            track("V", "Video", artist: "Björk", day: 5, catalogID: "500", rating: "explicit", mediaKind: .musicVideo),
+            track("W", "Podcast", day: 6, mediaKind: .other),
         ]
         return .init(
             tracks: Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) }),
             playlists: [
-                playlist("P1", "user", in: "F2", ["A", "A", "D"]), playlist("P2", "smart", ["A"]),
+                playlist("P1", "user", in: "F2", ["A", "A", "D", "V"]), playlist("P2", "smart", ["A"]),
                 playlist("F1", "folder"), playlist("F2", "folder", in: "F1"), playlist("S", "system", ["A"]),
             ]
         )
@@ -64,6 +68,14 @@ final class MusicLibraryReadsTests: XCTestCase {
     func testSongsAreNewestFirstWithoutPlaylistOnlyOnes() throws {
         XCTAssertEqual(try ids([:]), ["B", "C", "A", "E"])
         XCTAssertEqual(try ids(["includePlaylistOnly": true]), ["D", "B", "C", "A", "E"])
+    }
+
+    func testOnlySongsAreListedAndCounted() throws {
+        let page = try XCTUnwrap(MusicLibraryQuery(["includePlaylistOnly": true]).page(of: library).objectValue)
+        XCTAssertEqual(page["total"], 5)
+        XCTAssertEqual(page["libraryTrackCount"], 4)
+        XCTAssertEqual(try ids(["catalogIDs": ["500"]]), [])
+        XCTAssertEqual(try ids(["artist": "Björk", "explicit": true]), ["A"])
     }
 
     func testFiltersNarrowTheSongs() throws {
@@ -131,7 +143,7 @@ final class MusicLibraryReadsTests: XCTestCase {
                         "folders": [
                             [
                                 "id": "F2", "name": "Name F2", "parentID": "F1", "folders": [],
-                                "playlists": [["id": "P1", "name": "Name P1", "kind": "user", "trackCount": 3]],
+                                "playlists": [["id": "P1", "name": "Name P1", "kind": "user", "trackCount": 4]],
                             ]
                         ],
                     ]
@@ -148,5 +160,11 @@ final class MusicLibraryReadsTests: XCTestCase {
         XCTAssertEqual(detailed.dateAdded, "1970-01-05T00:00:00Z")
         XCTAssertEqual(detailed.inLibrary, false)
         XCTAssertNil(plain.adding(nil).inLibrary)
+        // A music video in a playlist keeps its library details too.
+        let video = MusicPlaylistTrack(id: "V", name: "Video", artist: "", album: "", duration: 1).adding(
+            library.tracks["V"]
+        )
+        XCTAssertEqual(video.catalogID, "500")
+        XCTAssertEqual(video.contentRating, "explicit")
     }
 }

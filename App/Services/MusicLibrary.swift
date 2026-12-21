@@ -9,6 +9,13 @@ import iTunesLibrary
 /// One read of the Music library.
 struct MusicLibrarySnapshot: Sendable {
     struct Track: Sendable, Equatable {
+        /// The kinds of item that the library holds. Only songs are in `music_library_tracks`.
+        enum MediaKind: Sendable, Equatable {
+            case song
+            case musicVideo
+            case other
+        }
+
         let id: String
         let name: String
         let artist: String
@@ -21,6 +28,7 @@ struct MusicLibrarySnapshot: Sendable {
         let contentRating: String?
         /// False for a song that is only in playlists.
         let inLibrary: Bool
+        let mediaKind: MediaKind
     }
 
     struct Playlist: Sendable, Equatable {
@@ -91,6 +99,12 @@ enum MusicLibraryIndex {
                 case .clean: "clean"
                 default: nil
                 }
+            let mediaKind: MusicLibrarySnapshot.Track.MediaKind =
+                switch item.mediaKind {
+                case .kindSong: .song
+                case .kindMusicVideo: .musicVideo
+                default: .other
+                }
             tracks[id] = .init(
                 id: id,
                 name: item.title,
@@ -100,7 +114,8 @@ enum MusicLibraryIndex {
                 dateAdded: item.addedDate,
                 catalogID: catalogID,
                 contentRating: rating,
-                inLibrary: (value(item, "isPlaylistOnly") as? Bool) != true
+                inLibrary: (value(item, "isPlaylistOnly") as? Bool) != true,
+                mediaKind: mediaKind
             )
         }
         let playlists = library.allPlaylists.map { playlist in

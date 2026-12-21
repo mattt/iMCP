@@ -245,6 +245,7 @@ struct MusicLibraryQuery {
         func contains(_ field: String, _ wanted: String?) -> Bool {
             wanted.map(field.localizedCaseInsensitiveContains) ?? true
         }
+        if track.mediaKind != .song { return false }
         if !includePlaylistOnly, !track.inLibrary { return false }
         if let after, (track.dateAdded ?? .distantPast) < after { return false }
         if let before, (track.dateAdded ?? .distantFuture) >= before { return false }
@@ -279,7 +280,7 @@ struct MusicLibraryQuery {
             "total": .int(matching.count),
             "offset": .int(offset),
             "nextOffset": next < matching.count ? .int(next) : .null,
-            "libraryTrackCount": .int(snapshot.tracks.values.count(where: \.inLibrary)),
+            "libraryTrackCount": .int(snapshot.tracks.values.count { $0.mediaKind == .song && $0.inLibrary }),
             "tracks": .array(tracks),
         ]
     }
