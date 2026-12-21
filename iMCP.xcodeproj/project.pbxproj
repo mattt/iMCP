@@ -108,10 +108,12 @@
 		D2E000000000000000000021 /* ../../App/Services/NotesInline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */; };
 		B13600000000000000000011 /* ServiceWritesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000010 /* ServiceWritesTests.swift */; };
 		B13600000000000000000021 /* ../../Shared/Models/ServiceWrites.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */; };
+		CA7C0F000000000000000011 /* ../../App/Services/CaptureConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */; };
 		B13700000000000000000031 /* ClaudeDesktopSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */; };
 		B13700000000000000000041 /* ../../App/Integrations/ClaudeDesktopSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */; };
 		B13600000000000000000031 /* OutboundConfirmationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000030 /* OutboundConfirmationTests.swift */; };
 		B13600000000000000000041 /* ../../Shared/Models/OutboundConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13600000000000000000040 /* ../../Shared/Models/OutboundConfirmation.swift */; };
+		5C0C7A000000000000000011 /* ../../App/Services/ShortcutRunConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0C7A000000000000000010 /* ../../App/Services/ShortcutRunConfirmation.swift */; };
 		D1E000000000000000000020 /* NotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E000000000000000000010 /* NotesTests.swift */; };
 		D1E000000000000000000021 /* ../../App/Services/NotesQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E000000000000000000011 /* ../../App/Services/NotesQuery.swift */; };
 		D1E000000000000000000030 /* TopoText in Frameworks */ = {isa = PBXBuildFile; productRef = D1E000000000000000000040 /* TopoText */; };
@@ -248,10 +250,12 @@
 		D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesInline.swift; sourceTree = "<group>"; };
 		B13600000000000000000010 /* ServiceWritesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceWritesTests.swift; sourceTree = "<group>"; };
 		B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/ServiceWrites.swift; sourceTree = "<group>"; };
+		CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/CaptureConfirmation.swift; sourceTree = "<group>"; };
 		B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeDesktopSettingsTests.swift; sourceTree = "<group>"; };
 		B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Integrations/ClaudeDesktopSettings.swift; sourceTree = "<group>"; };
 		B13600000000000000000030 /* OutboundConfirmationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboundConfirmationTests.swift; sourceTree = "<group>"; };
 		B13600000000000000000040 /* ../../Shared/Models/OutboundConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Shared/Models/OutboundConfirmation.swift; sourceTree = "<group>"; };
+		5C0C7A000000000000000010 /* ../../App/Services/ShortcutRunConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/ShortcutRunConfirmation.swift; sourceTree = "<group>"; };
 		D1E000000000000000000010 /* NotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesTests.swift; sourceTree = "<group>"; };
 		D1E000000000000000000011 /* ../../App/Services/NotesQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesQuery.swift; sourceTree = "<group>"; };
 		B13800000000000000000010 /* FilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesTests.swift; sourceTree = "<group>"; };
@@ -412,10 +416,12 @@
 				A40000000000000000000019 /* ../../App/Services/HomeHelperLocator.swift */,
 				B13600000000000000000010 /* ServiceWritesTests.swift */,
 				B13600000000000000000020 /* ../../Shared/Models/ServiceWrites.swift */,
+				CA7C0F000000000000000010 /* ../../App/Services/CaptureConfirmation.swift */,
 				B13700000000000000000030 /* ClaudeDesktopSettingsTests.swift */,
 				B13700000000000000000040 /* ../../App/Integrations/ClaudeDesktopSettings.swift */,
 				B13600000000000000000030 /* OutboundConfirmationTests.swift */,
 				B13600000000000000000040 /* ../../Shared/Models/OutboundConfirmation.swift */,
+				5C0C7A000000000000000010 /* ../../App/Services/ShortcutRunConfirmation.swift */,
 				B13500000000000000000010 /* NotesWriteTests.swift */,
 				B13500000000000000000011 /* ../../App/Services/NotesWriting.swift */,
 				B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */,
@@ -812,10 +818,12 @@
 				A40000000000000000000029 /* ../../App/Services/HomeHelperLocator.swift in Sources */,
 				B13600000000000000000011 /* ServiceWritesTests.swift in Sources */,
 				B13600000000000000000021 /* ../../Shared/Models/ServiceWrites.swift in Sources */,
+				CA7C0F000000000000000011 /* ../../App/Services/CaptureConfirmation.swift in Sources */,
 				B13700000000000000000031 /* ClaudeDesktopSettingsTests.swift in Sources */,
 				B13700000000000000000041 /* ../../App/Integrations/ClaudeDesktopSettings.swift in Sources */,
 				B13600000000000000000031 /* OutboundConfirmationTests.swift in Sources */,
 				B13600000000000000000041 /* ../../Shared/Models/OutboundConfirmation.swift in Sources */,
+				5C0C7A000000000000000011 /* ../../App/Services/ShortcutRunConfirmation.swift in Sources */,
 				B13500000000000000000020 /* NotesWriteTests.swift in Sources */,
 				B13500000000000000000021 /* ../../App/Services/NotesWriting.swift in Sources */,
 				B13500000000000000000022 /* ../../App/Services/NotesWriteTools.swift in Sources */,
@@ -971,7 +979,7 @@
 				CODE_SIGN_ENTITLEMENTS = Helper/Helper.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				ENABLE_APP_SANDBOX = YES;
@@ -989,7 +997,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(HELPER_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1010,7 +1018,7 @@
 				CODE_SIGN_ENTITLEMENTS = Helper/Helper.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				ENABLE_APP_SANDBOX = YES;
@@ -1028,7 +1036,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(HELPER_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1176,7 +1184,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				EMBED_HOME_HELPER = YES;
@@ -1207,6 +1215,7 @@
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "iMCP needs access to the microphone to record audio for the MCP server.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "iMCP adds photos and videos to your photo library when a connected client saves them, if you allow Photos tools that make changes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "iMCP needs access to your photo library to provide photos and their details to the MCP server.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "iMCP needs access to provide reminders information to the MCP server.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -1223,7 +1232,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1245,7 +1254,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = TTY35UM57S;
 				EMBED_HOME_HELPER = NO;
@@ -1279,6 +1288,7 @@
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "iMCP needs access to provide location information to the MCP server.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "iMCP needs access to the microphone to record audio for the MCP server.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "iMCP adds photos and videos to your photo library when a connected client saves them, if you allow Photos tools that make changes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "iMCP needs access to your photo library to provide photos and their details to the MCP server.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "iMCP needs access to provide reminders information to the MCP server.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -1295,7 +1305,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1348,13 +1358,13 @@
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SignatureService/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1369,13 +1379,13 @@
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SignatureService/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
-				MARKETING_VERSION = 1.9.1;
+				MARKETING_VERSION = 1.10.0;
 				PRODUCT_BUNDLE_IDENTIFIER = co.dododo.iMCP.SignatureService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1459,8 +1469,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
 			requirement = {
-				kind = exactVersion;
-				version = "2.11.0-beta.2";
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.0;
 			};
 		};
 		F809556C2D7888920055B911 /* XCRemoteSwiftPackageReference "Madrid" */ = {

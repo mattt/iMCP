@@ -7,6 +7,10 @@ import Foundation
 final class FilesService: Service {
     static let shared = FilesService()
 
+    /// The `UserDefaults` key of the switch that turns the Files service on in iMCP's menu.
+    /// It is off until the person turns it on.
+    static let enabledKey = "filesEnabled"
+
     /// Sharing folders is new, so changing files stays off until the person turns it on.
     var writesEnabledByDefault: Bool { false }
 

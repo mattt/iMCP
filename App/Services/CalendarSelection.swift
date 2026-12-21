@@ -25,7 +25,7 @@ struct CalendarSelection: Codable, Equatable {
     private(set) var deselected: Set<String> = []
 
     /// Existing selections retain their previous access until the person limits changes.
-    enum WriteAccess: String, Codable {
+    enum WriteAccess: String, Codable, CaseIterable {
         case readOnly, createdByIMCP, all
     }
 
@@ -161,10 +161,12 @@ struct CalendarSelection: Codable, Equatable {
     ///
     /// An identifier is the preferred selector:
     /// when it is present, the title is ignored,
-    /// and an identifier that matches no calendar is an error.
+    /// and an identifier that matches no shared calendar is an error.
+    /// The identifier of a calendar that isn't shared gets the same error
+    /// as an identifier that no calendar has,
+    /// so a client doesn't learn the title of a calendar or that it exists.
     /// A title must match exactly one shared calendar;
     /// iMCP never picks the first of several accounts with the same calendar title.
-    /// Either way, the calendar must be shared.
     /// The caller checks write access with `requireWrite`.
     func destination<C: CalendarSelectable>(
         identifier: String?,
@@ -172,10 +174,9 @@ struct CalendarSelection: Codable, Equatable {
         in calendars: [C]
     ) throws -> C? {
         if let identifier {
-            guard let calendar = calendars.first(where: { $0.selectionIdentifier == identifier }) else {
+            guard let calendar = filter(calendars).first(where: { $0.selectionIdentifier == identifier }) else {
                 throw CalendarSelectionError.unknownIdentifier(identifier)
             }
-            try require(calendar)
             return calendar
         }
         guard let name else { return nil }
@@ -237,7 +238,7 @@ enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible 
                 + "Pass calendarIdentifier with an identifier from calendars_list to choose one."
         case .unknownIdentifier(let identifier):
             return
-                "No calendar has the identifier \"\(identifier)\". "
+                "No shared calendar has the identifier \"\(identifier)\". "
                 + "Get calendar identifiers from calendars_list."
         case .restricted(let title):
             return "This change isn't allowed in \"\(title)\". Check the calendar's write access in Settings."

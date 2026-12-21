@@ -110,6 +110,8 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     ///
     /// The identity has no path or code hash, so it keeps working when the client updates.
     var signature: ClientSignature?
+    /// When this client last connected or ran a tool, or `nil` if not recorded yet.
+    var lastUsedAt: Date? = nil
 
     /// The name to show for the client: the signing identifier for a signature,
     /// or the stored name for a credential.
@@ -130,7 +132,7 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// How a connection that this record approves without a dialog was admitted.
     var admission: ClientAdmission {
-        ClientAdmission(verifiedIdentifier: signature?.identifier)
+        ClientAdmission(verifiedSignature: signature)
     }
 }
 
@@ -142,11 +144,11 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 /// Removing a trusted record closes the connections that it approved,
 /// so the identity of an open connection doesn't change.
 struct ClientAdmission: Equatable, Sendable {
-    /// The signing identifier of the client,
+    /// The signing identity of the client,
     /// if a verified signature admitted the connection:
     /// a trusted signature, or the dialog for a verified client.
     /// `nil` if a credential or the dialog for an unverified client admitted it.
-    var verifiedIdentifier: String?
+    var verifiedSignature: ClientSignature?
 
     /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
@@ -154,24 +156,47 @@ struct ClientAdmission: Equatable, Sendable {
     /// which the approval dialog, the "Client Connected" notification, and Settings show.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
-    func toolCallClient(reportedName: String?) -> ToolCallClient {
-        if let verifiedIdentifier {
-            ToolCallClient(name: verifiedIdentifier, isVerified: true)
-        } else {
-            ToolCallClient(name: reportedName, isVerified: false)
-        }
+    ///
+    /// `claimedName` is the `name` that the client sends there, even if it also sends a title.
+    func toolCallClient(reportedName: String?, claimedName: String?) -> ToolCallClient {
+        ToolCallClient(
+            name: verifiedSignature?.identifier ?? reportedName,
+            isVerified: verifiedSignature != nil,
+            team: verifiedSignature?.team,
+            claimedName: claimedName
+        )
     }
 }
 
 /// The client name that a connection's tool calls show, and whether iMCP verified it.
 ///
-/// See ``ClientAdmission/toolCallClient(reportedName:)``.
+/// See ``ClientAdmission/toolCallClient(reportedName:claimedName:)``.
 struct ToolCallClient: Equatable, Sendable {
     /// The signing identifier of a verified client, or else the name that the client reports.
     var name: String?
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
     var isVerified: Bool
+
+    /// The team of a verified client.
+    var team: String?
+    /// The `name` that the client sends in its `initialize` request, not its title.
+    var claimedName: String?
+
+    /// The client in the log, for anyone who can read the log.
+    ///
+    /// A client that isn't verified can put anything in its names,
+    /// including personal information, so the label leaves them out.
+    var logLabel: String {
+        guard isVerified, let name, let team else { return "(not verified)" }
+        return "\(name) (team \(team))"
+    }
+
+    /// ``claimedName`` on one short line, which the log must keep private.
+    var privateLogName: String {
+        // Sanitizing reads the whole name, which can be very long, so cut it first.
+        ClientName.sanitized(String((claimedName ?? "").unicodeScalars.prefix(ClientName.maximumLength)))
+    }
 }
 
 extension ToolCallContext {
@@ -195,6 +220,12 @@ extension ToolCallContext {
 protocol ClientRecordStorage {
     func loadAll() throws -> [ClientRecord]
     func save(_ record: ClientRecord) throws
+    /// Sets the last-used time of the stored record with `id`, and changes nothing else.
+    ///
+    /// - Returns: `false` if storage has no record with `id`.
+    ///   This method never adds a record,
+    ///   so a record that was removed since it was loaded stays removed.
+    func updateLastUsed(id: String, at date: Date) throws -> Bool
     func delete(id: String) throws
     func deleteAll() throws
 }
@@ -212,6 +243,13 @@ final class InMemoryClientRecordStorage: ClientRecordStorage {
     func save(_ record: ClientRecord) throws {
         if let error { throw error }
         records[record.id] = record
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        if let error { throw error }
+        guard records[id] != nil else { return false }
+        records[id]?.lastUsedAt = date
+        return true
     }
 
     func delete(id: String) throws {
@@ -299,10 +337,14 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
         }
     }
 
-    func save(_ record: ClientRecord) throws {
+    private static func encoded(_ record: ClientRecord) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(record)
+        return try encoder.encode(record)
+    }
+
+    func save(_ record: ClientRecord) throws {
+        let data = try Self.encoded(record)
 
         var item = baseQuery
         item[kSecAttrAccount] = record.id
@@ -320,6 +362,32 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Error.status(status) }
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        var item = baseQuery
+        item[kSecAttrAccount] = id
+
+        // Read the stored record, not a cached copy,
+        // so that the update keeps the trust and name that storage has now.
+        var query = item
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        query[kSecReturnAttributes] = true
+        var result: CFTypeRef?
+        let readStatus = SecItemCopyMatching(query as CFDictionary, &result)
+        if readStatus == errSecItemNotFound { return false }
+        guard readStatus == errSecSuccess else { throw Error.status(readStatus) }
+        guard let attributes = result as? [CFString: Any],
+            let data = attributes[kSecAttrGeneric] as? Data,
+            var record = try? JSONDecoder().decode(ClientRecord.self, from: data)
+        else { return false }
+
+        record.lastUsedAt = date
+        let update: [CFString: Any] = [kSecAttrGeneric: try Self.encoded(record)]
+        let status = SecItemUpdate(item as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw Error.status(status) }
+        return true
     }
 
     func delete(id: String) throws {
@@ -342,10 +410,24 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
 /// The `credentialID` of a signature is its record identifier.
 struct CredentialSessions: Equatable {
     private(set) var connections: [String: Set<UUID>] = [:]
+    /// The record that approved each connection.
+    ///
+    /// A connection can be in ``connections`` under more than one record,
+    /// such as the untrusted credential that it presented
+    /// and the signature that the person then chose to trust,
+    /// so this keeps the one that approved it.
+    private(set) var approvedRecordIDs: [UUID: String] = [:]
 
     /// Records that `connectionID` presented, or was issued, the credential with `credentialID`.
     mutating func add(_ connectionID: UUID, credentialID: String) {
         connections[credentialID, default: []].insert(connectionID)
+    }
+
+    /// Records that the record with `recordID` approved `connectionID`,
+    /// so that removing the record closes the connection.
+    mutating func approve(_ connectionID: UUID, recordID: String) {
+        add(connectionID, credentialID: recordID)
+        approvedRecordIDs[connectionID] = recordID
     }
 
     /// Forgets a connection that closed.
@@ -354,16 +436,27 @@ struct CredentialSessions: Equatable {
             ids.remove(connectionID)
             connections[credentialID] = ids.isEmpty ? nil : ids
         }
+        approvedRecordIDs[connectionID] = nil
+    }
+
+    /// Returns the identifier of the credential or signature record that approved `connectionID`, if any.
+    func approvedRecordID(for connectionID: UUID) -> String? {
+        approvedRecordIDs[connectionID]
     }
 
     /// Forgets the credential with `credentialID` and returns its connections to close.
     mutating func revoke(credentialID: String) -> Set<UUID> {
-        connections.removeValue(forKey: credentialID) ?? []
+        let closed = connections.removeValue(forKey: credentialID) ?? []
+        approvedRecordIDs = approvedRecordIDs.filter { !closed.contains($0.key) && $0.value != credentialID }
+        return closed
     }
 
     /// Forgets every credential and returns all their connections to close.
     mutating func revokeAll() -> Set<UUID> {
-        defer { connections.removeAll() }
+        defer {
+            connections.removeAll()
+            approvedRecordIDs.removeAll()
+        }
         return connections.values.reduce(into: []) { $0.formUnion($1) }
     }
 }
@@ -375,10 +468,15 @@ final class ClientCredentialStore {
     /// The `UserDefaults` key where earlier versions stored the names of trusted clients.
     static let legacyTrustedClientsKey = "trustedClients"
 
+    /// Minimum interval between Keychain saves for `lastUsedAt` updates on the same record,
+    /// so rapid tool calls don't thrash the Keychain.
+    static let lastUsedSaveInterval: TimeInterval = 60
+
     private let storage: any ClientRecordStorage
     private let defaults: UserDefaults
     private let now: () -> Date
     private(set) var records: [String: ClientRecord] = [:]
+    private var lastSavedUse: [String: Date] = [:]
 
     init(
         storage: any ClientRecordStorage,
@@ -393,6 +491,7 @@ final class ClientCredentialStore {
 
     /// Reads the records from storage again.
     func reload() {
+        lastSavedUse.removeAll()
         do {
             records = Dictionary(try storage.loadAll().map { ($0.id, $0) }) { first, _ in first }
         } catch {
@@ -425,15 +524,18 @@ final class ClientCredentialStore {
 
     /// Stores a record that trusts `signature`.
     func trust(_ signature: ClientSignature, name: String) throws -> ClientRecord {
+        let timestamp = now()
         let record = ClientRecord(
             id: ClientRecord.id(for: signature),
             name: name,
-            issuedAt: now(),
+            issuedAt: timestamp,
             isTrusted: true,
-            signature: signature
+            signature: signature,
+            lastUsedAt: timestamp
         )
         try storage.save(record)
         records[record.id] = record
+        lastSavedUse[record.id] = timestamp
         return record
     }
 
@@ -455,15 +557,43 @@ final class ClientCredentialStore {
     /// Marks the record with `id` as trusted.
     func trust(id: String) throws {
         guard var record = records[id] else { return }
+        let timestamp = now()
         record.isTrusted = true
+        record.lastUsedAt = timestamp
         try storage.save(record)
         records[id] = record
+        lastSavedUse[id] = timestamp
+    }
+
+    /// Records that the trusted client with `id` connected or ran a tool.
+    /// Updates the in-memory record immediately and saves to storage at most once per ``lastUsedSaveInterval``.
+    @discardableResult
+    func recordUse(id: String) -> Bool {
+        guard var record = records[id], record.isTrusted else { return false }
+        let timestamp = now()
+        record.lastUsedAt = timestamp
+        records[id] = record
+        let shouldSave = lastSavedUse[id].map { timestamp.timeIntervalSince($0) >= Self.lastUsedSaveInterval } ?? true
+        if shouldSave {
+            do {
+                // Update only the last-used time: a record removed or changed elsewhere stays as it is.
+                if try storage.updateLastUsed(id: id, at: timestamp) {
+                    lastSavedUse[id] = timestamp
+                }
+            } catch {
+                Logger.server.error(
+                    "Failed to save last-used time for client: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        return true
     }
 
     /// Deletes the record with `id`, so that its credential stops working.
     func revoke(id: String) throws {
         try storage.delete(id: id)
         records.removeValue(forKey: id)
+        lastSavedUse.removeValue(forKey: id)
     }
 
     /// What removing trusted clients did.
@@ -504,6 +634,7 @@ final class ClientCredentialStore {
     func revokeAll() throws {
         try storage.deleteAll()
         records.removeAll()
+        lastSavedUse.removeAll()
         defaults.removeObject(forKey: Self.legacyTrustedClientsKey)
     }
 
@@ -559,7 +690,7 @@ final class ClientCredentialStore {
         /// Connections that share a dialog share its request's key,
         /// so they have the same verified signature, or none.
         var admission: ClientAdmission {
-            ClientAdmission(verifiedIdentifier: verifiedClient?.signature.identifier)
+            ClientAdmission(verifiedSignature: verifiedClient?.signature)
         }
 
         /// The key that identifies the client, or `nil` if nothing does.
