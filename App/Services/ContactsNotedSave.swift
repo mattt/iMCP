@@ -67,7 +67,10 @@ enum NotedContactSave {
 
     /// `saveCard` adds the new entries before it removes any earlier one.
     /// When an entry can't be added, it takes back the ones it added, so the card keeps what it had.
-    /// It removes only the entries that were there when it started.
+    /// It removes only the entries that were there when it started, by their IDs,
+    /// and only from the lists that the update replaces.
+    /// When one of those entries is gone before the removal, the card changed during the update,
+    /// so it takes back the new entries and stops.
     static let scriptSource = """
         on saveCard(personID, setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setPhones, phoneLabels, phoneValues, setEmails, emailLabels, emailValues, setAddresses, addressLabels, streets, cities, states, zips, countries, setBirthday, birthDay, birthMonth, birthYear)
             if setBirthday then
@@ -100,10 +103,30 @@ enum NotedContactSave {
                             set end of addedEntries to (make new address at end of addresses of thePerson with properties {label:item i of addressLabels, street:item i of streets, city:item i of cities, state:item i of states, zip:item i of zips, country:item i of countries})
                         end repeat
                     end if
+                    -- An entry to replace that is gone means that the card changed during the update.
+                    if setPhones then
+                        set currentIDs to id of phones of thePerson
+                        repeat with theID in oldPhones
+                            if currentIDs does not contain (contents of theID) then error "a phone to replace was removed from the card during the update" number 30002
+                        end repeat
+                    end if
+                    if setEmails then
+                        set currentIDs to id of emails of thePerson
+                        repeat with theID in oldEmails
+                            if currentIDs does not contain (contents of theID) then error "an email address to replace was removed from the card during the update" number 30002
+                        end repeat
+                    end if
+                    if setAddresses then
+                        set currentIDs to id of addresses of thePerson
+                        repeat with theID in oldAddresses
+                            if currentIDs does not contain (contents of theID) then error "an address to replace was removed from the card during the update" number 30002
+                        end repeat
+                    end if
                 on error addMessage number addNumber
                     repeat with i from (count of addedEntries) to 1 by -1
                         delete (item i of addedEntries)
                     end repeat
+                    if addNumber is 30002 then error "nothing was changed, because " & addMessage number addNumber
                     error "nothing was changed, because a new entry couldn't be added: " & addMessage number addNumber
                 end try
                 try
@@ -112,14 +135,14 @@ enum NotedContactSave {
                     if setOrg then set organization of thePerson to orgValue
                     if setJob then set job title of thePerson to jobValue
                     if setBirthday then set birth date of thePerson to theDate
-                    repeat with i from (count of phones of thePerson) to 1 by -1
-                        if oldPhones contains (id of phone i of thePerson) then delete phone i of thePerson
+                    repeat with theID in oldPhones
+                        delete (first phone of thePerson whose id is (contents of theID))
                     end repeat
-                    repeat with i from (count of emails of thePerson) to 1 by -1
-                        if oldEmails contains (id of email i of thePerson) then delete email i of thePerson
+                    repeat with theID in oldEmails
+                        delete (first email of thePerson whose id is (contents of theID))
                     end repeat
-                    repeat with i from (count of addresses of thePerson) to 1 by -1
-                        if oldAddresses contains (id of address i of thePerson) then delete address i of thePerson
+                    repeat with theID in oldAddresses
+                        delete (first address of thePerson whose id is (contents of theID))
                     end repeat
                 on error changeMessage number changeNumber
                     save
