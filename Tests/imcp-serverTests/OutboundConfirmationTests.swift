@@ -54,6 +54,42 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(empty.body)
     }
 
+    /// Approves after running `whileOpen`, as if the person did something while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testAShortcutDoesNotRunWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        do {
+            try await ShortcutRunConfirmation.approve(
+                ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            ) { counter.increment() }
+            XCTFail("an approved shortcut ran after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "shortcuts_run"))
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    func testAShortcutRunsWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        try await ShortcutRunConfirmation.approve(
+            ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        ) { counter.increment() }
+        XCTAssertEqual(counter.value, 1)
+    }
+
     // MARK: - Asking
 
     /// A window that answers when the test says so.
@@ -257,5 +293,16 @@ final class OutboundConfirmationTests: XCTestCase {
         for _ in 0 ..< 200 where !condition() {
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

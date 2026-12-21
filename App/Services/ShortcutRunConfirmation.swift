@@ -40,4 +40,21 @@ enum ShortcutRunConfirmation {
             body: body
         )
     }
+
+    /// Asks the person to approve `request`, then runs the shortcut with `run`
+    /// if "Allow tools that make changes" is still on.
+    ///
+    /// The person can turn the setting off while the window is open,
+    /// so it is checked again after approval.
+    static func approve<T>(
+        _ request: OutboundConfirmationRequest,
+        confirmer: any OutboundConfirming,
+        areWritesEnabled: () -> Bool,
+        run: () async throws -> T
+    ) async throws -> T {
+        try await confirmer.approve(request) {
+            guard areWritesEnabled() else { throw WritesDisabledError(tool: "shortcuts_run") }
+            return try await run()
+        }
+    }
 }
