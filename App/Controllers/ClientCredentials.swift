@@ -220,6 +220,12 @@ extension ToolCallContext {
 protocol ClientRecordStorage {
     func loadAll() throws -> [ClientRecord]
     func save(_ record: ClientRecord) throws
+    /// Sets the last-used time of the stored record with `id`, and changes nothing else.
+    ///
+    /// - Returns: `false` if storage has no record with `id`.
+    ///   This method never adds a record,
+    ///   so a record that was removed since it was loaded stays removed.
+    func updateLastUsed(id: String, at date: Date) throws -> Bool
     func delete(id: String) throws
     func deleteAll() throws
 }
@@ -237,6 +243,13 @@ final class InMemoryClientRecordStorage: ClientRecordStorage {
     func save(_ record: ClientRecord) throws {
         if let error { throw error }
         records[record.id] = record
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        if let error { throw error }
+        guard records[id] != nil else { return false }
+        records[id]?.lastUsedAt = date
+        return true
     }
 
     func delete(id: String) throws {
@@ -324,10 +337,14 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
         }
     }
 
-    func save(_ record: ClientRecord) throws {
+    private static func encoded(_ record: ClientRecord) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(record)
+        return try encoder.encode(record)
+    }
+
+    func save(_ record: ClientRecord) throws {
+        let data = try Self.encoded(record)
 
         var item = baseQuery
         item[kSecAttrAccount] = record.id
@@ -345,6 +362,32 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Error.status(status) }
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        var item = baseQuery
+        item[kSecAttrAccount] = id
+
+        // Read the stored record, not a cached copy,
+        // so that the update keeps the trust and name that storage has now.
+        var query = item
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        query[kSecReturnAttributes] = true
+        var result: CFTypeRef?
+        let readStatus = SecItemCopyMatching(query as CFDictionary, &result)
+        if readStatus == errSecItemNotFound { return false }
+        guard readStatus == errSecSuccess else { throw Error.status(readStatus) }
+        guard let attributes = result as? [CFString: Any],
+            let data = attributes[kSecAttrGeneric] as? Data,
+            var record = try? JSONDecoder().decode(ClientRecord.self, from: data)
+        else { return false }
+
+        record.lastUsedAt = date
+        let update: [CFString: Any] = [kSecAttrGeneric: try Self.encoded(record)]
+        let status = SecItemUpdate(item as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw Error.status(status) }
+        return true
     }
 
     func delete(id: String) throws {
@@ -513,8 +556,10 @@ final class ClientCredentialStore {
         let shouldSave = lastSavedUse[id].map { timestamp.timeIntervalSince($0) >= Self.lastUsedSaveInterval } ?? true
         if shouldSave {
             do {
-                try storage.save(record)
-                lastSavedUse[id] = timestamp
+                // Update only the last-used time: a record removed or changed elsewhere stays as it is.
+                if try storage.updateLastUsed(id: id, at: timestamp) {
+                    lastSavedUse[id] = timestamp
+                }
             } catch {
                 Logger.server.error(
                     "Failed to save last-used time for client: \(String(describing: error), privacy: .public)"

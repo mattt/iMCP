@@ -815,6 +815,35 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertFalse(store.recordUse(id: "missing"))
     }
 
+    func testRecordUseDoesNotRestoreRecordRemovedByAnotherStore() throws {
+        let first = makeStore()
+        let (credential, record) = try first.issue(name: "Claude Code", trusted: true)
+        let second = makeStore()
+        try second.revoke(id: record.id)
+
+        first.recordUse(id: record.id)
+
+        XCTAssertNil(storage.records[record.id])
+        XCTAssertNil(makeStore().record(for: credential))
+    }
+
+    func testRecordUseKeepsNameChangedByAnotherStore() throws {
+        var current = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = ClientCredentialStore(storage: storage, defaults: defaults, now: { current })
+        let record = try first.trust(Self.claudeCode, name: "claude")
+        let second = makeStore()
+        _ = try second.trust(Self.claudeCode, name: "Claude Code")
+
+        // After the throttle interval, so that the use is saved.
+        current = current.addingTimeInterval(ClientCredentialStore.lastUsedSaveInterval)
+        first.recordUse(id: record.id)
+
+        let stored = makeStore().records[record.id]
+        XCTAssertEqual(stored?.name, "Claude Code")
+        XCTAssertEqual(stored?.isTrusted, true)
+        XCTAssertEqual(stored?.lastUsedAt, current)
+    }
+
     func testOlderClientRecordWithoutLastUsedDecodesCleanly() throws {
         let legacyJSON = Data(
             #"{"id":"abc","issuedAt":1800000000,"isTrusted":true,"name":"Claude Code"}"#.utf8
