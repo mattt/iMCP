@@ -49,9 +49,18 @@ enum NotedContactSave {
         }
     }
 
-    static func save(_ request: Request) async throws {
+    /// Asks Contacts.app to save the card.
+    ///
+    /// - Parameters:
+    ///   - source: The script, which tests replace with one that sends no Apple events.
+    ///   - beforeSending: A check that runs right before the script, which throws to stop it.
+    static func save(
+        _ request: Request,
+        source: String = scriptSource,
+        beforeSending: @escaping @Sendable () throws -> Void
+    ) async throws {
         do {
-            _ = try await NSAppleScript.execute(scriptSource, calling: request.subroutine)
+            _ = try await NSAppleScript.execute(source, calling: request.subroutine, beforeSending: beforeSending)
         } catch let error as NSAppleScript.ExecutionError {
             throw Self.error(for: error)
         }

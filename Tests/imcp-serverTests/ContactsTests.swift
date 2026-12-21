@@ -150,6 +150,16 @@ final class ContactsTests: XCTestCase {
         }
     }
 
+    /// Update A waits, as for an Automation prompt, while update B waits behind it.
+    /// "Allow tools that make changes" goes off before B runs, so B saves nothing.
+    func testAQueuedStoreSaveChecksTheWriteSettingAgain() async throws {
+        try await assertQueuedUpdateSavesNothing(throughContactsApp: false)
+    }
+
+    func testAQueuedContactsAppSaveChecksTheWriteSettingAgain() async throws {
+        try await assertQueuedUpdateSavesNothing(throughContactsApp: true)
+    }
+
     func testPersonKeepsItsExistingJSON() throws {
         let contact = CNMutableContact()
         contact.givenName = "Avery"
@@ -361,5 +371,77 @@ final class ContactsTests: XCTestCase {
 
     private func notedSaveError(_ run: NotedSaveRun) throws -> NSError {
         NotedContactSave.error(for: try XCTUnwrap(run.error))
+    }
+
+    // MARK: - Queued updates
+
+    private func assertQueuedUpdateSavesNothing(throughContactsApp: Bool) async throws {
+        let updates = SerialOperations()
+        let writes = OSAllocatedUnfairLock(initialState: true)
+        let saved = OSAllocatedUnfairLock(initialState: [String]())
+        let entered = AsyncStream.makeStream(of: Void.self)
+        let release = AsyncStream.makeStream(of: Void.self)
+        let source = Self.memoryCardStore + "\n" + NotedContactSave.saveCardSource
+
+        @Sendable func editedContact() -> CNMutableContact {
+            let contact = CNMutableContact()
+            contact.givenName = "Avery"
+            return contact
+        }
+
+        let first = Task {
+            try await ContactsService.update(
+                in: updates,
+                areWritesEnabled: { writes.withLock { $0 } },
+                saveWithStore: { _ in
+                    (nil, NotedContactSave.Request(editedContact(), fields: ["givenName"]))
+                },
+                saveWithContactsApp: { _, checkWrites in
+                    try checkWrites()
+                    entered.continuation.yield()
+                    for await _ in release.stream { break }
+                    saved.withLock { $0.append("first") }
+                }
+            )
+        }
+        for await _ in entered.stream { break }
+
+        let second = Task {
+            try await ContactsService.update(
+                in: updates,
+                areWritesEnabled: { writes.withLock { $0 } },
+                saveWithStore: { checkWrites in
+                    let noted = try ContactsService.save(
+                        editedContact(),
+                        edited: ["givenName"],
+                        checkWrites: checkWrites,
+                        execute: { _ in
+                            if throughContactsApp {
+                                throw NSError(domain: NSCocoaErrorDomain, code: 134092)
+                            }
+                            saved.withLock { $0.append("second with the store") }
+                        }
+                    )
+                    return (nil, noted)
+                },
+                saveWithContactsApp: { request, checkWrites in
+                    try await NotedContactSave.save(request, source: source, beforeSending: checkWrites)
+                    saved.withLock { $0.append("second with Contacts.app") }
+                }
+            )
+        }
+        // Let the second update join the queue while writes are still on.
+        try await Task.sleep(for: .milliseconds(50))
+        writes.withLock { $0 = false }
+        release.continuation.yield()
+
+        _ = try await first.value
+        do {
+            _ = try await second.value
+            XCTFail("The second update saved after writes were turned off")
+        } catch let error as WritesDisabledError {
+            XCTAssertEqual(error, WritesDisabledError(tool: "contacts_update"))
+        }
+        XCTAssertEqual(saved.withLock { $0 }, ["first"])
     }
 }
