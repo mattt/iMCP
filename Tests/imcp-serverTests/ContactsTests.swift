@@ -58,6 +58,34 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(try notedSaveError(run).code, 5)
     }
 
+    /// Sync removes phone A after the script reads the card. The phone in A's old place is the new one,
+    /// which a removal by position would take off.
+    func testAnEntryRemovedDuringTheUpdateIsAConflict() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103"], failures: ["sync"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(run.phones, ["B"])
+        XCTAssertEqual(run.history, ["add new1", "delete new1"])
+        XCTAssertEqual(try notedSaveError(run).code, 4)
+    }
+
+    /// Sync removes phone A after the check for a conflict, right before the removals.
+    func testAnEntryRemovedBeforeItsRemovalLeavesTheOthers() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103"], failures: ["late sync"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(run.phones, ["B", "new1"])
+        XCTAssertFalse(run.history.contains("delete new1"))
+        XCTAssertEqual(try notedSaveError(run).code, 5)
+    }
+
+    /// An update that doesn't replace a list doesn't read it or remove from it.
+    func testAnUpdateLeavesTheListsThatItDoesNotReplace() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: nil)
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.phones, ["A", "B"])
+        XCTAssertEqual(run.reads, [])
+        XCTAssertEqual(run.history, ["save"])
+    }
+
     /// Only a refused Apple event, which changes nothing, points to the Automation setting.
     func testOnlyARefusedAppleEventSuggestsTheAutomationSetting() {
         let refused = NotedContactSave.error(for: .init(number: -1743, message: "Not authorized."))
@@ -210,18 +238,22 @@ final class ContactsTests: XCTestCase {
     /// `setUp` sets the card's phones and the failures to cause:
     /// "no reply" adds the first phone and then fails as an Apple event without a reply does,
     /// "refuse" fails the second phone without adding it,
-    /// "cleanup" fails every removal, and "save" fails every save.
+    /// "cleanup" fails every removal, "save" fails every save,
+    /// "sync" removes phone A when a phone is added,
+    /// and "late sync" removes it when the card's other properties are set.
     private static let memoryCardStore = """
         script CardStore
             property phones : {}
             property failures : {}
             property addCount : 0
             property history : {}
+            property reads : {}
 
             on findCard(personID)
             end findCard
 
             on entryIDs(theKind)
+                set end of reads to theKind
                 if theKind is "phone" then return items of phones
                 return {}
             end entryIDs
@@ -232,6 +264,7 @@ final class ContactsTests: XCTestCase {
                 set theID to "new" & addCount
                 set end of phones to theID
                 set end of history to "add " & theID
+                if failures contains "sync" then my removePhone("A")
                 if failures contains "no reply" then error "AppleEvent timed out." number -1712
                 return theID
             end addPhone
@@ -239,15 +272,20 @@ final class ContactsTests: XCTestCase {
             on deleteEntry(theKind, theID)
                 if failures contains "cleanup" then error "refused" number -10000
                 if phones does not contain theID then error "Can't get phone." number -1728
+                my removePhone(theID)
+                set end of history to "delete " & theID
+            end deleteEntry
+
+            on removePhone(theID)
                 set kept to {}
                 repeat with entryID in phones
                     if contents of entryID is not theID then set end of kept to contents of entryID
                 end repeat
                 set phones to kept
-                set end of history to "delete " & theID
-            end deleteEntry
+            end removePhone
 
             on setFields(setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setBirthday, theDate)
+                if failures contains "late sync" then my removePhone("A")
             end setFields
 
             on saveChanges()
@@ -268,18 +306,25 @@ final class ContactsTests: XCTestCase {
         on storeHistory()
             return CardStore's history
         end storeHistory
+
+        on storeReads()
+            return CardStore's reads
+        end storeReads
         """
 
     private struct NotedSaveRun {
         let error: NSAppleScript.ExecutionError?
         let phones: [String]
         let history: [String]
+        /// The kinds of entries whose IDs the script read.
+        let reads: [String]
     }
 
-    /// Runs `saveCard` with a memory card store, to replace the card's phones with `newPhones`.
+    /// Runs `saveCard` with a memory card store, to replace the card's phones with `newPhones`,
+    /// or to change only the given name when `newPhones` is `nil`.
     private func runNotedSave(
         phones: [String],
-        newPhones: [String],
+        newPhones: [String]?,
         failures: [String] = []
     ) throws -> NotedSaveRun {
         let source = Self.memoryCardStore + "\n" + NotedContactSave.saveCardSource
@@ -300,12 +345,18 @@ final class ContactsTests: XCTestCase {
 
         XCTAssertNil(call(NSAppleScript.Subroutine("setUp", [.strings(phones), .strings(failures)])).1)
         let contact = CNMutableContact()
-        contact.phoneNumbers = newPhones.map {
+        contact.givenName = "Avery"
+        contact.phoneNumbers = (newPhones ?? []).map {
             CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: $0))
         }
-        let request = NotedContactSave.Request(contact, fields: ["phoneNumbers"])
+        let request = NotedContactSave.Request(contact, fields: newPhones == nil ? ["givenName"] : ["phoneNumbers"])
         let (_, error) = call(request.subroutine)
-        return NotedSaveRun(error: error, phones: try strings("phonesOnCard"), history: try strings("storeHistory"))
+        return NotedSaveRun(
+            error: error,
+            phones: try strings("phonesOnCard"),
+            history: try strings("storeHistory"),
+            reads: try strings("storeReads")
+        )
     }
 
     private func notedSaveError(_ run: NotedSaveRun) throws -> NSError {
