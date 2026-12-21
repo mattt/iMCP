@@ -1435,6 +1435,17 @@ actor ServerNetworkManager {
                 "Tool call received from \(connectionID), client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)): \(toolName, privacy: .public)"
             )
 
+            guard RunningCalls.shared.begin() else {
+                log.notice(
+                    "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), iMCP is quitting"
+                )
+                return CallTool.Result(
+                    content: [.text(text: RunningCalls.refusal, annotations: nil, _meta: nil)],
+                    isError: true
+                )
+            }
+            defer { RunningCalls.shared.end() }
+
             guard await self.isEnabledState else {
                 log.notice(
                     "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), iMCP is disabled"

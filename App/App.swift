@@ -1,3 +1,4 @@
+import OSLog
 import Sparkle
 import SwiftUI
 
@@ -93,6 +94,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.object(forKey: "showMenuBarExtra") as? Bool == false {
             shouldOpenSettings = true
         }
+    }
+
+    /// Lets running tool calls finish before iMCP quits, whether the person quits it or an update restarts it.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if RunningCalls.shared.startQuitting() { return .terminateNow }
+        // Logging out, restarting, and shutting down give a reason, and shouldn't wait long.
+        let reason = NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        Task { @MainActor in
+            if await !RunningCalls.shared.finish(within: reason == nil ? .seconds(30) : .seconds(3)) {
+                Logger.server.notice(
+                    "Quitting with \(RunningCalls.shared.count, privacy: .public) tool call(s) still running"
+                )
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
