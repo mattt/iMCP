@@ -301,20 +301,11 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
                 openWorldHint: true
             )
         ) { arguments in
-            guard let latitude = arguments["latitude"]?.doubleValue,
-                let longitude = arguments["longitude"]?.doubleValue
-            else {
-                log.error("Invalid coordinates")
-                throw NSError(
-                    domain: "LocationServiceError",
-                    code: 5,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid coordinates"]
-                )
-            }
+            let coordinate = try arguments.coordinate()
 
             return try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Value, Error>) in
-                let location = CLLocation(latitude: latitude, longitude: longitude)
+                let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
                 let geocoder = CLGeocoder()
 
                 geocoder.reverseGeocodeLocation(location) { placemarks, error in
@@ -340,8 +331,8 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
                         "@context": .string("https://schema.org"),
                         "@type": .string("Place"),
                         "geo": .object([
-                            "latitude": .double(latitude),
-                            "longitude": .double(longitude),
+                            "latitude": .double(coordinate.latitude),
+                            "longitude": .double(coordinate.longitude),
                         ]),
                     ]
 

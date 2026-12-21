@@ -40,18 +40,9 @@ final class WeatherService: Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard case let .double(latitude) = arguments["latitude"],
-                case let .double(longitude) = arguments["longitude"]
-            else {
-                log.error("Invalid coordinates")
-                throw NSError(
-                    domain: "WeatherServiceError",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid coordinates"]
-                )
-            }
+            let coordinate = try arguments.coordinate()
 
-            let location = CLLocation(latitude: latitude, longitude: longitude)
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             let currentWeather = try await self.weatherService.weather(
                 for: location,
                 including: .current
@@ -83,26 +74,17 @@ final class WeatherService: Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard case let .double(latitude) = arguments["latitude"],
-                case let .double(longitude) = arguments["longitude"]
-            else {
-                log.error("Invalid coordinates")
-                throw NSError(
-                    domain: "WeatherServiceError",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid coordinates"]
-                )
-            }
+            let coordinate = try arguments.coordinate()
 
             var days: Int = 7
             if case let .int(daysRequested) = arguments["days"] {
                 days = daysRequested
             } else if case let .double(daysRequested) = arguments["days"] {
-                days = Int(daysRequested)
+                days = Int(daysRequested.clamped(to: 1 ... 10))
             }
             days = days.clamped(to: 1 ... 10)
 
-            let location = CLLocation(latitude: latitude, longitude: longitude)
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             let dailyForecast = try await self.weatherService.weather(
                 for: location,
                 including: .daily
@@ -137,16 +119,7 @@ final class WeatherService: Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard case let .double(latitude) = arguments["latitude"],
-                case let .double(longitude) = arguments["longitude"]
-            else {
-                log.error("Invalid coordinates")
-                throw NSError(
-                    domain: "WeatherServiceError",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid coordinates"]
-                )
-            }
+            let coordinate = try arguments.coordinate()
 
             let hours: Int
             switch arguments["hours"] {
@@ -158,7 +131,7 @@ final class WeatherService: Service {
                 hours = 24
             }
 
-            let location = CLLocation(latitude: latitude, longitude: longitude)
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             let hourlyForecasts = try await self.weatherService.weather(
                 for: location,
                 including: .hourly
@@ -193,26 +166,17 @@ final class WeatherService: Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard case let .double(latitude) = arguments["latitude"],
-                case let .double(longitude) = arguments["longitude"]
-            else {
-                log.error("Invalid coordinates")
-                throw NSError(
-                    domain: "WeatherServiceError",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid coordinates"]
-                )
-            }
+            let coordinate = try arguments.coordinate()
 
             var minutes: Int = 60
             if case let .int(minutesRequested) = arguments["minutes"] {
                 minutes = minutesRequested
             } else if case let .double(minutesRequested) = arguments["minutes"] {
-                minutes = Int(minutesRequested)
+                minutes = Int(minutesRequested.clamped(to: 1 ... 120))
             }
             minutes = minutes.clamped(to: 1 ... 120)
 
-            let location = CLLocation(latitude: latitude, longitude: longitude)
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             guard
                 let minuteByMinuteForecast = try await self.weatherService.weather(
                     for: location,
@@ -234,8 +198,8 @@ final class WeatherService: Service {
     }
 }
 
-extension Int {
-    fileprivate func clamped(to range: ClosedRange<Int>) -> Int {
+extension Comparable {
+    fileprivate func clamped(to range: ClosedRange<Self>) -> Self {
         return Swift.max(range.lowerBound, Swift.min(self, range.upperBound))
     }
 }

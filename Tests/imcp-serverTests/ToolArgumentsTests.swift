@@ -1,5 +1,6 @@
 import EventKit
 import Foundation
+import MapKit
 import XCTest
 
 final class ToolArgumentsTests: XCTestCase {
@@ -265,6 +266,61 @@ final class ToolArgumentsTests: XCTestCase {
                 assertInvalid("\(name) must be an ISO 8601 date", string, line: line) {
                     try parse([name: .string(string)])
                 }
+            }
+        }
+    }
+
+    // MARK: - Coordinates
+
+    func testCoordinatesAcceptWholeNumbers() throws {
+        let coordinate = try (["latitude": 44, "longitude": -72.5] as [String: Value]).coordinate()
+        XCTAssertEqual(coordinate.latitude, 44)
+        XCTAssertEqual(coordinate.longitude, -72.5)
+
+        let object: [String: Value] = ["region": ["latitude": 44, "longitude": -72]]
+        XCTAssertEqual(try object.coordinate(inObject: "region")?.longitude, -72)
+        for arguments in absent("region") {
+            XCTAssertNil(try arguments.coordinate(inObject: "region"))
+        }
+    }
+
+    func testCoordinatesThatAreNotOnTheMapAreRejected() {
+        let valid: [String: Value] = ["latitude": 44, "longitude": -72]
+        let cases: [(String, Value, String)] = [
+            ("latitude", 90.5, "latitude must be from -90 to 90"),
+            ("longitude", -181, "longitude must be from -180 to 180"),
+            ("latitude", "44", "latitude has the wrong type"),
+            ("longitude", .null, "longitude is required"),
+        ]
+        for (name, value, message) in cases {
+            assertInvalid(message) { try valid.merging([name: value]) { $1 }.coordinate() }
+        }
+        assertInvalid("region has the wrong type") {
+            try (["region": "Vermont"] as [String: Value]).coordinate(inObject: "region")
+        }
+    }
+
+    /// MapKit ends the app for these, so they have to fail before it sees them.
+    func testMapImagesAndRadiusesThatMapKitCannotUseAreRejected() throws {
+        let valid: [String: Value] = [
+            "latitude": 44, "longitude": -72, "latitudeDelta": 1, "longitudeDelta": 0.5, "width": 200.0,
+        ]
+        XCTAssertEqual(try valid.mapRegion().span.latitudeDelta, 1)
+        let size = try valid.mapSize(default: CGSize(width: 1024, height: 768))
+        XCTAssertEqual(size, CGSize(width: 200, height: 768))
+        XCTAssertEqual(try valid.radius(default: 5000), 5000)
+
+        for delta: Value in [-1, 500] {
+            assertInvalid("latitudeDelta must be from 0 to 180") {
+                try valid.merging(["latitudeDelta": delta]) { $1 }.mapRegion()
+            }
+        }
+        assertInvalid("width and height must be more than 0") {
+            try valid.merging(["height": 0]) { $1 }.mapSize(default: CGSize(width: 1024, height: 768))
+        }
+        for radius: Value in [0, -5.5] {
+            assertInvalid("radius must be more than 0") {
+                try (["radius": radius] as [String: Value]).radius(default: 5000)
             }
         }
     }
