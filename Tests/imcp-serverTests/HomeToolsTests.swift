@@ -92,6 +92,21 @@ final class HomeToolsTests: XCTestCase {
         XCTAssertFalse(HomeError.isPossibleWindowRefusal(NSError(domain: NSCocoaErrorDomain, code: 80)))
     }
 
+    /// `HomeKitBackend.call` throws this error, which needs HomeKit to test,
+    /// so this tests the decision without HomeKit.
+    func testToolCallErrorsKeepCancellationAndWrapOtherErrors() {
+        var messages: [String] = []
+        let cancellation = HomeError.toolCallError(for: CancellationError()) { error in
+            messages.append("\(error)")
+            return "wrapped"
+        }
+        XCTAssertTrue(cancellation is CancellationError, "\(cancellation)")
+        XCTAssertEqual(messages, [], "A cancellation got a HomeKit error message")
+
+        let other = HomeError.toolCallError(for: NSError(domain: "HMErrorDomain", code: 4)) { _ in "unreachable" }
+        XCTAssertEqual((other as? HomeError)?.message, "unreachable")
+    }
+
     func testKeepsHomeKitDescriptionDomainAndCodeInRefusals() {
         let error = NSError(
             domain: "HMErrorDomain",

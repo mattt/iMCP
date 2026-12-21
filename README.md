@@ -75,7 +75,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/music.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Music</strong></td>
-    <td>See what's playing in the Music app, control playback, list your playlists and their tracks, and search the Apple Music catalog. Playback and playlist tools need Automation permission for Music; catalog search needs Apple Music access.</td>
+    <td>See what's playing in the Music app, control playback, list your playlists and their tracks, search the Apple Music catalog, and add songs, albums, playlists, and music videos from the catalog to your library. Playback and playlist tools need Automation permission for Music; the catalog tools need Apple Music access, and adding to your library needs an Apple Music subscription with Sync Library on.</td>
   </tr>
   <tr>
     <th width="48">
@@ -96,7 +96,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/photos.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Photos</strong></td>
-    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out.</td>
+    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. With "Allow tools that make changes" on, save an image or a video to the library.</td>
   </tr>
   <tr>
     <th width="48">
@@ -110,7 +110,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/shortcuts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Shortcuts</strong></td>
-    <td>List and run shortcuts on your Mac, with optional text input.</td>
+    <td>List and run shortcuts on your Mac, with optional text input. iMCP asks you before each run.</td>
   </tr>
   <tr>
     <th width="48">
@@ -258,6 +258,16 @@ and has no "always allow",
 so each send needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
+Capture asks in the same window before each picture, recording, or screenshot,
+and names the camera and delay, the microphone and length,
+or the screen, window, or app that it will capture.
+A recording uses the Mac's sound input when it starts,
+so the window names the current input only as the current one:
+if the input changes while the window is open,
+such as when a headset disconnects,
+the recording comes from the new input.
+Capture's tools count as tools that make changes,
+and its switch starts on, so they stay available after an update.
 
 ### Approve connections
 
@@ -418,6 +428,27 @@ A request that names such a calendar returns an error that says so.
 "Show new calendars automatically", below the list of calendars,
 controls what happens to calendars you add later:
 when it's off, iMCP keeps new calendars private until you turn them on.
+
+The Calendar pane also has a **Default write access** menu and an override for each shared calendar.
+Choose **Read Only** to prevent all changes or **Created by iMCP** to let clients create events
+and change only those that iMCP remembers creating on this Mac.
+**All Events** keeps the previous behavior.
+The service and tool switches and the calendar provider's restrictions still apply.
+Moving an event requires permission in both calendars.
+`events_create` and `events_update` choose a calendar by title with `calendar`
+or by identifier with `calendarIdentifier`.
+A title must match exactly one shared calendar,
+so when two accounts have calendars with the same title,
+clients use the identifier that `calendars_list` returns.
+
+iMCP remembers the calendar and item identifiers after a successful creation.
+It cannot recognize events from before this feature, from other Macs, or after a sync replaces an identifier.
+Recurring events and detached occurrences require **All Events**.
+`calendars_list` reports what clients can change in each calendar as `writeAccess`
+(`readOnly`, `createdByIMCP`, or `all`).
+It combines the calendar's setting with the provider's restrictions
+and with "Allow tools that make changes":
+while that switch is off, every calendar reports `readOnly`.
 
 ### Mail access and search
 
@@ -959,14 +990,14 @@ Reading, listing, and searching are always allowed:
   It leaves out hidden files unless `includeHidden` is true.
 - `files_stat` describes a file or folder, and can include its SHA-256.
 - `files_read` returns text, decoded from UTF-8, UTF-16, or Windows text,
-  up to 256 KB at a time by default and 1 MB at most,
+  up to 256 KiB at a time by default and 1 MiB at most,
   and says when it was cut short.
-  A binary file comes back as base64 up to 256 KB, and is refused beyond that
+  A binary file comes back as base64 up to 256 KiB, and is refused beyond that
   unless you ask for it in pieces.
 - `files_search` finds files by name, and text inside them,
   and stops at a limit or after a time budget of 10 seconds by default,
   and says when it did.
-  It reads only text files up to 2 MB, and never follows a link out of a folder.
+  It reads only text files up to 2 MiB, and never follows a link out of a folder.
 
 Changing files needs the service's **Allow tools that make changes** setting
 in the Files settings, where it is off by default.
@@ -977,7 +1008,7 @@ and does its work relative to that folder,
 so a folder or file that is swapped for a link after iMCP checked the path
 is refused and not written through.
 
-- `files_write` writes a text file of up to 1 MB.
+- `files_write` writes a text file of up to 1 MiB.
   It creates a new file, and replaces an existing one
   only if you pass the `expectedModified` or `expectedSha256`
   that `files_stat` or `files_read` returned and the file still matches,
@@ -989,6 +1020,20 @@ is refused and not written through.
   between shared folders, and never replaces one that is there.
 - `files_trash` moves a file or folder to the Trash.
   iMCP never deletes anything for good.
+
+The Photos tool `photos_save` saves an image or a video
+that a client sends as base64 `data`,
+or that it reads from a shared folder as `path`,
+with the same rules for paths.
+`data` can be up to 7 MiB after decoding,
+because `imcp-server` takes messages of up to 10 MiB
+and base64 makes data about a third larger,
+so a larger file must come from a shared folder.
+Both need the Photos service's **Allow tools that make changes** setting,
+which is off by default.
+Only `path` needs the Files service on,
+and it doesn't need the Files service's **Allow tools that make changes** setting,
+because it doesn't change the file.
 
 ### Notes Database Access
 
@@ -1057,25 +1102,31 @@ so nothing in a title or a note can change what the script does.
 The tools provided by iMCP return results as
 [JSON-LD][json-ld] documents.
 For example,
-the `fetchContacts` tool uses the [Contacts framework][contacts-framework],
+`contacts_search` uses the [Contacts framework][contacts-framework],
 which represents people and organizations with the [`CNContact`][cncontact] type.
-Here's how an object of that type is encoded as JSON-LD:
+The `contacts_search`, `contacts_list`, `contacts_update`, and `contacts_me` tools
+return company cards without a given or family name as `Organization`.
+Company cards with a given or family name return as `Person`, like other person cards.
+Use the card's `@id` as the `identifier` argument for `contacts_update`.
+For example, `contacts_me` can return this `Person` card.
 
 ```json
 {
   "@context": "https://schema.org",
   "@type": "Person",
-  "name": "Mattt",
-  "url": "https://mat.tt"
+  "@id": "12345678-1234-1234-1234-123456789ABC:ABPerson",
+  "givenName": "Mattt",
+  "url": ["https://mat.tt"]
 }
 ```
 
-A tool that returns a list, such as `contacts_search`,
+A tool that returns a list, such as `contacts_search` or `contacts_list`,
 returns a JSON-LD document that holds the list in `@graph`
 under a single `@context`.
 To keep results short,
-values nested in another value, including the values in a graph,
-leave out `@type`.
+nested values usually omit `@type`.
+When a contact graph includes an organization,
+each card in the graph includes its `@type`.
 
 [Schema.org][schema.org] provides standard vocabularies for
 people, postal addresses, events, and many other objects we want to represent.

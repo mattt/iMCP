@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 import XCTest
 
@@ -95,6 +96,60 @@ final class ToolArgumentsTests: XCTestCase {
             XCTAssertNil(filters.availability)
             XCTAssertNil(filters.hasAlarms)
             XCTAssertNil(filters.isRecurring)
+        }
+    }
+
+    // MARK: - events_create
+
+    func testEventsCreateOffersRecurrence() throws {
+        let tool = try XCTUnwrap(CalendarService().tools.first { $0.name == "events_create" })
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let properties = try XCTUnwrap(json["properties"] as? [String: Any])
+        XCTAssertNotNil(properties["recurrence"])
+        XCTAssertNil(properties["isRecurring"], "events_create never read isRecurring")
+    }
+
+    func testEventRecurrenceFromAnObject() throws {
+        let weekly = try XCTUnwrap(
+            CalendarService.recurrenceRule(from: [
+                "frequency": "weekly", "interval": 2, "daysOfTheWeek": ["saturday"], "end": ["count": 10],
+            ])
+        )
+        XCTAssertEqual(weekly.frequency, .weekly)
+        XCTAssertEqual(weekly.interval, 2)
+        XCTAssertEqual(weekly.daysOfTheWeek, [EKRecurrenceDayOfWeek(.saturday)])
+        XCTAssertEqual(weekly.recurrenceEnd?.occurrenceCount, 10)
+
+        let daily = try XCTUnwrap(
+            CalendarService.recurrenceRule(from: [
+                "frequency": "daily", "end": ["date": "2026-04-16T10:00:00Z"],
+            ])
+        )
+        XCTAssertEqual(daily.recurrenceEnd?.endDate, date("2026-04-16T10:00:00Z"))
+    }
+
+    func testEventRecurrenceFromAString() throws {
+        let rule = try XCTUnwrap(CalendarService.recurrenceRule(from: "monthly x2 last-fri"))
+        XCTAssertEqual(rule.frequency, .monthly)
+        XCTAssertEqual(rule.interval, 2)
+        XCTAssertEqual(rule.daysOfTheWeek, [EKRecurrenceDayOfWeek(.friday, weekNumber: -1)])
+        XCTAssertNil(rule.recurrenceEnd)
+    }
+
+    func testEventWithoutRecurrenceDoesNotRepeat() throws {
+        for value: Value? in [nil, .null, "none"] {
+            XCTAssertNil(try CalendarService.recurrenceRule(from: value))
+        }
+    }
+
+    func testInvalidEventRecurrenceIsRejected() {
+        let invalid: [Value] = [
+            true, 5, ["weekly"], "FREQ=WEEKLY", [:], ["frequency": "hourly"],
+            ["frequency": "daily", "interva": 2], ["frequency": "daily", "end": ["date": "2026-04-16", "count": 3]],
+        ]
+        for value in invalid {
+            XCTAssertThrowsError(try CalendarService.recurrenceRule(from: value), "\(value)")
         }
     }
 

@@ -422,7 +422,8 @@ final class ClientCredentialsTests: XCTestCase {
     }
 
     func testVerifiedSignatureWithUntrustedSettingsCredentialTrustsSignature() throws {
-        let store = makeStore()
+        var current = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = ClientCredentialStore(storage: storage, defaults: defaults, now: { current })
         let credential = try store.issue(name: "Claude Desktop", trusted: false).credential
         guard
             case .ask(let request) = store.evaluate(
@@ -435,7 +436,23 @@ final class ClientCredentialsTests: XCTestCase {
         let trust = try store.alwaysTrust(request)
         XCTAssertNil(trust.credential)
         XCTAssertNotNil(trust.record.signature)
-        XCTAssertFalse(store.record(for: credential)?.isTrusted ?? true)
+        let credentialRecord = try XCTUnwrap(store.record(for: credential))
+        XCTAssertFalse(credentialRecord.isTrusted)
+
+        // The same calls that `ServerController` makes while the connection waits,
+        // after "Always allow this app", and on a tool call.
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        sessions.add(connection, credentialID: credentialRecord.id)
+        sessions.approve(connection, recordID: trust.record.id)
+        current = current.addingTimeInterval(5)
+        let approvedID = try XCTUnwrap(sessions.approvedRecordID(for: connection))
+        XCTAssertTrue(store.recordUse(id: approvedID))
+
+        XCTAssertEqual(approvedID, trust.record.id)
+        XCTAssertEqual(sessions.connections, [credentialRecord.id: [connection], trust.record.id: [connection]])
+        XCTAssertEqual(store.records[trust.record.id]?.lastUsedAt, current)
+        XCTAssertNil(store.records[credentialRecord.id]?.lastUsedAt)
     }
 
     func testRemovingSignatureReturnsItsConnectionsToClose() throws {
@@ -618,8 +635,8 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("An untrusted signature must ask") }
         XCTAssertEqual(
-            request.admission.toolCallClient(reportedName: "Messages"),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            request.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
 
         _ = try store.alwaysTrust(request)
@@ -631,12 +648,12 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("A trusted signature must approve") }
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: "Messages"),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            record.admission.toolCallClient(reportedName: "Messages", claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: nil),
-            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true)
+            record.admission.toolCallClient(reportedName: nil, claimedName: nil),
+            ToolCallClient(name: "com.anthropic.claude-code", isVerified: true, team: "Q6L2SF6YDW")
         )
     }
 
@@ -653,11 +670,11 @@ final class ClientCredentialsTests: XCTestCase {
                 )
             else { return XCTFail("An unverified client must ask") }
             XCTAssertEqual(
-                request.admission.toolCallClient(reportedName: "Claude"),
+                request.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
                 ToolCallClient(name: "Claude", isVerified: false)
             )
             XCTAssertEqual(
-                request.admission.toolCallClient(reportedName: nil),
+                request.admission.toolCallClient(reportedName: nil, claimedName: nil),
                 ToolCallClient(name: nil, isVerified: false)
             )
         }
@@ -672,9 +689,40 @@ final class ClientCredentialsTests: XCTestCase {
             )
         else { return XCTFail("A trusted credential must approve") }
         XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: "Claude"),
+            record.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
             ToolCallClient(name: "Claude", isVerified: false)
         )
+    }
+
+    /// The log's public text names a verified client and its team,
+    /// and nothing that an unverified client says about itself.
+    func testLogLabelLeavesOutTheNamesOfAnUnverifiedClient() {
+        XCTAssertEqual(
+            ClientAdmission(verifiedSignature: Self.claudeCode)
+                .toolCallClient(reportedName: "Alice", claimedName: "alice@example.com").logLabel,
+            "com.anthropic.claude-code (team Q6L2SF6YDW)"
+        )
+
+        let client = ClientAdmission(verifiedSignature: nil)
+            .toolCallClient(reportedName: "alice@example.com", claimedName: "inventory-script")
+        XCTAssertEqual(client.name, "alice@example.com")
+        XCTAssertEqual(client.logLabel, "(not verified)")
+        XCTAssertEqual(client.privateLogName, "inventory-script")
+    }
+
+    func testPrivateLogNameIsShortAndOnOneLine() {
+        func privateLogName(_ claimedName: String?) -> String {
+            ClientAdmission(verifiedSignature: nil)
+                .toolCallClient(reportedName: nil, claimedName: claimedName).privateLogName
+        }
+        XCTAssertEqual(privateLogName("Claude\nTool call received"), "Claude Tool call received")
+        XCTAssertEqual(privateLogName(nil), ClientName.unnamed)
+        // One character can hold any number of combining marks.
+        let padded = "Claude" + String(repeating: "\u{FE0F}", count: 500)
+        XCTAssertEqual(privateLogName(padded).unicodeScalars.count, ClientName.maximumLength)
+        // Only a name that is cut before it's sanitized loses the text after the spaces.
+        let spaces = String(repeating: " ", count: ClientName.maximumLength)
+        XCTAssertEqual(privateLogName(spaces + "Claude"), ClientName.unnamed)
     }
 
     // MARK: - Sessions
@@ -753,5 +801,102 @@ final class ClientCredentialsTests: XCTestCase {
         guard case .ask = store.evaluate(credential: credential, claimedName: "Client") else {
             return XCTFail("A revoked credential must ask")
         }
+    }
+
+    func testRecordUseUpdatesLastUsedAndThrottlesPersistence() throws {
+        let epoch = Date(timeIntervalSince1970: 1_800_000_000)
+        var current = epoch
+        let store = ClientCredentialStore(storage: storage, defaults: defaults, now: { current })
+        let (_, record) = try store.issue(name: "Claude Code", trusted: true)
+        XCTAssertNil(record.lastUsedAt)
+
+        XCTAssertTrue(store.recordUse(id: record.id))
+        XCTAssertEqual(store.records[record.id]?.lastUsedAt, epoch)
+        XCTAssertEqual(storage.records[record.id]?.lastUsedAt, epoch)
+
+        // Within the throttle interval, memory updates immediately without rewriting storage.
+        current = epoch.addingTimeInterval(30)
+        XCTAssertTrue(store.recordUse(id: record.id))
+        XCTAssertEqual(store.records[record.id]?.lastUsedAt, epoch.addingTimeInterval(30))
+        XCTAssertEqual(storage.records[record.id]?.lastUsedAt, epoch)
+
+        // After the throttle interval, storage receives the new timestamp.
+        current = epoch.addingTimeInterval(ClientCredentialStore.lastUsedSaveInterval)
+        XCTAssertTrue(store.recordUse(id: record.id))
+        XCTAssertEqual(store.records[record.id]?.lastUsedAt, current)
+        XCTAssertEqual(storage.records[record.id]?.lastUsedAt, current)
+
+        // Untrusted and unknown records are ignored.
+        let (_, untrusted) = try store.issue(name: "Pending", trusted: false)
+        XCTAssertFalse(store.recordUse(id: untrusted.id))
+        XCTAssertFalse(store.recordUse(id: "missing"))
+    }
+
+    func testRecordUseDoesNotRestoreRecordRemovedByAnotherStore() throws {
+        let first = makeStore()
+        let (credential, record) = try first.issue(name: "Claude Code", trusted: true)
+        let second = makeStore()
+        try second.revoke(id: record.id)
+
+        first.recordUse(id: record.id)
+
+        XCTAssertNil(storage.records[record.id])
+        XCTAssertNil(makeStore().record(for: credential))
+    }
+
+    func testRecordUseKeepsNameChangedByAnotherStore() throws {
+        var current = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = ClientCredentialStore(storage: storage, defaults: defaults, now: { current })
+        let record = try first.trust(Self.claudeCode, name: "claude")
+        let second = makeStore()
+        _ = try second.trust(Self.claudeCode, name: "Claude Code")
+
+        // After the throttle interval, so that the use is saved.
+        current = current.addingTimeInterval(ClientCredentialStore.lastUsedSaveInterval)
+        first.recordUse(id: record.id)
+
+        let stored = makeStore().records[record.id]
+        XCTAssertEqual(stored?.name, "Claude Code")
+        XCTAssertEqual(stored?.isTrusted, true)
+        XCTAssertEqual(stored?.lastUsedAt, current)
+    }
+
+    func testOlderClientRecordWithoutLastUsedDecodesCleanly() throws {
+        let legacyJSON = Data(
+            #"{"id":"abc","issuedAt":1800000000,"isTrusted":true,"name":"Claude Code"}"#.utf8
+        )
+        let decoded = try JSONDecoder().decode(ClientRecord.self, from: legacyJSON)
+        XCTAssertEqual(decoded.id, "abc")
+        XCTAssertNil(decoded.lastUsedAt)
+    }
+
+    func testCredentialSessionsLooksUpApprovingRecordForConnection() {
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        // A credential that a waiting connection presented didn't approve it.
+        sessions.add(connection, credentialID: "cred-1")
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        sessions.approve(connection, recordID: "signature-1")
+        XCTAssertEqual(sessions.approvedRecordID(for: connection), "signature-1")
+        sessions.remove(connection)
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+    }
+
+    func testRevokingForgetsWhichRecordApprovedConnections() {
+        var sessions = CredentialSessions()
+        let connection = UUID()
+        let other = UUID()
+        sessions.add(connection, credentialID: "cred-1")
+        sessions.approve(connection, recordID: "signature-1")
+        sessions.approve(other, recordID: "cred-2")
+
+        // Revoking the presented credential closes the connection that the signature approved.
+        XCTAssertEqual(sessions.revoke(credentialID: "cred-1"), [connection])
+        XCTAssertNil(sessions.approvedRecordID(for: connection))
+        XCTAssertEqual(sessions.approvedRecordID(for: other), "cred-2")
+
+        XCTAssertEqual(sessions.revokeAll(), [connection, other])
+        XCTAssertNil(sessions.approvedRecordID(for: other))
     }
 }
