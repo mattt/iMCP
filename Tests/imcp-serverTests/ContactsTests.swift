@@ -12,12 +12,61 @@ final class ContactsTests: XCTestCase {
         XCTAssertTrue(script.compileAndReturnError(&errorInfo), String(describing: errorInfo))
     }
 
-    /// Removing entries first would lose them if a new one couldn't be added.
-    func testNotedContactScriptAddsBeforeItRemoves() throws {
-        let source = NotedContactSave.scriptSource
-        let lastAdded = try XCTUnwrap(source.range(of: "make new", options: .backwards))
-        let firstRemoved = try XCTUnwrap(source.range(of: "then delete"))
-        XCTAssertLessThan(lastAdded.lowerBound, firstRemoved.lowerBound)
+    func testNotedSaveReplacesTheEarlierEntries() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103", "555-0104"])
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.phones, ["new1", "new2"])
+        // The new entries go on the card before any earlier one comes off.
+        XCTAssertEqual(run.history, ["add new1", "add new2", "delete A", "delete B", "save"])
+    }
+
+    /// A refused entry changes nothing: the one added before it is taken back, and a read confirms the card.
+    func testNotedSaveTakesBackItsEntriesWhenOneIsRefused() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103", "555-0104"], failures: ["refuse"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unchanged)
+        XCTAssertEqual(run.phones, ["A", "B"])
+        XCTAssertEqual(run.history, ["add new1", "delete new1"])
+        XCTAssertEqual(try notedSaveError(run).code, 3)
+    }
+
+    /// Contacts may add a phone and then fail to reply, so the script can't take the phone back.
+    func testNoReplyAfterAnInsertionIsAnUnknownOutcome() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103"], failures: ["no reply"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(run.phones, ["A", "B", "new1"])
+        let error = try notedSaveError(run)
+        XCTAssertEqual(error.code, 5)
+        XCTAssertTrue(error.localizedDescription.contains("Read the card again"), error.localizedDescription)
+        XCTAssertFalse(error.localizedDescription.contains("Automation"), error.localizedDescription)
+    }
+
+    func testFailedCleanupIsAnUnknownOutcome() throws {
+        let run = try runNotedSave(
+            phones: ["A", "B"],
+            newPhones: ["555-0103", "555-0104"],
+            failures: ["refuse", "cleanup"]
+        )
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(run.phones, ["A", "B", "new1"])
+        XCTAssertEqual(try notedSaveError(run).code, 5)
+    }
+
+    func testFailedFinalSaveIsAnUnknownOutcome() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103"], failures: ["save"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(run.history, ["add new1", "delete A", "delete B"])
+        XCTAssertEqual(try notedSaveError(run).code, 5)
+    }
+
+    /// Only a refused Apple event, which changes nothing, points to the Automation setting.
+    func testOnlyARefusedAppleEventSuggestsTheAutomationSetting() {
+        let refused = NotedContactSave.error(for: .init(number: -1743, message: "Not authorized."))
+        XCTAssertEqual(refused.code, 3)
+        XCTAssertTrue(refused.localizedDescription.contains("Automation"), refused.localizedDescription)
+
+        let timedOut = NotedContactSave.error(for: .init(number: -1712, message: "AppleEvent timed out."))
+        XCTAssertEqual(timedOut.code, 5)
+        XCTAssertFalse(timedOut.localizedDescription.contains("Automation"), timedOut.localizedDescription)
     }
 
     /// Contacts.app rewrites only what the call really changed, so a value that is ignored leaves the card alone.
@@ -152,5 +201,114 @@ final class ContactsTests: XCTestCase {
         encoder.userInfo[JSONLD.omitsNestedTypesKey] = true
         let data = try encoder.encode(value)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    // MARK: - Noted card saves
+
+    /// A `CardStore` that keeps a card's phones in memory and sends no Apple events.
+    ///
+    /// `setUp` sets the card's phones and the failures to cause:
+    /// "no reply" adds the first phone and then fails as an Apple event without a reply does,
+    /// "refuse" fails the second phone without adding it,
+    /// "cleanup" fails every removal, and "save" fails every save.
+    private static let memoryCardStore = """
+        script CardStore
+            property phones : {}
+            property failures : {}
+            property addCount : 0
+            property history : {}
+
+            on findCard(personID)
+            end findCard
+
+            on entryIDs(theKind)
+                if theKind is "phone" then return items of phones
+                return {}
+            end entryIDs
+
+            on addPhone(theLabel, theValue)
+                set addCount to addCount + 1
+                if failures contains "refuse" and addCount is 2 then error "refused" number -10000
+                set theID to "new" & addCount
+                set end of phones to theID
+                set end of history to "add " & theID
+                if failures contains "no reply" then error "AppleEvent timed out." number -1712
+                return theID
+            end addPhone
+
+            on deleteEntry(theKind, theID)
+                if failures contains "cleanup" then error "refused" number -10000
+                if phones does not contain theID then error "Can't get phone." number -1728
+                set kept to {}
+                repeat with entryID in phones
+                    if contents of entryID is not theID then set end of kept to contents of entryID
+                end repeat
+                set phones to kept
+                set end of history to "delete " & theID
+            end deleteEntry
+
+            on setFields(setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setBirthday, theDate)
+            end setFields
+
+            on saveChanges()
+                if failures contains "save" then error "AppleEvent timed out." number -1712
+                set end of history to "save"
+            end saveChanges
+        end script
+
+        on setUp(thePhones, theFailures)
+            set CardStore's phones to thePhones
+            set CardStore's failures to theFailures
+        end setUp
+
+        on phonesOnCard()
+            return CardStore's phones
+        end phonesOnCard
+
+        on storeHistory()
+            return CardStore's history
+        end storeHistory
+        """
+
+    private struct NotedSaveRun {
+        let error: NSAppleScript.ExecutionError?
+        let phones: [String]
+        let history: [String]
+    }
+
+    /// Runs `saveCard` with a memory card store, to replace the card's phones with `newPhones`.
+    private func runNotedSave(
+        phones: [String],
+        newPhones: [String],
+        failures: [String] = []
+    ) throws -> NotedSaveRun {
+        let source = Self.memoryCardStore + "\n" + NotedContactSave.saveCardSource
+        let script = try XCTUnwrap(NSAppleScript(source: source))
+        var errorInfo: NSDictionary?
+        XCTAssertTrue(script.compileAndReturnError(&errorInfo), String(describing: errorInfo))
+
+        func call(_ subroutine: NSAppleScript.Subroutine) -> (NSAppleEventDescriptor, NSAppleScript.ExecutionError?) {
+            var errorInfo: NSDictionary?
+            let result = script.executeAppleEvent(subroutine.event(), error: &errorInfo)
+            return (result, errorInfo.map { NSAppleScript.ExecutionError(errorInfo: $0) })
+        }
+        func strings(_ handler: String) throws -> [String] {
+            let (list, error) = call(NSAppleScript.Subroutine(handler, []))
+            XCTAssertNil(error)
+            return (0 ..< list.numberOfItems).compactMap { list.atIndex($0 + 1)?.stringValue }
+        }
+
+        XCTAssertNil(call(NSAppleScript.Subroutine("setUp", [.strings(phones), .strings(failures)])).1)
+        let contact = CNMutableContact()
+        contact.phoneNumbers = newPhones.map {
+            CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: $0))
+        }
+        let request = NotedContactSave.Request(contact, fields: ["phoneNumbers"])
+        let (_, error) = call(request.subroutine)
+        return NotedSaveRun(error: error, phones: try strings("phonesOnCard"), history: try strings("storeHistory"))
+    }
+
+    private func notedSaveError(_ run: NotedSaveRun) throws -> NSError {
+        NotedContactSave.error(for: try XCTUnwrap(run.error))
     }
 }
