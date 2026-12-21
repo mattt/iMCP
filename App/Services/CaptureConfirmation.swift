@@ -88,6 +88,21 @@ enum CaptureConfirmation {
         return OutboundConfirmationRequest(action: "Take Screenshot", clientName: clientName, details: details)
     }
 
+    /// Asks the person to approve `request`, then checks "Allow tools that make changes" again.
+    ///
+    /// The person can turn the setting off while the window is open,
+    /// so the capture doesn't start unless the setting is still on after approval.
+    static func approve(
+        _ request: OutboundConfirmationRequest,
+        tool: String,
+        confirmer: any OutboundConfirming,
+        areWritesEnabled: () -> Bool
+    ) async throws {
+        try await confirmer.approve(request) {
+            guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+        }
+    }
+
     /// Seconds with at most one decimal place: "1 second", "2.5 seconds".
     static func seconds(_ value: Double) -> String {
         guard value.isFinite else { return "\(value) seconds" }

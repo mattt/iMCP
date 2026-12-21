@@ -207,13 +207,16 @@ final class CaptureService: NSObject, Service {
                 )
             }
 
-            try await self.confirmer.approve(
+            try await CaptureConfirmation.approve(
                 CaptureConfirmation.picture(
                     camera: camera.localizedName,
                     delay: delay,
                     clientName: ToolCallContext.clientName
-                )
-            ) {}
+                ),
+                tool: "capture_take_picture",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             try camera.lockForConfiguration()
             defer { camera.unlockForConfiguration() }
@@ -355,13 +358,16 @@ final class CaptureService: NSObject, Service {
 
             // `AVAudioRecorder` records from the system's input when it starts,
             // so the window names the current input only as the current one.
-            try await self.confirmer.approve(
+            try await CaptureConfirmation.approve(
                 CaptureConfirmation.audio(
                     currentInput: AVCaptureDevice.default(for: .audio)?.localizedName,
                     duration: duration,
                     clientName: ToolCallContext.clientName
-                )
-            ) {}
+                ),
+                tool: "capture_record_audio",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
                 .appendingPathComponent(UUID().uuidString)
@@ -589,9 +595,12 @@ final class CaptureService: NSObject, Service {
                 )
             }
 
-            try await self.confirmer.approve(
-                CaptureConfirmation.screenshot(target, clientName: ToolCallContext.clientName)
-            ) {}
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.screenshot(target, clientName: ToolCallContext.clientName),
+                tool: "capture_take_screenshot",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             // Create stream configuration
             let streamConfiguration = SCStreamConfiguration()

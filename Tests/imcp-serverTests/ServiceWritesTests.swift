@@ -336,6 +336,52 @@ final class ServiceWritesTests: XCTestCase {
             app.details.map(\.value),
             ["The app's on-screen windows on display 2", "Mail", "com.apple.mail"]
         )
+
+    }
+
+    /// Approves after turning the setting off, as if the person turned it off while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testACaptureStopsWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        do {
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+                tool: "capture_take_picture",
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            )
+            XCTFail("An approved capture went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "capture_take_picture"))
+        }
+    }
+
+    func testACaptureGoesAheadWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        try await CaptureConfirmation.approve(
+            CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+            tool: "capture_take_picture",
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        )
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
 
