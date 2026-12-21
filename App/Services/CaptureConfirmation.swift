@@ -51,13 +51,41 @@ enum CaptureConfirmation {
         )
     }
 
-    /// `target` says what the screenshot shows, such as one window of an app.
-    static func screenshot(target: String, clientName: String?) -> OutboundConfirmationRequest {
-        OutboundConfirmationRequest(
-            action: "Take Screenshot",
-            clientName: clientName,
-            details: [.init(label: "Captures", value: target)]
-        )
+    /// What a screenshot shows.
+    enum ScreenshotTarget: Equatable {
+        /// The whole screen of a display.
+        case display(id: UInt32)
+        /// One window. `app` is the name of the app that owns it, if known.
+        case window(id: UInt32, app: String?, title: String?)
+        /// The on-screen windows of an app, as they appear on one display.
+        case application(name: String, bundleID: String, displayID: UInt32)
+    }
+
+    /// The app and the window ID come before a window's title,
+    /// in rows of their own, so a long title can't push them out of view.
+    static func screenshot(_ target: ScreenshotTarget, clientName: String?) -> OutboundConfirmationRequest {
+        let details: [OutboundConfirmationRequest.Detail]
+        switch target {
+        case .display(let id):
+            details = [.init(label: "Captures", value: "The whole screen of display \(id)")]
+        case .window(let id, let app, let title):
+            var rows: [OutboundConfirmationRequest.Detail] = [
+                .init(label: "Captures", value: "One window"),
+                .init(label: "App", value: app.flatMap { $0.isEmpty ? nil : $0 } ?? "An unknown app"),
+                .init(label: "Window ID", value: String(id), isIdentifier: true),
+            ]
+            if let title, !title.isEmpty {
+                rows.append(.init(label: "Title", value: title))
+            }
+            details = rows
+        case .application(let name, let bundleID, let displayID):
+            details = [
+                .init(label: "Captures", value: "The app's on-screen windows on display \(displayID)"),
+                .init(label: "App", value: name),
+                .init(label: "Bundle ID", value: bundleID, isIdentifier: true),
+            ]
+        }
+        return OutboundConfirmationRequest(action: "Take Screenshot", clientName: clientName, details: details)
     }
 
     /// Seconds with at most one decimal place: "1 second", "2.5 seconds".

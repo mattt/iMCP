@@ -479,7 +479,7 @@ final class CaptureService: NSObject, Service {
 
             // Create content filter based on content type
             let contentFilter: SCContentFilter
-            let target: String
+            let target: CaptureConfirmation.ScreenshotTarget
             switch contentType {
             case .display:
                 let display: SCDisplay
@@ -507,7 +507,7 @@ final class CaptureService: NSObject, Service {
                     display = mainDisplay
                 }
                 contentFilter = SCContentFilter(display: display, excludingWindows: [])
-                target = "The whole screen of display \(display.displayID)"
+                target = .display(id: display.displayID)
 
             case .window:
                 guard let windowId = windowId else {
@@ -529,12 +529,11 @@ final class CaptureService: NSObject, Service {
                     )
                 }
                 contentFilter = SCContentFilter(desktopIndependentWindow: window)
-                let owner = window.owningApplication?.applicationName ?? "an unknown app"
-                if let title = window.title, !title.isEmpty {
-                    target = "The window \"\(title)\" of \(owner)"
-                } else {
-                    target = "A window of \(owner)"
-                }
+                target = .window(
+                    id: window.windowID,
+                    app: window.owningApplication?.applicationName,
+                    title: window.title
+                )
 
             case .application:
                 guard let bundleId = bundleId else {
@@ -560,6 +559,15 @@ final class CaptureService: NSObject, Service {
                 let appWindows = availableContent.windows.filter {
                     $0.owningApplication == application
                 }
+                guard !appWindows.isEmpty else {
+                    throw NSError(
+                        domain: "CaptureServiceError",
+                        code: 30,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: "The application has no windows on screen"
+                        ]
+                    )
+                }
                 guard let firstDisplay = availableContent.displays.first else {
                     throw NSError(
                         domain: "CaptureServiceError",
@@ -574,11 +582,15 @@ final class CaptureService: NSObject, Service {
                     display: firstDisplay,
                     including: appWindows
                 )
-                target = "Every window of \(application.applicationName) (\(bundleId))"
+                target = .application(
+                    name: application.applicationName,
+                    bundleID: bundleId,
+                    displayID: firstDisplay.displayID
+                )
             }
 
             try await self.confirmer.approve(
-                CaptureConfirmation.screenshot(target: target, clientName: ToolCallContext.clientName)
+                CaptureConfirmation.screenshot(target, clientName: ToolCallContext.clientName)
             ) {}
 
             // Create stream configuration

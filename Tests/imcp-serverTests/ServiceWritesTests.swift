@@ -308,13 +308,34 @@ final class ServiceWritesTests: XCTestCase {
         let noInput = CaptureConfirmation.audio(currentInput: nil, duration: 10, clientName: nil)
         XCTAssertEqual(noInput.details.first?.value, "The system input when recording starts")
 
-        let screenshot = CaptureConfirmation.screenshot(target: "The window \"Inbox\" of Mail", clientName: nil)
-        XCTAssertEqual(screenshot.action, "Take Screenshot")
-        XCTAssertEqual(screenshot.details.map(\.value), ["The window \"Inbox\" of Mail"])
-
         XCTAssertEqual(CaptureConfirmation.seconds(1), "1 second")
         XCTAssertEqual(CaptureConfirmation.seconds(0), "0 seconds")
         XCTAssertEqual(CaptureConfirmation.seconds(0.25), "0.3 seconds")
+    }
+
+    func testScreenshotConfirmationsNameTheAppBeforeTheTitle() {
+        let display = CaptureConfirmation.screenshot(.display(id: 1), clientName: nil)
+        XCTAssertEqual(display.action, "Take Screenshot")
+        XCTAssertEqual(display.details.map(\.value), ["The whole screen of display 1"])
+
+        let title = String(repeating: "A long title ", count: 100)
+        let window = CaptureConfirmation.screenshot(.window(id: 42, app: "Mail", title: title), clientName: nil)
+        XCTAssertEqual(window.details.map(\.label), ["Captures", "App", "Window ID", "Title"])
+        XCTAssertEqual(window.details.prefix(3).map(\.value), ["One window", "Mail", "42"])
+        XCTAssertTrue(window.details[3].value.hasSuffix("…"))
+
+        let untitled = CaptureConfirmation.screenshot(.window(id: 7, app: nil, title: ""), clientName: nil)
+        XCTAssertEqual(untitled.details.map(\.value), ["One window", "An unknown app", "7"])
+
+        let app = CaptureConfirmation.screenshot(
+            .application(name: "Mail", bundleID: "com.apple.mail", displayID: 2),
+            clientName: nil
+        )
+        XCTAssertEqual(app.details.map(\.label), ["Captures", "App", "Bundle ID"])
+        XCTAssertEqual(
+            app.details.map(\.value),
+            ["The app's on-screen windows on display 2", "Mail", "com.apple.mail"]
+        )
     }
 }
 
