@@ -120,10 +120,18 @@ final class MusicLibraryReadsTests: XCTestCase {
             ["addedAfter": "yesterday"], ["artist": 1], ["explicit": "yes"], ["includePlaylistOnly": 1],
             ["catalogIDs": "100"], ["catalogIDs": ["pl.u-abc"]], ["catalogIDs": [100]],
             ["catalogIDs": .array((0 ... MusicLibraryQuery.maximumCatalogIDs).map { .string(String($0)) })],
+            // Repeats count toward the limit.
+            ["catalogIDs": .array(Array(repeating: "100", count: MusicLibraryQuery.maximumCatalogIDs + 1))],
         ] {
             XCTAssertThrowsError(try MusicLibraryQuery(arguments), "\(arguments)")
         }
         XCTAssertNoThrow(try MusicLibraryQuery(["limit": .null, "artist": .null, "catalogIDs": .null]))
+    }
+
+    func testRepeatedCatalogIDsAreMerged() throws {
+        let repeated = Array(repeating: Value.string("100"), count: MusicLibraryQuery.maximumCatalogIDs - 1) + ["200"]
+        XCTAssertEqual(try MusicLibraryQuery.catalogIDs(from: .array(repeated)), ["100", "200"])
+        XCTAssertEqual(try ids(["catalogIDs": .array(repeated)]), ["B", "A"])
     }
 
     func testASongListsThePlaylistsTheUserFilledOnce() throws {

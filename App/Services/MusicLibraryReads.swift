@@ -195,7 +195,7 @@ struct MusicLibraryQuery {
         album = try text("album")
         genre = try text("genre")
         name = try text("name")
-        catalogIDs = Set(try Self.catalogIDs(from: arguments["catalogIDs"]))
+        catalogIDs = try Self.catalogIDs(from: arguments["catalogIDs"])
         explicit = try flag("explicit")
         includePlaylistOnly = try flag("includePlaylistOnly") ?? false
         if let value = present("limit") {
@@ -216,23 +216,24 @@ struct MusicLibraryQuery {
     }
 
     /// Checks a list of Apple Music catalog song IDs, as music_catalog_search returns them:
-    /// up to ``maximumCatalogIDs`` IDs made of digits, without repeats. Absent or null is no IDs.
-    static func catalogIDs(from value: Value?) throws -> [String] {
+    /// up to ``maximumCatalogIDs`` IDs made of digits. Repeats count toward the limit and are merged.
+    /// Absent or null is no IDs.
+    static func catalogIDs(from value: Value?) throws -> Set<String> {
         guard let value, !value.isNull else { return [] }
         guard let items = value.arrayValue else {
             throw MusicLibraryError.invalid("catalogIDs must be an array of catalog song IDs")
         }
-        var ids: [String] = []
+        guard items.count <= maximumCatalogIDs else {
+            throw MusicLibraryError.invalid("catalogIDs can have at most \(maximumCatalogIDs) IDs")
+        }
+        var ids: Set<String> = []
         for item in items {
             guard let id = item.stringValue?.trimmingCharacters(in: .whitespaces), isCatalogID(id) else {
                 throw MusicLibraryError.invalid(
                     "each catalog ID must be a song's numeric ID, as music_catalog_search returns it for type song"
                 )
             }
-            if !ids.contains(id) { ids.append(id) }
-        }
-        guard ids.count <= maximumCatalogIDs else {
-            throw MusicLibraryError.invalid("catalogIDs can have at most \(maximumCatalogIDs) IDs")
+            ids.insert(id)
         }
         return ids
     }
