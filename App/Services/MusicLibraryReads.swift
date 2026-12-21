@@ -179,10 +179,10 @@ struct MusicLibraryQuery {
         }
         func date(_ key: String) throws -> Date? {
             guard let raw = try text(key) else { return nil }
-            guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: raw) else {
+            guard let date = Self.date(fromISO8601String: raw) else {
                 throw MusicLibraryError.invalid("\(key) must be an ISO 8601 date or time")
             }
-            return parsed.date
+            return date
         }
         func flag(_ key: String) throws -> Bool? {
             guard let value = present(key) else { return nil }
@@ -236,6 +236,26 @@ struct MusicLibraryQuery {
             ids.insert(id)
         }
         return ids
+    }
+
+    /// Reads an `addedAfter` or `addedBefore` date.
+    ///
+    /// `ISO8601DateFormatter` reads February 30 as March 2
+    /// and ignores text after a time with a time zone,
+    /// so this accepts only a string that is a date or time from start to end,
+    /// with a day that is on the calendar and a time and offset that are in range.
+    static func date(fromISO8601String string: String) -> Date? {
+        let pattern =
+            #/([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?(?:\x20?(?:[Zz]|[+-]([0-9]{2})(?::?([0-9]{2}))?))?)?/#
+        guard let match = string.wholeMatch(of: pattern) else { return nil }
+        let (_, year, month, day, hour, minute, second, offsetHours, offsetMinutes) = match.output
+        func number(_ field: Substring?) -> Int? { field.flatMap { Int($0) } }
+        let calendarDay = DateComponents(year: number(year), month: number(month), day: number(day))
+        guard calendarDay.isValidDate(in: Calendar(identifier: .gregorian)) else { return nil }
+        for (field, limit) in [(hour, 24), (minute, 60), (second, 60), (offsetHours, 24), (offsetMinutes, 60)] {
+            if let value = number(field), value >= limit { return nil }
+        }
+        return ISO8601DateFormatter.lenientDate(fromISO8601String: string)
     }
 
     static func isCatalogID(_ id: String) -> Bool {

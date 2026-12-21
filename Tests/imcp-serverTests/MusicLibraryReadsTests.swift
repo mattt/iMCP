@@ -128,6 +128,28 @@ final class MusicLibraryReadsTests: XCTestCase {
         XCTAssertNoThrow(try MusicLibraryQuery(["limit": .null, "artist": .null, "catalogIDs": .null]))
     }
 
+    func testDatesMustBeOnTheCalendarAndEndWithTheTime() throws {
+        for key in ["addedAfter", "addedBefore"] {
+            for raw in [
+                "2026-02-30T12:00:00Z", "2026-02-30", "2026-13-01T12:00:00Z", "2026-02-28T24:00:00Z",
+                "2026-02-28T12:00:00Zjunk", "2026-02-28T12:00:00Z junk", "2026-02-28T12:00:00+02:00 noon",
+                "2026-02-28junk",
+            ] {
+                XCTAssertThrowsError(try MusicLibraryQuery([key: .string(raw)]), "\(key): \(raw)")
+            }
+            for raw in [
+                "2026-02-28T12:00:00Z", "2028-02-29T12:00:00.5+02:00", "2026-02-28", "2026-02-28 12:00",
+                "2026-02-28T12:00:00",
+            ] {
+                XCTAssertNoThrow(try MusicLibraryQuery([key: .string(raw)]), "\(key): \(raw)")
+            }
+        }
+        XCTAssertEqual(
+            MusicLibraryQuery.date(fromISO8601String: "2026-02-28T12:00:00+02:00"),
+            Date(timeIntervalSince1970: 1_772_272_800)
+        )
+    }
+
     func testRepeatedCatalogIDsAreMerged() throws {
         let repeated = Array(repeating: Value.string("100"), count: MusicLibraryQuery.maximumCatalogIDs - 1) + ["200"]
         XCTAssertEqual(try MusicLibraryQuery.catalogIDs(from: .array(repeated)), ["100", "200"])
