@@ -1,0 +1,152 @@
+import Foundation
+import MCP
+import XCTest
+
+/// These tests read made-up libraries, never the one on this Mac.
+final class MusicLibraryReadsTests: XCTestCase {
+    private func track(
+        _ id: String,
+        _ name: String,
+        artist: String = "",
+        day: Double? = nil,
+        catalogID: String? = nil,
+        rating: String? = nil,
+        inLibrary: Bool = true
+    ) -> MusicLibrarySnapshot.Track {
+        .init(
+            id: id,
+            name: name,
+            artist: artist,
+            album: "",
+            genre: "",
+            dateAdded: day.map { Date(timeIntervalSince1970: $0 * 86400) },
+            catalogID: catalogID,
+            contentRating: rating,
+            inLibrary: inLibrary
+        )
+    }
+
+    private func playlist(_ id: String, _ kind: String, in parentID: String? = nil, _ trackIDs: [String] = [])
+        -> MusicLibrarySnapshot.Playlist
+    {
+        .init(id: id, name: "Name \(id)", kind: kind, parentID: parentID, trackIDs: trackIDs)
+    }
+
+    private var library: MusicLibrarySnapshot {
+        let tracks = [
+            track("A", "Alpha", artist: "Björk", day: 1, catalogID: "100", rating: "explicit"),
+            track("B", "Beta", artist: "Bjork Trio", day: 3, catalogID: "200", rating: "clean"),
+            track("C", "Gamma", artist: "Other", day: 2),
+            track("D", "Delta", day: 4, catalogID: "400", inLibrary: false),
+            track("E", "Epsilon"),
+        ]
+        return .init(
+            tracks: Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) }),
+            playlists: [
+                playlist("P1", "user", in: "F2", ["A", "A", "D"]), playlist("P2", "smart", ["A"]),
+                playlist("F1", "folder"), playlist("F2", "folder", in: "F1"), playlist("S", "system", ["A"]),
+            ]
+        )
+    }
+
+    private func ids(_ arguments: [String: Value]) throws -> [String] {
+        let page = try MusicLibraryQuery(arguments).page(of: library).objectValue
+        return (page?["tracks"]?.arrayValue ?? []).compactMap { $0.objectValue?["id"]?.stringValue }
+    }
+
+    func testTheReadToolsOnlyRead() {
+        let tools = MusicService.shared.tools
+        for name in ["music_playlists_list", "music_folders_list", "music_playlist_tracks", "music_library_tracks"] {
+            XCTAssertEqual(tools.filter { $0.name == name }.map(\.isWrite), [false], name)
+        }
+    }
+
+    func testSongsAreNewestFirstWithoutPlaylistOnlyOnes() throws {
+        XCTAssertEqual(try ids([:]), ["B", "C", "A", "E"])
+        XCTAssertEqual(try ids(["includePlaylistOnly": true]), ["D", "B", "C", "A", "E"])
+    }
+
+    func testFiltersNarrowTheSongs() throws {
+        XCTAssertEqual(try ids(["artist": "BJORK"]), ["B"])
+        XCTAssertEqual(try ids(["name": "a", "artist": ""]), ["B", "C", "A"])
+        XCTAssertEqual(try ids(["catalogIDs": ["100", "400"]]), ["A"])
+        XCTAssertEqual(try ids(["explicit": true]), ["A"])
+        XCTAssertEqual(try ids(["explicit": false]), ["B", "C", "E"])
+        // A song added at the start counts, one added at the end doesn't, and one without a date matches neither.
+        XCTAssertEqual(
+            try ids(["addedAfter": "1970-01-02T00:00:00Z", "addedBefore": "1970-01-04T00:00:00Z"]),
+            ["C", "A"]
+        )
+    }
+
+    func testPagesEndWithANullOffset() throws {
+        func page(_ arguments: [String: Value]) throws -> [String: Value] {
+            try XCTUnwrap(MusicLibraryQuery(arguments).page(of: library).objectValue)
+        }
+        let first = try page(["limit": 3])
+        XCTAssertEqual(first["total"], 4)
+        XCTAssertEqual(first["libraryTrackCount"], 4)
+        XCTAssertEqual(first["nextOffset"], 3)
+        let last = try page(["limit": 3, "offset": 3])
+        XCTAssertEqual(last["tracks"]?.arrayValue?.count, 1)
+        XCTAssertEqual(last["nextOffset"], .null)
+        XCTAssertEqual(try page(["limit": 4])["nextOffset"], .null)
+    }
+
+    func testAnOffsetThatWouldOverflowIsRefused() throws {
+        XCTAssertThrowsError(try MusicLibraryQuery(["offset": .int(.max)]))
+        XCTAssertThrowsError(try MusicLibraryQuery(["offset": .int(.max - 9), "limit": 10]))
+        let last = try MusicLibraryQuery(["offset": .int(.max - 10), "limit": 10]).page(of: library)
+        XCTAssertEqual(last.objectValue?["tracks"], [])
+        XCTAssertEqual(last.objectValue?["nextOffset"], .null)
+    }
+
+    func testBadArgumentsAreRefused() {
+        for arguments: [String: Value] in [
+            ["limit": 0], ["limit": 1001], ["limit": 1.5], ["offset": -1], ["offset": "1"],
+            ["addedAfter": "yesterday"], ["artist": 1], ["explicit": "yes"], ["includePlaylistOnly": 1],
+            ["catalogIDs": "100"], ["catalogIDs": ["pl.u-abc"]], ["catalogIDs": [100]],
+            ["catalogIDs": .array((0 ... MusicLibraryQuery.maximumCatalogIDs).map { .string(String($0)) })],
+        ] {
+            XCTAssertThrowsError(try MusicLibraryQuery(arguments), "\(arguments)")
+        }
+        XCTAssertNoThrow(try MusicLibraryQuery(["limit": .null, "artist": .null, "catalogIDs": .null]))
+    }
+
+    func testASongListsThePlaylistsTheUserFilledOnce() throws {
+        let page = try MusicLibraryQuery(["catalogIDs": ["100"]]).page(of: library)
+        XCTAssertEqual(
+            page.objectValue?["tracks"]?.arrayValue?.first?.objectValue?["playlists"],
+            [["id": "P1", "name": "Name P1"]]
+        )
+    }
+
+    func testFoldersFormATreeWithoutSystemPlaylists() {
+        XCTAssertEqual(
+            library.folderTree,
+            [
+                "folders": [
+                    [
+                        "id": "F1", "name": "Name F1", "parentID": .null, "playlists": [],
+                        "folders": [
+                            [
+                                "id": "F2", "name": "Name F2", "parentID": "F1", "folders": [],
+                                "playlists": [["id": "P1", "name": "Name P1", "kind": "user", "trackCount": 3]],
+                            ]
+                        ],
+                    ]
+                ],
+                "topLevelPlaylists": [["id": "P2", "name": "Name P2", "kind": "smart", "trackCount": 1]],
+            ]
+        )
+    }
+
+    func testPlaylistTracksGetTheirLibraryDetails() {
+        let plain = MusicPlaylistTrack(id: "D", name: "Delta", artist: "", album: "", duration: 1)
+        let detailed = plain.adding(library.tracks["D"])
+        XCTAssertEqual(detailed.catalogID, "400")
+        XCTAssertEqual(detailed.dateAdded, "1970-01-05T00:00:00Z")
+        XCTAssertEqual(detailed.inLibrary, false)
+        XCTAssertNil(plain.adding(nil).inLibrary)
+    }
+}
