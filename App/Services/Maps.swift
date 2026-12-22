@@ -172,11 +172,14 @@ final class MapsService: NSObject, Service {
                 openWorldHint: true
             )
         ) { arguments in
-            let originCoordinate = try arguments.coordinate(inObject: "originCoordinates")
-            let destinationCoordinate = try arguments.coordinate(inObject: "destinationCoordinates")
-
             // Need either origin address or coordinates
-            guard arguments["originAddress"]?.stringValue != nil || originCoordinate != nil else {
+            guard
+                let origin = try Self.endpoint(
+                    address: "originAddress",
+                    coordinates: "originCoordinates",
+                    in: arguments
+                )
+            else {
                 throw NSError(
                     domain: "MapsServiceError",
                     code: 3,
@@ -185,7 +188,13 @@ final class MapsService: NSObject, Service {
             }
 
             // Need either destination address or coordinates
-            guard arguments["destinationAddress"]?.stringValue != nil || destinationCoordinate != nil else {
+            guard
+                let destination = try Self.endpoint(
+                    address: "destinationAddress",
+                    coordinates: "destinationCoordinates",
+                    in: arguments
+                )
+            else {
                 throw NSError(
                     domain: "MapsServiceError",
                     code: 4,
@@ -215,15 +224,8 @@ final class MapsService: NSObject, Service {
             }
 
             // Get origin and destination
-            let originItem = try await self.getMapItem(
-                address: arguments["originAddress"]?.stringValue,
-                coordinate: originCoordinate
-            )
-
-            let destinationItem = try await self.getMapItem(
-                address: arguments["destinationAddress"]?.stringValue,
-                coordinate: destinationCoordinate
-            )
+            let originItem = try await self.getMapItem(for: origin)
+            let destinationItem = try await self.getMapItem(for: destination)
 
             // Set up directions request
             let directionsRequest = MKDirections.Request()
@@ -597,10 +599,30 @@ final class MapsService: NSObject, Service {
 
     // MARK: - Helper methods
 
-    private func getMapItem(address: String?, coordinate: CLLocationCoordinate2D?) async throws
-        -> MKMapItem
-    {
-        if let address = address {
+    /// One end of a route.
+    enum Endpoint {
+        case address(String)
+        case coordinate(CLLocationCoordinate2D)
+    }
+
+    /// The end of a route that a tool call names, or `nil` when it names none.
+    ///
+    /// An address wins over coordinates, which then go unread,
+    /// so a mistake in them doesn't refuse a request that wouldn't use them.
+    static func endpoint(
+        address: String,
+        coordinates: String,
+        in arguments: [String: Value]
+    ) throws -> Endpoint? {
+        if let address = arguments[address]?.stringValue {
+            return .address(address)
+        }
+        return try arguments.coordinate(inObject: coordinates).map(Endpoint.coordinate)
+    }
+
+    private func getMapItem(for endpoint: Endpoint) async throws -> MKMapItem {
+        switch endpoint {
+        case .address(let address):
             // Use geocoding to get location from address
             let searchRequest = MKLocalSearch.Request()
             searchRequest.naturalLanguageQuery = address
@@ -619,16 +641,8 @@ final class MapsService: NSObject, Service {
             }
 
             return mapItem
-        } else if let coordinate {
+        case .coordinate(let coordinate):
             return MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
-        } else {
-            throw NSError(
-                domain: "MapsServiceError",
-                code: 12,
-                userInfo: [
-                    NSLocalizedDescriptionKey: "Either address or coordinates must be provided"
-                ]
-            )
         }
     }
 }

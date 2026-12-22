@@ -374,6 +374,32 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testDirectionsIgnoreCoordinatesBesideAnAddress() throws {
+        func endpoint(_ arguments: [String: Value]) throws -> MapsService.Endpoint? {
+            try MapsService.endpoint(address: "originAddress", coordinates: "originCoordinates", in: arguments)
+        }
+
+        let offTheMap: Value = ["latitude": 91, "longitude": 0]
+        for coordinates: Value in [offTheMap, "Vermont", ["latitude": 44, "longitude": -72]] {
+            let origin = try endpoint(["originAddress": "Burlington", "originCoordinates": coordinates])
+            guard case .address("Burlington") = origin else {
+                XCTFail("The address should win: \(String(describing: origin))")
+                continue
+            }
+        }
+
+        guard
+            case .coordinate(let coordinate) = try endpoint([
+                "originCoordinates": ["latitude": 44, "longitude": -72]
+            ])
+        else { return XCTFail("The coordinates should be used without an address") }
+        XCTAssertEqual(coordinate.latitude, 44)
+        XCTAssertNil(try endpoint([:]))
+        assertInvalid("originCoordinates.latitude must be from -90 to 90") {
+            try endpoint(["originCoordinates": offTheMap])
+        }
+    }
+
     private func assertInvalid<T>(
         _ message: String,
         _ context: String = "",
