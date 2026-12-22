@@ -2856,8 +2856,8 @@ final class PhotosService: Service {
 
     // MARK: - Errors
 
-    // The server reports a tool's error by interpolating it,
-    // so each error describes itself with its readable message.
+    // The server reports a tool's error by its `errorDescription`,
+    // and each error describes itself with the same message.
     enum PhotosError: LocalizedError, CustomStringConvertible {
         case accessDenied
         case invalidArgument(String)

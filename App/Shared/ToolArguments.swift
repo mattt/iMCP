@@ -2,8 +2,8 @@ import Foundation
 
 /// An argument of a tool call that the tool can't use.
 ///
-/// The server reports a tool's error by interpolating it,
-/// so the error describes itself with its readable message.
+/// The server reports a tool's error by its `errorDescription`,
+/// and the error describes itself with the same message.
 enum ArgumentError: LocalizedError, CustomStringConvertible {
     case invalid(String)
 

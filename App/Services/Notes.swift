@@ -883,8 +883,8 @@ final class NotesService: NSObject, Service, NSOpenSavePanelDelegate {
 
     // MARK: - Errors
 
-    // The server reports a tool's error by interpolating it,
-    // so each error type describes itself with its readable message.
+    // The server reports a tool's error by its `errorDescription`,
+    // and each error type describes itself with the same message.
     private enum DatabaseAccessError: LocalizedError, CustomStringConvertible {
         case noBookmarkFound
         case securityScopeAccessFailed
@@ -930,8 +930,7 @@ final class NotesService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     /// An error from TopoText, with a description for the client.
-    /// TopoText's errors conform only to `LocalizedError`,
-    /// so interpolating one would show its case name instead of its message.
+    /// Some of TopoText's messages don't say what to do in iMCP, so this gives those that need it.
     private struct StoreError: LocalizedError, CustomStringConvertible {
         let underlying: any Swift.Error
 

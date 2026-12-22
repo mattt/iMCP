@@ -79,7 +79,37 @@ extension CallTool.Result {
         if error is CancellationError, Task.isCancelled {
             throw error
         }
-        self.init(content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)], isError: true)
+        let message = Self.message(for: error)
+        self.init(content: [.text(text: "Error: \(message)", annotations: nil, _meta: nil)], isError: true)
+    }
+
+    /// Returns the text that tells the client what went wrong.
+    ///
+    /// The message written for an error comes first,
+    /// because Swift describes most errors by the name of their type or case.
+    /// Its reason and suggestion follow, when it has them.
+    /// A system error also keeps its domain and code, and those of the error that caused it,
+    /// which identify it in a bug report.
+    /// The rest of its `userInfo` is left out, because it can hold file paths.
+    /// Any other error is described as Swift describes it.
+    private static func message(for error: any Error) -> String {
+        if let error = error as? any LocalizedError, let message = error.errorDescription, !message.isEmpty {
+            return message.adding(error.failureReason).adding(error.recoverySuggestion)
+        }
+        // A cast to `NSError` succeeds for every Swift error, so check the error's own type.
+        guard type(of: error) is NSError.Type else { return "\(error)" }
+        let systemError = error as NSError
+        var message = systemError.localizedDescription
+            .adding(systemError.localizedFailureReason)
+            .adding(systemError.localizedRecoverySuggestion)
+        // The description that Foundation makes for an error without one names both.
+        if !message.contains(systemError.domain) || !message.contains("\(systemError.code)") {
+            message += " (\(systemError.domain) \(systemError.code))"
+        }
+        if let cause = systemError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            message += " (caused by \(cause.domain) \(cause.code))"
+        }
+        return message
     }
 
     /// Runs a tool call from a client connection and returns the result that iMCP's server sends:
@@ -201,5 +231,14 @@ public struct JSONLDGraph<Element: Encodable>: Encodable {
         for (key, value) in properties {
             try container.encode(value, forKey: Key(key))
         }
+    }
+}
+
+extension String {
+    /// Returns this message with another sentence after it, unless there is none or the message already has it.
+    fileprivate func adding(_ sentence: String?) -> String {
+        guard let sentence, !sentence.isEmpty, !contains(sentence) else { return self }
+        let end = last.map { ".!?:".contains($0) } == true ? "" : "."
+        return "\(self)\(end) \(sentence)"
     }
 }
