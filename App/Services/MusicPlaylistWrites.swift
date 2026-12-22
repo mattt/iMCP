@@ -42,9 +42,9 @@ struct MusicPlaylistAddResult: Encodable, Equatable, Sendable {
         case pending
         /// The song wasn't added; `error` says why.
         case failed
-        /// The request failed in a way that doesn't tell whether Apple Music added the song.
+        /// The request, in this call or an earlier one, doesn't tell whether Apple Music added the song.
         case unconfirmed
-        /// The call stopped before it sent the song, so nothing was added.
+        /// The song wasn't sent, so nothing was added; `error` says why.
         case notSent
     }
 
@@ -133,7 +133,7 @@ extension MusicService {
                 added means Music shows the song in the playlist, and playlistTrackID is its track there. \
                 pending means Apple Music took the song, but Music didn't show it within about 20 seconds. \
                 failed and notSent mean the song wasn't added; error says why. \
-                unconfirmed means the outcome is unknown, such as after a timeout. \
+                unconfirmed means the outcome is unknown, such as after a timeout, in this call or an earlier one. \
                 Check music_playlist_tracks before adding a pending or unconfirmed song again. \
                 For 10 minutes, or until iMCP quits, a song that Music doesn't show yet isn't sent to the same playlist again. \
                 Songs stay out of the library, unless Music is set to add playlist songs to it. \
@@ -391,6 +391,13 @@ actor MusicPlaylistCreations {
 /// Apple Music takes a song at once, but Music can show it minutes later,
 /// so a client that adds it again in the meantime would add it twice.
 actor MusicPlaylistAdditions {
+    /// What is known about the request that sent a song.
+    enum State {
+        case sending
+        case taken
+        case unconfirmed
+    }
+
     private struct Key: Hashable {
         let playlistID: String
         let catalogID: String
@@ -401,6 +408,7 @@ actor MusicPlaylistAdditions {
         let countBefore: Int
         let sentAt: Date
         var shownAt: Date?
+        var state = State.sending
     }
 
     static let shared = MusicPlaylistAdditions()
@@ -408,7 +416,7 @@ actor MusicPlaylistAdditions {
 
     private var entries: [Key: Entry] = [:]
 
-    /// Records the songs that a call is about to send, and returns the ones that are already on their way.
+    /// Records the songs that a call is about to send, and returns the state of the ones that another call sent.
     ///
     /// This checks and records in one step, so that two calls at the same time can't both send a song.
     /// `counts` says how often the playlist had each song in a library read that began at `readAt`.
@@ -418,15 +426,15 @@ actor MusicPlaylistAdditions {
         counts: [String: Int],
         readAt: Date,
         now: Date = Date()
-    ) -> Set<String> {
+    ) -> [String: State] {
         entries = entries.filter { now.timeIntervalSince($0.value.sentAt) < Self.lifetime }
-        var onTheirWay: Set<String> = []
+        var onTheirWay: [String: State] = [:]
         for catalogID in catalogIDs {
             let key = Key(playlistID: playlistID, catalogID: catalogID)
             let count = counts[catalogID] ?? 0
             // A read that began before Music showed the song can't tell that it arrived.
             if let entry = entries[key], count <= entry.countBefore, entry.shownAt.map({ $0 >= readAt }) ?? true {
-                onTheirWay.insert(catalogID)
+                onTheirWay[catalogID] = entry.state
             } else {
                 entries[key] = Entry(countBefore: count, sentAt: now)
             }
@@ -436,6 +444,14 @@ actor MusicPlaylistAdditions {
 
     func shown(_ catalogID: String, playlistID: String, at date: Date = Date()) {
         entries[Key(playlistID: playlistID, catalogID: catalogID)]?.shownAt = date
+    }
+
+    func state(of catalogID: String, playlistID: String) -> State? {
+        entries[Key(playlistID: playlistID, catalogID: catalogID)]?.state
+    }
+
+    func update(_ catalogIDs: [String], playlistID: String, to state: State) {
+        for catalogID in catalogIDs { entries[Key(playlistID: playlistID, catalogID: catalogID)]?.state = state }
     }
 
     /// Forgets songs that weren't sent after all.
@@ -623,12 +639,8 @@ struct MusicPlaylistClient: Sendable {
         }
         let before = counts(library, playlist.trackIDs)
         let onTheirWay = await additions.claim(wanted, playlistID: playlistID, counts: before, readAt: readAt)
-        set(onTheirWay) {
-            $0.status = .pending
-            $0.note =
-                "This song was sent to the playlist in the last ten minutes, and Music hasn't shown it yet, so it wasn't sent again."
-        }
-        await send(wanted.filter { !onTheirWay.contains($0) }, to: playlistID, cloudID: cloudID, set)
+        set(onTheirWay.keys) { $0.status = .pending }
+        await send(wanted.filter { onTheirWay[$0] == nil }, to: playlistID, cloudID: cloudID, set)
 
         var trackCount = playlist.trackIDs.count
         if songs.contains(where: \.isAwaited) {
@@ -647,6 +659,26 @@ struct MusicPlaylistClient: Sendable {
                     await additions.shown(id, playlistID: playlistID)
                 }
                 return !songs.contains(where: \.isAwaited)
+            }
+        }
+        for (id, claimed) in onTheirWay {
+            // The other call may have learned the outcome in the meantime.
+            // It forgets a song only while sending it; later, the entry is gone because it is old.
+            let state = await additions.state(of: id, playlistID: playlistID) ?? (claimed == .sending ? nil : claimed)
+            set([id]) { song in
+                guard song.status == .pending else { return }
+                switch state {
+                case .taken:
+                    song.note =
+                        "This song was sent to the playlist in the last ten minutes, and Music hasn't shown it yet, so it wasn't sent again."
+                case .sending, .unconfirmed:
+                    song.status = .unconfirmed
+                    song.note =
+                        "Another call sent this song in the last ten minutes, but Apple Music hasn't confirmed it, so it wasn't sent again."
+                case nil:
+                    song.status = .notSent
+                    song.error = "Not sent, because another call was sending this song and couldn't. Try again."
+                }
             }
         }
         for index in songs.indices where songs[index].status == .pending {
@@ -675,6 +707,7 @@ struct MusicPlaylistClient: Sendable {
                     "/v1/me/library/playlists/\(cloudID)/tracks",
                     ["data": batch.map { ["id": $0, "type": "songs"] }]
                 )
+                await additions.update(batch, playlistID: playlistID, to: .taken)
                 set(batch) {
                     $0.status = .pending
                     $0.note =
@@ -691,7 +724,12 @@ struct MusicPlaylistClient: Sendable {
                     $0.status = .notSent
                     $0.error = "Not sent, because an earlier request in this call stopped: \(reason)"
                 }
-                await additions.release((status == .unconfirmed ? [] : batch) + rest, playlistID: playlistID)
+                if status == .unconfirmed {
+                    await additions.update(batch, playlistID: playlistID, to: .unconfirmed)
+                    await additions.release(rest, playlistID: playlistID)
+                } else {
+                    await additions.release(batch + rest, playlistID: playlistID)
+                }
                 return
             }
         }

@@ -146,8 +146,26 @@ final class MusicPlaylistWritesTests: XCTestCase {
 
         // Only the songs that never went out are sent the next time.
         world.posts = []
-        _ = try await client.add(trackIDs: [], catalogIDs: ids, to: "00000000000000AA")
+        let second = try await client.add(trackIDs: [], catalogIDs: ids, to: "00000000000000AA")
         XCTAssertEqual(world.sentSongs, Array(ids[50...]))
+        XCTAssertEqual(second.songs[..<25].map(\.status), .init(repeating: .pending, count: 25))
+        XCTAssertEqual(second.songs[25 ..< 50].map(\.status), .init(repeating: .unconfirmed, count: 25))
+    }
+
+    func testASongThatAnotherCallCouldNotSendIsReportedAsNotSent() async throws {
+        world.playlists = [playlist("00000000000000AA", "Mix")]
+        var client = client()
+        let world = world!
+        let additions = client.additions
+        _ = await additions.claim(["1"], playlistID: "00000000000000AA", counts: [:], readAt: Date())
+        // The other call's request fails while this call waits for Music to show the songs.
+        client.library = {
+            if !world.posts.isEmpty { await additions.release(["1"], playlistID: "00000000000000AA") }
+            return world.snapshot
+        }
+        let answer = try await client.add(trackIDs: [], catalogIDs: ["1", "2"], to: "00000000000000AA")
+        XCTAssertEqual(answer.songs.map(\.status), [.notSent, .pending])
+        XCTAssertEqual(world.sentSongs, ["2"])
     }
 
     func testAShownSongIsAddedAndALibraryOnlySongIsRefused() async throws {
