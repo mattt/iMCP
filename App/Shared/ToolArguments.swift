@@ -41,7 +41,7 @@ extension [String: Value] {
         let number = try argument(name) { $0.doubleValue ?? $0.intValue.map(Double.init) }
         if let number, let range, !range.contains(number) {
             throw ArgumentError.invalid(
-                "\(name) must be from \(range.lowerBound.formatted()) to \(range.upperBound.formatted())"
+                "\(name) must be from \(range.lowerBound.argumentText) to \(range.upperBound.argumentText)"
             )
         }
         return number
@@ -70,5 +70,12 @@ extension [String: Value] {
             throw ArgumentError.invalid("\(name) has the wrong type")
         }
         return result
+    }
+}
+
+extension Double {
+    /// The number as an error gives it, which is the same in every locale.
+    var argumentText: String {
+        formatted(.number.locale(Locale(identifier: "en_US_POSIX")))
     }
 }
