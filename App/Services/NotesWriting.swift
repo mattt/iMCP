@@ -735,7 +735,11 @@ enum NotesScripts {
         		considering case
         			repeat with candidate in (folders of parentRef)
         				if (name of candidate) is childName then
-        					if (id of (container of candidate)) is parentID then return contents of candidate
+        					if (id of (container of candidate)) is parentID then
+        						-- Notes lists a deleted folder until it purges it, but its reference no longer resolves.
+        						set resolved to contents of candidate
+        						if exists resolved then return resolved
+        					end if
         				end if
         			end repeat
         		end considering

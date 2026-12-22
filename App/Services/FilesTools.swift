@@ -29,9 +29,11 @@ protocol FilesRootProviding: Sendable {
 /// The tools that change files are the service's write tools:
 /// `ServiceWrites` lists them only while "Allow tools that make changes" is on, and each checks the setting again when it runs.
 enum FilesTools {
-    static let readToolNames: Set<String> = ["files_roots", "files_list", "files_stat", "files_read", "files_search"]
+    static let readToolNames: Set<String> = [
+        "files_roots", "files_list", "files_stat", "files_read", "files_search", "files_tags",
+    ]
     static let writeToolNames: Set<String> = [
-        "files_write", "files_append", "files_mkdir", "files_move", "files_trash",
+        "files_write", "files_append", "files_mkdir", "files_move", "files_trash", "files_set_tags",
     ]
 
     /// Throws unless `isEnabled`, so that a tool changes nothing while "Allow tools that make changes" is off.
@@ -104,6 +106,19 @@ enum FilesTools {
         _ body: @escaping @Sendable (FilesAccess) throws -> T
     ) async throws -> T {
         try await Task.detached { try provider.withAccess(body) }.value
+    }
+
+    /// Runs `body` as `run` does, and lets it ask whether the caller was cancelled in the meantime.
+    private static func runCancellable<T: Sendable>(
+        _ provider: any FilesRootProviding,
+        _ body: @escaping @Sendable (_ access: FilesAccess, _ isCancelled: () -> Bool) throws -> T
+    ) async throws -> T {
+        let task = Task.detached { try provider.withAccess { try body($0) { Task.isCancelled } } }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - Tools
@@ -191,7 +206,7 @@ enum FilesTools {
             Tool(
                 name: "files_stat",
                 description:
-                    "Describe a file or folder: its type, size, and dates. The modified date is what files_write takes as expectedModified; includeHash adds the SHA-256 that it takes as expectedSha256.",
+                    "Describe a file or folder: its type, size, dates, and Finder tags. The modified date is what files_write takes as expectedModified; includeHash adds the SHA-256 that it takes as expectedSha256.",
                 inputSchema: .object(
                     properties: [
                         "path": .string(description: pathDescription),
@@ -333,7 +348,61 @@ enum FilesTools {
                     )
                 }
             },
+            Tool(
+                name: "files_tags",
+                description:
+                    "Read the Finder tags on a file or folder, or on up to \(maximumTagReads) of them with paths. Each tag has its name and the color stored on the item for it (none, gray, green, purple, blue, yellow, red, or orange). Finder shows a tag in the color it has in Finder's tag list, which can differ: iCloud Drive stores every color as gray. The result also lists the names of Finder's seven color labels, in colorLabels, as the person has named them.",
+                inputSchema: .object(
+                    properties: [
+                        "path": .string(description: pathDescription),
+                        "paths": .array(
+                            description: "Several paths, written the same way, instead of path",
+                            items: .string(),
+                            maxItems: maximumTagReads
+                        ),
+                    ],
+                    additionalProperties: false
+                ),
+                annotations: .init(title: "Read Finder Tags", readOnlyHint: true, openWorldHint: false)
+            ) { arguments in
+                let (paths, isBatch) = try FilesTags.paths(in: arguments, maximum: maximumTagReads)
+                let labels = labelsValue()
+                return try await run(provider) { access in
+                    guard isBatch else {
+                        guard case .object(var value) = try FilesTags.read(try access.resolve(paths[0])) else {
+                            return Value.null
+                        }
+                        value["colorLabels"] = labels
+                        return .object(value)
+                    }
+                    var items: [Value] = []
+                    var failed: [Value] = []
+                    for path in paths {
+                        do {
+                            items.append(try FilesTags.read(try access.resolve(path)))
+                        } catch {
+                            failed.append(["path": .string(path), "error": .string(error.localizedDescription)])
+                        }
+                    }
+                    return ["items": .array(items), "failed": .array(failed), "colorLabels": labels] as Value
+                }
+            },
         ]
+    }
+
+    static let maximumTagReads = 200
+    static let maximumTagWrites = 500
+    /// The most tags that one call can name.
+    static let maximumTags = 100
+
+    /// Finder's color labels by color, as the person named them.
+    private static func labelsValue() -> Value {
+        let labels = FilesTags.colorLabels()
+        var value: [String: Value] = [:]
+        for (index, color) in FilesTags.colorNames.enumerated() where index > 0 {
+            value[color] = .string(labels[index])
+        }
+        return .object(value)
     }
 
     private static let settingName = "\"Allow tools that make changes\" in iMCP's Files settings"
@@ -502,6 +571,129 @@ enum FilesTools {
                     try FilesOperations.trash(try access.resolve(path, followingFinalSymlink: false))
                 }
             },
+            Tool(
+                name: "files_set_tags",
+                description:
+                    "Set the Finder tags of a file or folder, or of up to \(maximumTagWrites) of them with paths, in one call. mode add (the default) adds the tags and keeps the others, replace makes them the only tags, and remove takes them off. Each tag is a name, with an optional color (none, gray, green, purple, blue, yellow, red, or orange). A tag without a color takes the color the person gave it in Finder; if it has none there, it keeps the color the item already has for it, and a tag named like one of Finder's color labels (see files_tags) takes that label's color. Items in iCloud Drive say so (iCloudDrive): iCloud stores tag colors as gray, and Finder still shows each tag in the color it has in Finder's tag list. Paths that can't be tagged are listed in failed, and the others are still tagged. An item with partial true has its new tags, but its color label didn't change: error says why, and the same call again updates it. If the call is cancelled or changes are turned off partway, it stops: stopped says why, items lists what was already done, and notAttempted lists the rest. A file with more than one hard link is refused. Allowed only while \(settingName) is on.",
+                inputSchema: .object(
+                    properties: [
+                        "path": .string(description: pathDescription),
+                        "paths": .array(
+                            description: "Several paths, written the same way, instead of path",
+                            items: .string(),
+                            maxItems: maximumTagWrites
+                        ),
+                        "tags": .array(
+                            description: "The tags, up to \(maximumTags). For remove, only the names matter",
+                            items: .object(
+                                properties: [
+                                    "name": .string(description: "The tag's name, such as \"Work\" or \"Red\""),
+                                    "color": .string(
+                                        description:
+                                            "The tag's Finder color. Leave it out to use the color the tag has in Finder",
+                                        enum: FilesTags.colorNames.map { .string($0) }
+                                    ),
+                                ],
+                                required: ["name"],
+                                additionalProperties: false
+                            ),
+                            maxItems: maximumTags
+                        ),
+                        "mode": .string(
+                            description:
+                                "add keeps the item's other tags; replace removes them; remove takes the named tags off",
+                            default: .string(FilesTags.Mode.add.rawValue),
+                            enum: FilesTags.Mode.allCases.map { .string($0.rawValue) }
+                        ),
+                    ],
+                    required: ["tags"],
+                    additionalProperties: false
+                ),
+                annotations: .init(
+                    title: "Set Finder Tags",
+                    readOnlyHint: false,
+                    destructiveHint: true,
+                    idempotentHint: true,
+                    openWorldHint: false
+                )
+            ) { arguments in
+                try requireEnabled(isEnabled(), tool: "files_set_tags")
+                let (paths, isBatch) = try FilesTags.paths(in: arguments, maximum: maximumTagWrites)
+                let requests = try FilesTags.requests(in: arguments, maximum: maximumTags)
+                let modeName = try string("mode", in: arguments) ?? FilesTags.Mode.add.rawValue
+                guard let mode = FilesTags.Mode(rawValue: modeName) else {
+                    throw FilesError.invalidArgument("mode must be add, replace, or remove")
+                }
+                let unnamedColors = mode == .remove ? [] : requests.filter { $0.color == nil }.map(\.name)
+                let catalog = await tagCatalog(unnamedColors)
+                let labels = FilesTags.colorLabels()
+                return try await runCancellable(provider) { access, isCancelled in
+                    // The person can turn changes off, or the client can cancel, at any point in a batch.
+                    func checkAllowed() throws {
+                        if isCancelled() { throw CancellationError() }
+                        try requireEnabled(isEnabled(), tool: "files_set_tags")
+                    }
+                    try checkAllowed()
+                    guard isBatch else {
+                        return try FilesTags.set(
+                            try access.resolve(paths[0]),
+                            requests: requests,
+                            mode: mode,
+                            catalog: catalog,
+                            labels: labels,
+                            checkAllowed: checkAllowed
+                        )
+                    }
+                    var items: [Value] = []
+                    var failed: [Value] = []
+                    var changed = 0
+                    var stopped: String?
+                    for path in paths {
+                        do {
+                            try checkAllowed()
+                            let result = try FilesTags.set(
+                                try access.resolve(path),
+                                requests: requests,
+                                mode: mode,
+                                catalog: catalog,
+                                labels: labels,
+                                checkAllowed: checkAllowed
+                            )
+                            if result.objectValue?["changed"]?.boolValue == true { changed += 1 }
+                            items.append(result)
+                        } catch let error where error is CancellationError || error is WritesDisabledError {
+                            guard !items.isEmpty else { throw error }
+                            stopped =
+                                error is CancellationError ? "The call was cancelled." : error.localizedDescription
+                            break
+                        } catch {
+                            failed.append(["path": .string(path), "error": .string(error.localizedDescription)])
+                        }
+                    }
+                    guard !items.isEmpty else {
+                        throw FilesError.invalidArgument(
+                            "No path could be tagged: "
+                                + failed.compactMap { $0.objectValue?["error"]?.stringValue }.prefix(3)
+                                .joined(separator: "; ")
+                        )
+                    }
+                    var result: [String: Value] = [
+                        "items": .array(items),
+                        "failed": .array(failed),
+                        "changed": .int(changed),
+                    ]
+                    if let stopped {
+                        result["stopped"] = .string(stopped)
+                        result["notAttempted"] = .array(
+                            paths.dropFirst(items.count + failed.count).map { .string($0) }
+                        )
+                    }
+                    return Value.object(result)
+                }
+            },
         ]
     }
+
+    /// Where `files_set_tags` looks up the colors the person gave tags in Finder. Tests replace it.
+    nonisolated(unsafe) static var tagCatalog: FilesTags.Catalog = FilesTags.systemCatalog
 }

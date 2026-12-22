@@ -124,6 +124,7 @@ enum FilesOperations {
             "permissions": .string(String(info.st_mode & 0o7777, radix: 8)),
         ]
         if info.isRegularFile { value["size"] = .int(Int(info.st_size)) }
+        if let tags = try? FilesTags.tags(of: item), !tags.isEmpty { value["tags"] = .array(tags.map(\.value)) }
         if includeHash {
             guard info.isRegularFile, let parent else { throw FilesError.notAFile(item.displayPath) }
             let descriptor = try parent.openFile(name, flags: O_RDONLY, displayPath: item.displayPath)

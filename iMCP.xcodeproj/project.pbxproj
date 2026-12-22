@@ -40,6 +40,9 @@
 		B13500000000000000000022 /* ../../App/Services/NotesWriteTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */; };
 		B13400000000000000000020 /* AppleScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13400000000000000000010 /* AppleScriptTests.swift */; };
 		B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13300000000000000000011 /* ../../App/Services/Music.swift */; };
+		B13A00000000000000000051 /* MusicLibraryReadsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000050 /* MusicLibraryReadsTests.swift */; };
+		B13A00000000000000000031 /* ../../App/Services/MusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */; };
+		B13A00000000000000000041 /* ../../App/Services/MusicLibraryReads.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */; };
 		9E0700000000000000000020 /* PhotosTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E0700000000000000000010 /* PhotosTests.swift */; };
 		9E0700000000000000000021 /* ../../App/Services/Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E0700000000000000000011 /* ../../App/Services/Photos.swift */; };
 		A40000000000000000000022 /* ../../Shared/Extensions/Logger+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */; };
@@ -61,6 +64,8 @@
 		46600A7E0000000000000103 /* ../../App/Extensions/MapKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */; };
 		46600A7E0000000000000102 /* ../../App/Services/Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000002 /* ../../App/Services/Location.swift */; };
 		46600A7E0000000000000101 /* ../../App/Services/Maps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000001 /* ../../App/Services/Maps.swift */; };
+		50C7000000000000A0000120 /* ProcessOutputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C7000000000000A0000110 /* ProcessOutputTests.swift */; };
+		50C7000000000000A0000020 /* ../../App/Shared/Process+Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */; };
 		544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000012 /* ../../App/Services/Calendar.swift */; };
 		544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000013 /* ../../App/Services/Contacts.swift */; };
 		544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */; };
@@ -130,6 +135,7 @@
 		B13800000000000000000021 /* ../../App/Services/FilesAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */; };
 		B13800000000000000000022 /* ../../App/Services/FilesOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */; };
 		B13800000000000000000023 /* ../../App/Services/FilesTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13800000000000000000013 /* ../../App/Services/FilesTools.swift */; };
+		B138000000000000000000F1 /* ../../App/Services/FilesTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */; };
 		C1E5161B0000000000000010 /* LocalSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC5A1E70000000000000001 /* LocalSocket.swift */; };
 		C1E5161B0000000000000011 /* ClientSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161A0000000000000001 /* ClientSignature.swift */; };
 		C1E5161B0000000000000012 /* SignatureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000004 /* SignatureService.swift */; };
@@ -206,6 +212,9 @@
 		B13500000000000000000011 /* ../../App/Services/NotesWriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesWriting.swift; sourceTree = "<group>"; };
 		B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesWriteTools.swift; sourceTree = "<group>"; };
 		B13300000000000000000011 /* ../../App/Services/Music.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Music.swift; sourceTree = "<group>"; };
+		B13A00000000000000000050 /* MusicLibraryReadsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibraryReadsTests.swift; sourceTree = "<group>"; };
+		B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicLibrary.swift; sourceTree = "<group>"; };
+		B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicLibraryReads.swift; sourceTree = "<group>"; };
 		9E0700000000000000000010 /* PhotosTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosTests.swift; sourceTree = "<group>"; };
 		9E0700000000000000000011 /* ../../App/Services/Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Photos.swift; sourceTree = "<group>"; };
 		A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../Shared/Extensions/Logger+Extensions.swift"; sourceTree = "<group>"; };
@@ -227,6 +236,8 @@
 		46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/MapKit+Extensions.swift"; sourceTree = "<group>"; };
 		46600A7E0000000000000002 /* ../../App/Services/Location.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Location.swift; sourceTree = "<group>"; };
 		46600A7E0000000000000001 /* ../../App/Services/Maps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Maps.swift; sourceTree = "<group>"; };
+		50C7000000000000A0000110 /* ProcessOutputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOutputTests.swift; sourceTree = "<group>"; };
+		50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Shared/Process+Output.swift"; sourceTree = "<group>"; };
 		544F4F000000000000000012 /* ../../App/Services/Calendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Calendar.swift; sourceTree = "<group>"; };
 		544F4F000000000000000013 /* ../../App/Services/Contacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Contacts.swift; sourceTree = "<group>"; };
 		544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
@@ -277,6 +288,7 @@
 		B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesAccess.swift; sourceTree = "<group>"; };
 		B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesOperations.swift; sourceTree = "<group>"; };
 		B13800000000000000000013 /* ../../App/Services/FilesTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesTools.swift; sourceTree = "<group>"; };
+		B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/FilesTags.swift; sourceTree = "<group>"; };
 		C1E5161B0000000000000001 /* SignatureService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = SignatureService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1E5161B0000000000000004 /* SignatureService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SignatureService.swift; path = ../../App/Controllers/SignatureService.swift; sourceTree = "<group>"; };
 		C1E5161B0000000000000005 /* SignatureServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignatureServiceTests.swift; sourceTree = "<group>"; };
@@ -443,10 +455,14 @@
 				B13800000000000000000011 /* ../../App/Services/FilesAccess.swift */,
 				B13800000000000000000012 /* ../../App/Services/FilesOperations.swift */,
 				B13800000000000000000013 /* ../../App/Services/FilesTools.swift */,
+				B138000000000000000000F2 /* ../../App/Services/FilesTags.swift */,
 				B14000000000000000000010 /* CalendarSelectionTests.swift */,
 				B14000000000000000000011 /* ../../App/Services/CalendarSelection.swift */,
 				B13300000000000000000010 /* MusicTests.swift */,
 				B13300000000000000000011 /* ../../App/Services/Music.swift */,
+				B13A00000000000000000050 /* MusicLibraryReadsTests.swift */,
+				B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */,
+				B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */,
 				9E0700000000000000000010 /* PhotosTests.swift */,
 				9E0700000000000000000011 /* ../../App/Services/Photos.swift */,
 				A40000000000000000000012 /* ../../Shared/Extensions/Logger+Extensions.swift */,
@@ -468,6 +484,8 @@
 				46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */,
 				46600A7E0000000000000002 /* ../../App/Services/Location.swift */,
 				46600A7E0000000000000001 /* ../../App/Services/Maps.swift */,
+				50C7000000000000A0000110 /* ProcessOutputTests.swift */,
+				50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */,
 				544F4F000000000000000012 /* ../../App/Services/Calendar.swift */,
 				544F4F000000000000000013 /* ../../App/Services/Contacts.swift */,
 				544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */,
@@ -851,10 +869,14 @@
 				B13800000000000000000021 /* ../../App/Services/FilesAccess.swift in Sources */,
 				B13800000000000000000022 /* ../../App/Services/FilesOperations.swift in Sources */,
 				B13800000000000000000023 /* ../../App/Services/FilesTools.swift in Sources */,
+				B138000000000000000000F1 /* ../../App/Services/FilesTags.swift in Sources */,
 				B14000000000000000000020 /* CalendarSelectionTests.swift in Sources */,
 				B14000000000000000000021 /* ../../App/Services/CalendarSelection.swift in Sources */,
 				B13300000000000000000020 /* MusicTests.swift in Sources */,
 				B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */,
+				B13A00000000000000000051 /* MusicLibraryReadsTests.swift in Sources */,
+				B13A00000000000000000031 /* ../../App/Services/MusicLibrary.swift in Sources */,
+				B13A00000000000000000041 /* ../../App/Services/MusicLibraryReads.swift in Sources */,
 				9E0700000000000000000020 /* PhotosTests.swift in Sources */,
 				9E0700000000000000000021 /* ../../App/Services/Photos.swift in Sources */,
 				A40000000000000000000022 /* ../../Shared/Extensions/Logger+Extensions.swift in Sources */,
@@ -876,6 +898,8 @@
 				46600A7E0000000000000103 /* ../../App/Extensions/MapKit+Extensions.swift in Sources */,
 				46600A7E0000000000000102 /* ../../App/Services/Location.swift in Sources */,
 				46600A7E0000000000000101 /* ../../App/Services/Maps.swift in Sources */,
+				50C7000000000000A0000120 /* ProcessOutputTests.swift in Sources */,
+				50C7000000000000A0000020 /* ../../App/Shared/Process+Output.swift in Sources */,
 				544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */,
 				544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */,
 				544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
