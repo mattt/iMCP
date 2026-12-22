@@ -266,7 +266,8 @@ struct MusicCloudPage: Decodable {
 
 extension MusicLibrarySnapshot {
     /// Picks the Apple Music playlist that is `playlist`:
-    /// by the global ID, then by a name that only one has, then by the closest date added within ten minutes.
+    /// by the global ID, then by a name that only one has, then by a date added within ten minutes that only one has.
+    /// Returns `nil` when it could be more than one, because a song in the wrong playlist can't be taken out again.
     ///
     /// Apple Music can list a shared copy that can't be edited beside the user's own,
     /// so one that can be edited comes first.
@@ -282,16 +283,20 @@ extension MusicLibrarySnapshot {
             return named[0]
         }
         guard let added = playlist.dateAdded else { return nil }
-        return
-            named
-            .compactMap { candidate -> (MusicCloudPage.Resource, TimeInterval)? in
-                guard let string = candidate.attributes?.dateAdded,
-                    let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string)
-                else { return nil }
-                return (candidate, abs(date.timeIntervalSince(added)))
-            }
-            .filter { $0.1 < 600 }
-            .min { $0.1 < $1.1 }?.0
+        func isClose(_ date: Date, to other: Date) -> Bool { abs(date.timeIntervalSince(other)) < 600 }
+        let close = named.compactMap { candidate -> (resource: MusicCloudPage.Resource, date: Date)? in
+            guard let string = candidate.attributes?.dateAdded,
+                let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string), isClose(date, to: added)
+            else { return nil }
+            return (candidate, date)
+        }
+        guard close.count == 1 else { return nil }
+        // Another playlist here with the name can be the one that Apple Music lists, unless its date rules it out.
+        let isAmbiguous = playlists.contains {
+            $0.id != playlist.id && $0.name == playlist.name && $0.kind != "folder"
+                && isClose($0.dateAdded ?? close[0].date, to: close[0].date)
+        }
+        return isAmbiguous ? nil : close[0].resource
     }
 }
 
@@ -684,7 +689,7 @@ struct MusicPlaylistClient: Sendable {
         if let id = await creations.cloudID(of: playlist.id) { return id }
         guard let found = library.match(playlist, in: try await cloudPlaylists()) else {
             throw MusicPlaylistError.refused(
-                "Apple Music doesn't list the playlist \"\(playlist.name)\" yet, so songs can't be added to it. Check that Sync Library is on, then try again in a minute."
+                "iMCP can't tell which Apple Music playlist is \"\(playlist.name)\", so no songs were added. If another playlist has the same name, rename one of them in Music. Otherwise, check that Sync Library is on, then try again in a minute."
             )
         }
         guard found.canEdit else {

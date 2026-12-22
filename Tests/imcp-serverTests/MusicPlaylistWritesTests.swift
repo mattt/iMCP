@@ -157,12 +157,42 @@ final class MusicPlaylistWritesTests: XCTestCase {
         var library = MusicLibrarySnapshot(tracks: [:], playlists: [mix])
         XCTAssertEqual(library.match(mix, in: Array(cloud[...1]))?.id, "p.old")
         // Another playlist here has the name too, so the one that Apple Music lists may be either.
-        library = MusicLibrarySnapshot(tracks: [:], playlists: [mix, playlist("00000000000000BB", "Mix")])
+        var other = playlist("00000000000000BB", "Mix")
+        other.dateAdded = ISO8601DateFormatter().date(from: "2026-01-01T10:01:00Z")
+        library = MusicLibrarySnapshot(tracks: [:], playlists: [mix, other])
         XCTAssertNil(library.match(mix, in: Array(cloud[...1])))
         mix.dateAdded = ISO8601DateFormatter().date(from: "2026-03-01T10:01:00Z")
         XCTAssertEqual(library.match(mix, in: cloud)?.id, "p.new")
         mix.globalID = "pl.u-1"
         XCTAssertEqual(library.match(mix, in: cloud)?.id, "p.global")
+    }
+
+    func testPlaylistsWithOneNameAndCloseDatesAreNotGuessed() throws {
+        func cloud(_ dates: [String: String]) throws -> [MusicCloudPage.Resource] {
+            let data = dates.map {
+                [
+                    "id": $0, "type": "library-playlists",
+                    "attributes": ["name": "Mix", "canEdit": true, "dateAdded": $1],
+                ]
+                    as [String: Any]
+            }
+            return try JSONDecoder().decode(
+                MusicCloudPage.self,
+                from: JSONSerialization.data(withJSONObject: ["data": data])
+            ).data
+        }
+        var first = playlist("00000000000000AA", "Mix")
+        var second = playlist("00000000000000BB", "Mix")
+        first.dateAdded = ISO8601DateFormatter().date(from: "2026-03-01T10:00:00Z")
+        second.dateAdded = ISO8601DateFormatter().date(from: "2026-03-01T10:05:00Z")
+        var library = MusicLibrarySnapshot(tracks: [:], playlists: [first, second])
+        // Apple Music lists only the first one so far.
+        XCTAssertNil(library.match(second, in: try cloud(["p.first": "2026-03-01T10:00:00Z"])))
+
+        second.dateAdded = first.dateAdded
+        library = MusicLibrarySnapshot(tracks: [:], playlists: [first, second])
+        let both = try cloud(["p.first": "2026-03-01T10:00:00Z", "p.second": "2026-03-01T10:00:00Z"])
+        XCTAssertNil(library.match(second, in: both))
     }
 
     // MARK: - Helpers
