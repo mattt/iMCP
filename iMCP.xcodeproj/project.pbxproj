@@ -55,6 +55,8 @@
 		544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000010 /* ToolArgumentsTests.swift */; };
 		544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */; };
 		544F4F000000000000000026 /* ../../App/Shared/CoordinateArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */; };
+		46600A7E0000000000000106 /* ../../App/Services/PhotoRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */; };
+		46600A7E0000000000000105 /* CaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000005 /* CaptureTests.swift */; };
 		46600A7E0000000000000104 /* ../../App/Services/Weather.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000004 /* ../../App/Services/Weather.swift */; };
 		46600A7E0000000000000103 /* ../../App/Extensions/MapKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */; };
 		46600A7E0000000000000102 /* ../../App/Services/Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000002 /* ../../App/Services/Location.swift */; };
@@ -219,6 +221,8 @@
 		544F4F000000000000000010 /* ToolArgumentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolArgumentsTests.swift; sourceTree = "<group>"; };
 		544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ToolArguments.swift; sourceTree = "<group>"; };
 		544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/CoordinateArguments.swift; sourceTree = "<group>"; };
+		46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/PhotoRequest.swift; sourceTree = "<group>"; };
+		46600A7E0000000000000005 /* CaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureTests.swift; sourceTree = "<group>"; };
 		46600A7E0000000000000004 /* ../../App/Services/Weather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Weather.swift; sourceTree = "<group>"; };
 		46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/MapKit+Extensions.swift"; sourceTree = "<group>"; };
 		46600A7E0000000000000002 /* ../../App/Services/Location.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Location.swift; sourceTree = "<group>"; };
@@ -458,6 +462,8 @@
 				544F4F000000000000000010 /* ToolArgumentsTests.swift */,
 				544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */,
 				544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */,
+				46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */,
+				46600A7E0000000000000005 /* CaptureTests.swift */,
 				46600A7E0000000000000004 /* ../../App/Services/Weather.swift */,
 				46600A7E0000000000000003 /* ../../App/Extensions/MapKit+Extensions.swift */,
 				46600A7E0000000000000002 /* ../../App/Services/Location.swift */,
@@ -864,6 +870,8 @@
 				544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */,
 				544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */,
 				544F4F000000000000000026 /* ../../App/Shared/CoordinateArguments.swift in Sources */,
+				46600A7E0000000000000106 /* ../../App/Services/PhotoRequest.swift in Sources */,
+				46600A7E0000000000000105 /* CaptureTests.swift in Sources */,
 				46600A7E0000000000000104 /* ../../App/Services/Weather.swift in Sources */,
 				46600A7E0000000000000103 /* ../../App/Extensions/MapKit+Extensions.swift in Sources */,
 				46600A7E0000000000000102 /* ../../App/Services/Location.swift in Sources */,
