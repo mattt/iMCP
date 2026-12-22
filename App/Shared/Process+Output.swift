@@ -24,6 +24,9 @@ extension Process {
     /// The stream ends only when every child that inherited the pipe has closed it, which can take forever.
     static let drainTime: DispatchTimeInterval = .seconds(1)
 
+    /// How many bytes of each stream to keep. The rest is read, so that the process can go on, and dropped.
+    static let outputLimit = 1_048_576
+
     /// Runs the process until it exits, and returns what it wrote to standard output and standard error.
     ///
     /// The output is read while the process runs.
@@ -35,8 +38,8 @@ extension Process {
         standardOutput = outputPipe
         standardError = errorPipe
 
-        let outputReader = PipeReader(outputPipe)
-        let errorReader = PipeReader(errorPipe)
+        let outputReader = PipeReader(outputPipe, limit: Self.outputLimit)
+        let errorReader = PipeReader(errorPipe, limit: Self.outputLimit)
         do {
             try await runUntilExit(timeout: nil)
         } catch {
@@ -60,7 +63,7 @@ extension Process {
         standardOutput = FileHandle.nullDevice
         standardError = errorPipe
 
-        let errorReader = PipeReader(errorPipe)
+        let errorReader = PipeReader(errorPipe, limit: Self.outputLimit)
         do {
             try await runUntilExit(timeout: timeout)
         } catch {
@@ -103,11 +106,14 @@ extension Process {
 private final class PipeReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "me.mattt.iMCP.PipeReader", qos: .userInitiated)
     private let source: any DispatchSourceRead
+    private let limit: Int
     private var data = Data()
+    private var isCutOff = false
     private var result: ProcessOutput?
     private var waiter: CheckedContinuation<ProcessOutput, Never>?
 
-    init(_ pipe: Pipe) {
+    init(_ pipe: Pipe, limit: Int) {
+        self.limit = limit
         let handle = pipe.fileHandleForReading
         source = DispatchSource.makeReadSource(fileDescriptor: handle.fileDescriptor, queue: queue)
         source.setEventHandler { self.read(from: handle.fileDescriptor) }
@@ -137,7 +143,9 @@ private final class PipeReader: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 65_536)
         let count = Darwin.read(descriptor, &buffer, buffer.count)
         if count > 0 {
-            data.append(contentsOf: buffer[..<count])
+            let kept = min(count, limit - data.count)
+            data.append(contentsOf: buffer[..<kept])
+            if kept < count { isCutOff = true }
         } else if count == 0 {
             finish(atEnd: true)
         } else if errno != EINTR, errno != EAGAIN {
@@ -147,7 +155,7 @@ private final class PipeReader: @unchecked Sendable {
 
     private func finish(atEnd: Bool) {
         guard result == nil else { return }
-        let output = ProcessOutput(data: data, isComplete: atEnd)
+        let output = ProcessOutput(data: data, isComplete: atEnd && !isCutOff)
         result = output
         source.cancel()
         waiter?.resume(returning: output)

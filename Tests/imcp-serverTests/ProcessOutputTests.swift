@@ -38,6 +38,17 @@ final class ProcessOutputTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 3)
     }
 
+    func testOutputOverTheLimitIsReadButNotKept() async throws {
+        let limit = Process.outputLimit
+        let process = process("head -c \(limit) /dev/zero; head -c \(limit + 200_000) /dev/zero >&2; exit 3")
+        let result = try await withDeadline { try await process.runReadingOutput() }
+        XCTAssertEqual(result.output.data.count, limit)
+        XCTAssertTrue(result.output.isComplete)
+        XCTAssertEqual(result.error.data.count, limit)
+        XCTAssertFalse(result.error.isComplete)
+        XCTAssertEqual(process.terminationStatus, 3)
+    }
+
     func testAProcessThatCannotStartThrows() async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/nonexistent")
