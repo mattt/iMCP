@@ -637,7 +637,8 @@ enum FilesTools {
                             requests: requests,
                             mode: mode,
                             catalog: catalog,
-                            labels: labels
+                            labels: labels,
+                            checkAllowed: checkAllowed
                         )
                     }
                     var items: [Value] = []
@@ -647,21 +648,21 @@ enum FilesTools {
                     for path in paths {
                         do {
                             try checkAllowed()
-                        } catch {
-                            guard !items.isEmpty else { throw error }
-                            stopped = isCancelled() ? "The call was cancelled." : error.localizedDescription
-                            break
-                        }
-                        do {
                             let result = try FilesTags.set(
                                 try access.resolve(path),
                                 requests: requests,
                                 mode: mode,
                                 catalog: catalog,
-                                labels: labels
+                                labels: labels,
+                                checkAllowed: checkAllowed
                             )
                             if result.objectValue?["changed"]?.boolValue == true { changed += 1 }
                             items.append(result)
+                        } catch let error where error is CancellationError || error is WritesDisabledError {
+                            guard !items.isEmpty else { throw error }
+                            stopped =
+                                error is CancellationError ? "The call was cancelled." : error.localizedDescription
+                            break
                         } catch {
                             failed.append(["path": .string(path), "error": .string(error.localizedDescription)])
                         }

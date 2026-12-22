@@ -255,25 +255,35 @@ enum FilesTags {
     }
 
     /// Held from reading an item's tags to writing them, so that overlapping calls don't lose each other's tags.
-    private static let changes = NSLock()
+    /// Tests hold it to make a change wait.
+    static let changes = NSLock()
+
+    /// Throws if a file has another hard link.
+    /// Tags belong to the file, not to its name, so another link outside the shared folders would change too.
+    private static func refuseHardLinks(_ descriptor: Int32, displayPath: String) throws {
+        var status = stat()
+        guard fstat(descriptor, &status) == 0 else { throw FilesError.posix(errno, displayPath) }
+        guard !status.isRegularFile || status.st_nlink <= 1 else { throw FilesError.hardLinked(displayPath) }
+    }
 
     /// Changes an item's tags, and its color label to match them.
     ///
     /// The label is updated even if the tags already match, so that a call repairs one that an earlier call left
     /// behind. If the tags change and the label can't, the result has `partial` and the reason in `error`.
+    ///
+    /// Another change can hold the lock for a while, so `checkAllowed` runs after the wait, right before the first
+    /// change, and stops the change if it throws.
     static func set(
         _ item: FilesAccess.Resolved,
         requests: [Request],
         mode: Mode,
         catalog: [String: Int],
-        labels: [String]
+        labels: [String],
+        checkAllowed: () throws -> Void
     ) throws -> Value {
         let descriptor = try open(item)
         defer { close(descriptor) }
-        // Tags belong to the file, not to its name, so another link outside the shared folders would change too.
-        var status = stat()
-        guard fstat(descriptor, &status) == 0 else { throw FilesError.posix(errno, item.displayPath) }
-        guard !status.isRegularFile || status.st_nlink <= 1 else { throw FilesError.hardLinked(item.displayPath) }
+        try refuseHardLinks(descriptor, displayPath: item.displayPath)
 
         changes.lock()
         defer { changes.unlock() }
@@ -283,6 +293,10 @@ enum FilesTags {
         let info = finderInfo(currentInfo, color: tags.first { $0.color != 0 }?.color ?? 0)
         let tagsChange = tags != current
         let labelChanges = info != currentInfo
+        if tagsChange || labelChanges {
+            try checkAllowed()
+            try refuseHardLinks(descriptor, displayPath: item.displayPath)
+        }
         if tagsChange {
             try setAttribute(
                 tagsAttribute,

@@ -736,15 +736,20 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(result, 0)
     }
 
-    private func setTags(_ path: String, _ names: [String], color: Int = 0, mode: FilesTags.Mode = .add) throws
-        -> Value
-    {
+    private func setTags(
+        _ path: String,
+        _ names: [String],
+        color: Int = 0,
+        mode: FilesTags.Mode = .add,
+        checkAllowed: () throws -> Void = {}
+    ) throws -> Value {
         try FilesTags.set(
             try access.resolve(path),
             requests: names.map { .init(name: $0, color: color) },
             mode: mode,
             catalog: [:],
-            labels: []
+            labels: [],
+            checkAllowed: checkAllowed
         )
     }
 
@@ -869,13 +874,13 @@ final class FilesTests: XCTestCase {
 
     func testABatchStopsWhenChangesAreTurnedOff() async throws {
         for index in 0 ..< 4 { try Data("x".utf8).write(to: shared.appendingPathComponent("\(index).txt")) }
-        // On for the check at the start, the one before the batch, and the first two items.
+        // On for the check at the start, the one before the batch, and the two checks of each of the first two items.
         let checks = OSAllocatedUnfairLock(initialState: 0)
         let tools = FilesTools.tools(
             provider: FixedFolders(access: access),
             isEnabled: {
                 checks.withLock {
-                    $0 += 1; return $0 <= 4
+                    $0 += 1; return $0 <= 6
                 }
             }
         )
@@ -888,6 +893,101 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(result?["notAttempted"], .array(Array(paths.suffix(2))))
         XCTAssertNotNil(result?["stopped"]?.stringValue)
         XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/2.txt")), [])
+    }
+
+    /// Tags three files, and makes the second one wait for the lock after it passed the check before its path.
+    /// `stop` runs during that wait. Returns the batch's result.
+    private func tagWhileTheSecondFileWaits(
+        stop: (_ call: Task<Value, any Error>, _ isEnabled: OSAllocatedUnfairLock<Bool>) -> Void
+    ) async throws -> [String: Value] {
+        for index in 0 ..< 3 { _ = try write("x", to: "\(index).txt") }
+        let first = try access.resolve("Shared/0.txt")
+        let isEnabled = OSAllocatedUnfairLock(initialState: true)
+        let isHeld = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        let waiting = expectation(description: "The second file's check passed")
+        let tools = FilesTools.tools(
+            provider: FixedFolders(access: access),
+            isEnabled: {
+                // The first check after the first file has its tags is the one before the second path.
+                let isSecond = isHeld.withLock { held in
+                    guard !held, let tags = try? FilesTags.tags(of: first), !tags.isEmpty else { return false }
+                    held = true
+                    return true
+                }
+                guard isSecond else { return isEnabled.withLock { $0 } }
+                let held = DispatchSemaphore(value: 0)
+                // A lock is unlocked on the thread that locked it, so one block does both.
+                DispatchQueue.global().async {
+                    FilesTags.changes.lock()
+                    held.signal()
+                    release.wait()
+                    FilesTags.changes.unlock()
+                }
+                held.wait()
+                waiting.fulfill()
+                return true
+            }
+        )
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let call = Task {
+            try await tool([
+                "paths": ["Shared/0.txt", "Shared/1.txt", "Shared/2.txt"],
+                "tags": [["name": "Work", "color": "red"]],
+            ])
+        }
+        await fulfillment(of: [waiting], timeout: 10)
+        stop(call, isEnabled)
+        release.signal()
+        let result = try await call.value
+        return try XCTUnwrap(result.objectValue)
+    }
+
+    private func assertOnlyTheFirstFileIsTagged(
+        _ result: [String: Value],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        XCTAssertEqual(result["changed"], 1, file: file, line: line)
+        XCTAssertEqual(result["items"]?.arrayValue?.count, 1, file: file, line: line)
+        XCTAssertEqual(result["failed"], [], file: file, line: line)
+        XCTAssertEqual(result["notAttempted"], ["Shared/1.txt", "Shared/2.txt"], file: file, line: line)
+        for name in ["1.txt", "2.txt"] {
+            XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/\(name)")), [], file: file, line: line)
+        }
+    }
+
+    func testAChangeThatWaitedStopsWhenChangesAreTurnedOff() async throws {
+        let result = try await tagWhileTheSecondFileWaits { _, isEnabled in isEnabled.withLock { $0 = false } }
+        XCTAssertEqual(
+            result["stopped"]?.stringValue,
+            WritesDisabledError(tool: "files_set_tags").localizedDescription
+        )
+        try assertOnlyTheFirstFileIsTagged(result)
+    }
+
+    func testAChangeThatWaitedStopsWhenTheCallIsCancelled() async throws {
+        let result = try await tagWhileTheSecondFileWaits { call, _ in call.cancel() }
+        XCTAssertEqual(result["stopped"], "The call was cancelled.")
+        try assertOnlyTheFirstFileIsTagged(result)
+    }
+
+    /// `checkAllowed` runs with the lock held, so a link made there is one that appeared during the wait.
+    func testAHardLinkMadeDuringTheWaitIsRefused() throws {
+        let inside = try write("x", to: "inside.txt")
+        let outside = sibling.appendingPathComponent("outside.txt")
+        var checks = 0
+        XCTAssertThrowsError(
+            try setTags("Shared/inside.txt", ["Work"]) {
+                checks += 1
+                XCTAssertFalse(FilesTags.changes.try(), "The check must run with the lock held")
+                try FileManager.default.linkItem(at: inside, to: outside)
+            }
+        ) {
+            guard case FilesError.hardLinked = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(getxattr(outside.path, FilesTags.tagsAttribute, nil, 0, 0, 0), -1)
     }
 
     func testWriteToolsAreTheOnesTheGateHides() throws {
