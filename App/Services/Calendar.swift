@@ -114,7 +114,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "End date/time (defaults to one week from start; one day if start is date-only). If timezone is omitted, local time is assumed. A date-only value includes that whole day.",
+                            "End date/time (defaults to one week from start; one day if start is date-only). If timezone is omitted, local time is assumed. A date-only value includes that whole day. At most 200 years after start.",
                         format: .dateTime
                     ),
                     "calendars": .array(
@@ -210,18 +210,15 @@ final class CalendarService: Service {
                 }
             }
 
-            // Create base predicate for date range and calendars
-            let predicate = self.eventStore.predicateForEvents(
-                withStart: startDate,
-                end: endDate,
-                calendars: calendars
-            )
-
             // Fetch events. EventKit treats an empty calendar list like nil and searches
             // every calendar, so keep only events from the calendars resolved above.
             let allowed = Set(calendars.map(\.calendarIdentifier))
-            var events = self.eventStore.events(matching: predicate)
-                .filter { allowed.contains($0.calendar.calendarIdentifier) }
+            var events = try Self.searchInParts(from: startDate, to: endDate, startDate: { $0.startDate }) {
+                self.eventStore.events(
+                    matching: self.eventStore.predicateForEvents(withStart: $0, end: $1, calendars: calendars)
+                )
+            }
+            .filter { allowed.contains($0.calendar.calendarIdentifier) }
 
             // Apply additional filters
             if !filters.includeAllDay {
@@ -1686,6 +1683,48 @@ extension CalendarService {
             availability = try arguments.string("availability")
             hasAlarms = try arguments.bool("hasAlarms")
             isRecurring = try arguments.bool("isRecurring")
+        }
+    }
+
+    /// Searches a date range for events, three years at a time.
+    ///
+    /// `EKEventStore.predicateForEvents(withStart:end:calendars:)` shortens a range
+    /// of more than four years to its first four years, without an error.
+    ///
+    /// An event that crosses from one part into the next is found in both.
+    /// It's returned once, from the part that it starts in,
+    /// or from the first part if it starts before the range.
+    ///
+    /// - Throws: ``ArgumentError`` when the range is longer than 200 years,
+    ///   or `CancellationError` when the task is cancelled before the last search.
+    static func searchInParts<Element>(
+        from start: Date,
+        to end: Date,
+        calendar: Calendar = .current,
+        startDate: (Element) -> Date,
+        search: (_ start: Date, _ end: Date) -> [Element]
+    ) throws -> [Element] {
+        guard let limit = calendar.date(byAdding: .year, value: 200, to: start), end <= limit else {
+            throw ArgumentError.invalid("end must not be more than 200 years after start")
+        }
+
+        var found: [Element] = []
+        var partStart = start
+        while true {
+            // Each search is synchronous, so a cancelled task can stop only between them.
+            try Task.checkCancellation()
+            let next = calendar.date(byAdding: .year, value: 3, to: partStart) ?? end
+            let isFirst = partStart == start
+            let isLast = next >= end
+            let partEnd = isLast ? end : next
+            // Searching from a second earlier finds an event without a length right where two parts meet.
+            let searchStart = isFirst ? start : partStart.addingTimeInterval(-1)
+            found += search(searchStart, partEnd).filter {
+                let date = startDate($0)
+                return (isFirst || date >= partStart) && (isLast || date < partEnd)
+            }
+            if isLast { return found }
+            partStart = partEnd
         }
     }
 }
