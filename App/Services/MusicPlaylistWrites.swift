@@ -321,6 +321,7 @@ actor MusicPlaylistCreations {
 
         /// The new playlist, or `nil` while the library doesn't show one that can only be it.
         func find(in library: MusicLibrarySnapshot) -> MusicLibrarySnapshot.Playlist? {
+            if let id { return library.playlists.first { $0.id == id } }
             let new = library.playlists.filter {
                 $0.name == name && $0.kind == "user" && $0.parentID == nil && !earlierIDs.contains($0.id)
                     // One from an earlier creation that Music shows only now is at least ten minutes older.

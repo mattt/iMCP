@@ -72,6 +72,15 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertEqual(second["alreadyCreated"], false)
     }
 
+    func testARepeatedCreateReturnsTheFirstPlaylistBesideANewerOne() async throws {
+        world.onPost = { $0.playlists = [playlist("00000000000000AA", "Road trip")] }
+        _ = try await client().create(name: "Road trip", description: nil)
+        world.playlists.append(playlist("00000000000000BB", "Road trip"))
+        let second = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(second["id"], "00000000000000AA")
+        XCTAssertEqual(second["alreadyCreated"], true)
+    }
+
     // MARK: - Adding songs
 
     func testTurningWritesOffDuringTheLastWaitStopsTheRequest() async throws {
