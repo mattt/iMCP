@@ -146,6 +146,8 @@ enum NotedContactSave {
         static let conflict = 30002
         /// Contacts may have made some or all of the change.
         static let unknown = 30003
+        /// Contacts had unsaved changes before the update, which a save would include, so nothing was changed.
+        static let unsavedChanges = 30004
     }
 
     private static func unknownOutcome(_ message: String) -> NSError {
@@ -170,6 +172,12 @@ enum NotedContactSave {
                 )
             case ScriptError.unchanged:
                 (3, "\(prefix), and that failed: \(error.message). Nothing was changed.")
+            case ScriptError.unsavedChanges:
+                (
+                    6,
+                    "\(prefix), but \(error.message), and saving the card would save them too. Nothing was changed. "
+                        + "Finish or cancel the edits in Contacts before you retry the update."
+                )
             case ScriptError.conflict:
                 (
                     4,
@@ -192,6 +200,8 @@ enum NotedContactSave {
     /// The steps of `saveCard`, which ask a `CardStore` script object to read and change the card.
     /// Tests run them with a `CardStore` that sends no Apple events.
     ///
+    /// Contacts can save only all of its pending changes,
+    /// so `saveCard` changes nothing when there are some before it starts.
     /// `saveCard` adds the new entries before it removes any earlier one.
     /// It removes only the entries that were there when it started, by their IDs,
     /// and only from the lists that the update replaces.
@@ -224,8 +234,10 @@ enum NotedContactSave {
                 if setAddresses then set end of kinds to "address"
                 CardStore's findCard(personID)
                 set oldIDs to my idsOfKinds(kinds)
+                -- Contacts saves every pending change at once, so check for others right before the first one here.
+                if CardStore's hasUnsavedChanges() then error "Contacts has other unsaved changes" number 30004
             on error theMessage number theNumber
-                if theNumber is -1743 then error theMessage number theNumber
+                if theNumber is -1743 or theNumber is 30004 then error theMessage number theNumber
                 error theMessage number 30001
             end try
             -- The IDs of the entries that this update added, as one list for each kind.
@@ -346,7 +358,14 @@ enum NotedContactSave {
                 error "a new entry may still be on the card: " & theMessage number 30003
             end if
             if theNumber is not 30002 then
-                if hasOldEntries then error "a new entry couldn't be added: " & theMessage number 30001
+                if hasOldEntries then
+                    -- The entries that were added and taken back count as unsaved changes,
+                    -- which would stop the next update.
+                    try
+                        CardStore's saveChanges()
+                    end try
+                    error "a new entry couldn't be added: " & theMessage number 30001
+                end if
                 set theMessage to "a new entry couldn't be added (" & theMessage & "), and an entry that the card had before is gone"
             end if
             error theMessage & ". iMCP removed the new entries that were still on the card (" & removedCount & ") and changed nothing else" number 30002
@@ -431,6 +450,10 @@ enum NotedContactSave {
                     if setBirthday then set birth date of thePerson to theDate
                 end tell
             end setFields
+
+            on hasUnsavedChanges()
+                tell application id "com.apple.AddressBook" to return (get unsaved)
+            end hasUnsavedChanges
 
             on saveChanges()
                 tell application id "com.apple.AddressBook" to save

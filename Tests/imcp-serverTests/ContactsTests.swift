@@ -25,8 +25,23 @@ final class ContactsTests: XCTestCase {
         let run = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103", "555-0104"], failures: ["refuse"])
         XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unchanged)
         XCTAssertEqual(run.phones, ["A", "B"])
-        XCTAssertEqual(run.history, ["add new1", "delete new1"])
+        // The save keeps the taken-back entry from counting as an unsaved change in the next update.
+        XCTAssertEqual(run.history, ["add new1", "delete new1", "save"])
         XCTAssertEqual(try notedSaveError(run).code, 3)
+    }
+
+    /// A save in Contacts would include changes that aren't part of the update, such as a person's own edits.
+    func testUnsavedChangesInContactsStopTheUpdate() throws {
+        for newPhones in [["555-0103"], nil] {
+            let run = try runNotedSave(phones: ["A", "B"], newPhones: newPhones, failures: ["unsaved"])
+            XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unsavedChanges)
+            XCTAssertEqual(run.phones, ["A", "B"])
+            XCTAssertEqual(run.history, [])
+            let error = try notedSaveError(run)
+            XCTAssertEqual(error.code, 6)
+            XCTAssertTrue(error.localizedDescription.contains("unsaved changes"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("Nothing was changed"), error.localizedDescription)
+        }
     }
 
     /// Contacts may add a phone and then fail to reply, so the script can't take the phone back.
@@ -444,6 +459,7 @@ final class ContactsTests: XCTestCase {
     /// - "no reply" adds the first entry and then fails as an Apple event without a reply does.
     /// - "refuse" fails the second entry without adding it.
     /// - "cleanup" fails every removal, and "save" fails every save.
+    /// - "unsaved" makes Contacts report unsaved changes.
     /// - "sync" removes phone A when an entry is added,
     ///   and "late sync" removes it when the card's other properties are set.
     /// - "sync new" removes the first new entry in place of phone A, and "late sync new" does so later.
@@ -542,6 +558,10 @@ final class ContactsTests: XCTestCase {
                 if failures contains "late sync" then my removeEntry("A")
                 if failures contains "late sync new" then my removeEntry("new1")
             end setFields
+
+            on hasUnsavedChanges()
+                return failures contains "unsaved"
+            end hasUnsavedChanges
 
             on saveChanges()
                 if failures contains "save" then error "AppleEvent timed out." number -1712
