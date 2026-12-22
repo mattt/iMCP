@@ -1153,7 +1153,8 @@ enum HomeConfirmation {
     /// if "Allow tools that make changes" is still on.
     ///
     /// The person can turn the setting off while the window is open,
-    /// so it is checked again after approval, once `connect` has finished,
+    /// and the caller can cancel while `connect` runs,
+    /// so both are checked after approval, once `connect` has finished,
     /// immediately before `send`.
     static func approve<T>(
         _ request: OutboundConfirmationRequest,
@@ -1167,6 +1168,8 @@ enum HomeConfirmation {
         try await confirmer.approve(request) {
             try await connect()
             guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+            // `connect` can wait for a shared connection task, which finishes even if this call is cancelled.
+            try Task.checkCancellation()
             return try await send()
         }
     }
