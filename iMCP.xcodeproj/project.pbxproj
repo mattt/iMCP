@@ -57,6 +57,8 @@
 		D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */; };
 		544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000010 /* ToolArgumentsTests.swift */; };
 		544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */; };
+		50C7000000000000A0000120 /* ProcessOutputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C7000000000000A0000110 /* ProcessOutputTests.swift */; };
+		50C7000000000000A0000020 /* ../../App/Shared/Process+Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */; };
 		544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000012 /* ../../App/Services/Calendar.swift */; };
 		544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000013 /* ../../App/Services/Contacts.swift */; };
 		544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */; };
@@ -219,6 +221,8 @@
 		D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/EventKit+Extensions.swift"; sourceTree = "<group>"; };
 		544F4F000000000000000010 /* ToolArgumentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolArgumentsTests.swift; sourceTree = "<group>"; };
 		544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ToolArguments.swift; sourceTree = "<group>"; };
+		50C7000000000000A0000110 /* ProcessOutputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessOutputTests.swift; sourceTree = "<group>"; };
+		50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Shared/Process+Output.swift"; sourceTree = "<group>"; };
 		544F4F000000000000000012 /* ../../App/Services/Calendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Calendar.swift; sourceTree = "<group>"; };
 		544F4F000000000000000013 /* ../../App/Services/Contacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Contacts.swift; sourceTree = "<group>"; };
 		544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
@@ -456,6 +460,8 @@
 				D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */,
 				544F4F000000000000000010 /* ToolArgumentsTests.swift */,
 				544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */,
+				50C7000000000000A0000110 /* ProcessOutputTests.swift */,
+				50C7000000000000A0000010 /* ../../App/Shared/Process+Output.swift */,
 				544F4F000000000000000012 /* ../../App/Services/Calendar.swift */,
 				544F4F000000000000000013 /* ../../App/Services/Contacts.swift */,
 				544F4F000000000000000014 /* ../../App/Extensions/Contacts+Extensions.swift */,
@@ -860,6 +866,8 @@
 				D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */,
 				544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */,
 				544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */,
+				50C7000000000000A0000120 /* ProcessOutputTests.swift in Sources */,
+				50C7000000000000A0000020 /* ../../App/Shared/Process+Output.swift in Sources */,
 				544F4F000000000000000022 /* ../../App/Services/Calendar.swift in Sources */,
 				544F4F000000000000000023 /* ../../App/Services/Contacts.swift in Sources */,
 				544F4F000000000000000024 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
