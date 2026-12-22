@@ -96,6 +96,10 @@ extension Process {
             }
             try await group.next()
             group.cancelAll()
+            // Terminating the process also ends the other task, which can finish before this one throws.
+            if case .failure(let error as ProcessTimeoutError)? = await group.nextResult() {
+                throw error
+            }
         }
     }
 }
