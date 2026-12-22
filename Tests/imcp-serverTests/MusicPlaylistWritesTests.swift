@@ -81,6 +81,26 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertEqual(second["alreadyCreated"], true)
     }
 
+    func testAConfirmedPlaylistThatMusicShowsLateIsNotMadeAgain() async throws {
+        let creations = MusicPlaylistCreations(defaults: defaults)
+        let record = MusicPlaylistCreations.Record(
+            name: "Road trip",
+            startedAt: Date(timeIntervalSinceNow: -700),
+            earlierIDs: [],
+            cloudID: "p.new"
+        )
+        _ = await creations.begin(record)
+        world.cloudNames["p.new"] = "Road trip"
+        let second = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(second["status"], "pending")
+        XCTAssertEqual(world.posts.count, 0)
+
+        // It was renamed since, so the name is free again.
+        world.cloudNames["p.new"] = "Holiday"
+        _ = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(world.posts.count, 1)
+    }
+
     // MARK: - Adding songs
 
     func testTurningWritesOffDuringTheLastWaitStopsTheRequest() async throws {
@@ -250,6 +270,8 @@ private final class World: @unchecked Sendable {
     var posts: [Data] = []
     /// What each `POST` in turn throws. A `POST` after the last one succeeds.
     var postErrors: [(any Error)?] = []
+    /// The names that Apple Music gives for single playlists, by their IDs there.
+    var cloudNames: [String: String] = [:]
     var onStorefront: (World) -> Void = { _ in }
     var onPost: (World) -> Void = { _ in }
 
@@ -297,6 +319,12 @@ private final class World: @unchecked Sendable {
                     #"{"id": "\#($0)", "type": "songs", "attributes": {"name": "Song", "artistName": "Artist"}}"#
                 }
                 return Data(#"{"data": [\#(songs.joined(separator: ","))]}"#.utf8)
+            }
+            if let (id, name) = cloudNames.first(where: { path == "/v1/me/library/playlists/\($0.key)" }) {
+                return Data(
+                    #"{"data": [{"id": "\#(id)", "type": "library-playlists", "attributes": {"name": "\#(name)"}}]}"#
+                        .utf8
+                )
             }
             let cloud = path.hasPrefix("/v1/me/library/playlists") ? playlists : []
             return try JSONSerialization.data(withJSONObject: [

@@ -80,8 +80,10 @@ extension MusicService {
                 The status is created when Music shows the playlist, and the result has its ID. \
                 It is pending when Music hasn't shown it after about 20 seconds; \
                 make the same call again in a minute to get the ID. \
-                For 10 minutes, a call with the same name returns the first playlist, with alreadyCreated, \
+                For 10 minutes, and after that until a call has returned the ID, \
+                a call with the same name returns the first playlist, with alreadyCreated, \
                 or pending while Music doesn't show it, and never makes a second one. \
+                If Apple Music didn't confirm the playlist, which the note says, this ends after 10 minutes. \
                 Music allows several playlists with one name, so check music_playlists_list first. \
                 Needs an Apple Music subscription with Sync Library on. \
                 Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
@@ -302,7 +304,8 @@ extension MusicLibrarySnapshot {
 
 // MARK: - Changes
 
-/// The playlists that `music_playlist_create` made, or may have made, in the last ten minutes.
+/// The playlists that `music_playlist_create` made, or may have made, in the last ten minutes,
+/// and earlier ones that Apple Music made and no call has found in Music yet.
 ///
 /// Music can take minutes to show a playlist that Apple Music made,
 /// and a client that sees nothing new asks again.
@@ -318,6 +321,10 @@ actor MusicPlaylistCreations {
         var cloudID: String?
         /// The playlist's ID in Music, once Music showed it.
         var id: String?
+
+        func isCurrent(at now: Date) -> Bool {
+            now.timeIntervalSince(startedAt) < lifetime || (cloudID != nil && id == nil)
+        }
 
         /// The new playlist, or `nil` while the library doesn't show one that can only be it.
         func find(in library: MusicLibrarySnapshot) -> MusicLibrarySnapshot.Playlist? {
@@ -350,14 +357,18 @@ actor MusicPlaylistCreations {
     }
 
     func record(for name: String, now: Date = Date()) -> Record? {
-        records.first { $0.name == name && now.timeIntervalSince($0.startedAt) < Self.lifetime }
+        records.first { $0.name == name && $0.isCurrent(at: now) }
+    }
+
+    /// The record that a call waits on, also when it stopped being current during the wait.
+    func awaitedRecord(for name: String) -> Record? {
+        records.first { $0.name == name }
     }
 
     /// Records a creation, unless there is a recent one with its name.
     func begin(_ record: Record) -> Bool {
         guard self.record(for: record.name, now: record.startedAt) == nil else { return false }
-        records =
-            records.filter { record.startedAt.timeIntervalSince($0.startedAt) < Self.lifetime } + [record]
+        records = records.filter { $0.isCurrent(at: record.startedAt) } + [record]
         return true
     }
 
@@ -485,17 +496,14 @@ struct MusicPlaylistClient: Sendable {
     // MARK: Creating
 
     func create(name: String, description: String?) async throws -> [String: Value] {
-        // A playlist that was deleted or renamed since doesn't count as already created.
-        if let earlier = await creations.record(for: name), let id = earlier.id,
-            try await !library().playlists.contains(where: { $0.id == id && $0.name == name })
-        {
+        if let earlier = await creations.record(for: name), try await isGone(earlier) {
             await creations.forget(earlier)
         }
         let earlierIDs = try await library().playlists.filter { $0.name == name }.map(\.id)
         let record = MusicPlaylistCreations.Record(name: name, startedAt: Date(), earlierIDs: Set(earlierIDs))
         let isNew = await creations.begin(record)
 
-        var note = "Music hasn't shown the playlist yet. It arrives while Music is open."
+        var note: String?
         if isNew {
             var attributes = ["name": name]
             if let description, !description.isEmpty { attributes["description"] = description }
@@ -517,27 +525,44 @@ struct MusicPlaylistClient: Sendable {
         var shown: MusicLibrarySnapshot.Playlist?
         await watchLibrary { library in
             // The record is gone when the call that made it was refused.
-            guard let current = await creations.record(for: name) else { return true }
+            guard let current = await creations.awaitedRecord(for: name) else { return true }
             shown = current.find(in: library)
             return shown != nil
         }
         guard let shown else {
-            guard await creations.record(for: name) != nil else {
+            guard let current = await creations.awaitedRecord(for: name) else {
                 throw MusicPlaylistError.refused(
                     "Another call with this name couldn't create the playlist. No playlist was created."
                 )
             }
-            return [
-                "name": .string(name), "status": "pending",
-                "note": .string(
-                    "\(note) Make the same call again in a minute for its ID; that doesn't make a second playlist."
-                ),
-            ]
+            let pending =
+                current.cloudID == nil
+                ? "\(note ?? "Apple Music hasn't confirmed the new playlist, and Music doesn't show it yet.") Make the same call again in a minute for its ID; for ten minutes after the first call, that doesn't make a second playlist."
+                : "Music hasn't shown the playlist yet, or shows more than one new playlist with this name. It arrives while Music is open. Make the same call again in a minute for its ID; that doesn't make a second playlist."
+            return ["name": .string(name), "status": "pending", "note": .string(pending)]
         }
         await creations.update(name) { $0.id = shown.id }
         return [
             "id": .string(shown.id), "name": .string(name), "status": "created", "alreadyCreated": .bool(!isNew),
         ]
+    }
+
+    /// Whether the playlist of an earlier creation was deleted or renamed since, so it doesn't count as already created.
+    private func isGone(_ record: MusicPlaylistCreations.Record) async throws -> Bool {
+        if let id = record.id {
+            return try await !library().playlists.contains { $0.id == id && $0.name == record.name }
+        }
+        // Music has had time to show it, so ask Apple Music. Without a clear answer, it still counts.
+        guard let cloudID = record.cloudID,
+            Date().timeIntervalSince(record.startedAt) >= MusicPlaylistCreations.lifetime
+        else { return false }
+        do {
+            let data = try await request("/v1/me/library/playlists/\(cloudID)", nil)
+            let name = try JSONDecoder().decode(MusicCloudPage.self, from: data).data.first?.attributes?.name
+            return name != nil && name != record.name
+        } catch {
+            return (error as? MusicDataRequest.Error)?.status == 404
+        }
     }
 
     // MARK: Adding
