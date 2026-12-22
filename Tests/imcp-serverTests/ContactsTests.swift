@@ -65,7 +65,21 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.conflict)
         XCTAssertEqual(run.phones, ["B"])
         XCTAssertEqual(run.history, ["add new1", "delete new1"])
-        XCTAssertEqual(try notedSaveError(run).code, 4)
+        try assertReportsAConflict(run, removed: 1)
+    }
+
+    /// Sync removes phone A, and then Contacts refuses the second new phone.
+    /// The first new phone is taken back, but the card isn't as it was.
+    func testARefusedEntryOnACardThatLostAnotherIsAConflict() throws {
+        let run = try runNotedSave(
+            phones: ["A", "B"],
+            newPhones: ["555-0103", "555-0104"],
+            failures: ["sync", "refuse"]
+        )
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(run.phones, ["B"])
+        XCTAssertEqual(run.history, ["add new1", "delete new1"])
+        try assertReportsAConflict(run, removed: 1)
     }
 
     /// Sync removes phone A after the check for a conflict, right before the removals.
@@ -367,6 +381,18 @@ final class ContactsTests: XCTestCase {
             history: try strings("storeHistory"),
             reads: try strings("storeReads")
         )
+    }
+
+    private func assertReportsAConflict(_ run: NotedSaveRun, removed: Int) throws {
+        let error = try notedSaveError(run)
+        let description = error.localizedDescription
+        XCTAssertEqual(error.code, 4)
+        XCTAssertFalse(description.contains("Nothing was changed"), description)
+        XCTAssertTrue(
+            description.contains("iMCP removed the new entries that were still on the card (\(removed))"),
+            description
+        )
+        XCTAssertTrue(description.contains("Read the card again"), description)
     }
 
     private func notedSaveError(_ run: NotedSaveRun) throws -> NSError {

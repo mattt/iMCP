@@ -71,8 +71,8 @@ enum NotedContactSave {
         /// The card is as it was: nothing was changed, or the new entries were taken back,
         /// and a read of the card confirmed it.
         static let unchanged = 30001
-        /// An entry to replace was gone, so the card changed during the update.
-        /// The new entries were taken back, and a read of the card confirmed it.
+        /// The card changed during the update: an entry that it had at the start was gone, for example.
+        /// The new entries were taken back, and a read of the card confirmed that none is left.
         static let conflict = 30002
         /// Contacts may have made some or all of the change.
         static let unknown = 30003
@@ -100,7 +100,7 @@ enum NotedContactSave {
                 (
                     4,
                     "\(prefix), and the card changed in Contacts during the update: \(error.message). "
-                        + "Nothing was changed. Read the card again before you retry the update."
+                        + "Read the card again before you retry the update."
                 )
             default:
                 (
@@ -122,7 +122,8 @@ enum NotedContactSave {
     /// It removes only the entries that were there when it started, by their IDs,
     /// and only from the lists that the update replaces.
     /// When an entry can't be added, or one to remove is gone because the card changed during the update,
-    /// it takes back the entries it added and reads the card to confirm that it holds no other new entry.
+    /// it takes back the entries it added, then reads the card.
+    /// The card is ``ScriptError/unchanged`` only when it holds the entries it had at the start, and no others.
     ///
     /// Each error says what the script left on the card, as ``ScriptError`` describes.
     /// An Apple event without a reply may still have made its change,
@@ -150,32 +151,38 @@ enum NotedContactSave {
                 if theNumber is -1743 then error theMessage number theNumber
                 error theMessage number 30001
             end try
-            set addedEntries to {}
+            -- The IDs of the entries that this update added, as one list for each kind.
+            set newIDs to {}
+            repeat count of kinds times
+                set end of newIDs to {}
+            end repeat
             try
+                set k to 0
                 if setPhones then
+                    set k to k + 1
                     repeat with i from 1 to count of phoneValues
-                        set end of addedEntries to {"phone", CardStore's addPhone(item i of phoneLabels, item i of phoneValues)}
+                        set end of item k of newIDs to CardStore's addPhone(item i of phoneLabels, item i of phoneValues)
                     end repeat
                 end if
                 if setEmails then
+                    set k to k + 1
                     repeat with i from 1 to count of emailValues
-                        set end of addedEntries to {"email", CardStore's addEmail(item i of emailLabels, item i of emailValues)}
+                        set end of item k of newIDs to CardStore's addEmail(item i of emailLabels, item i of emailValues)
                     end repeat
                 end if
                 if setAddresses then
+                    set k to k + 1
                     repeat with i from 1 to count of streets
-                        set end of addedEntries to {"address", CardStore's addAddress(item i of addressLabels, item i of streets, item i of cities, item i of states, item i of zips, item i of countries)}
+                        set end of item k of newIDs to CardStore's addAddress(item i of addressLabels, item i of streets, item i of cities, item i of states, item i of zips, item i of countries)
                     end repeat
                 end if
                 -- An entry to replace that is gone means that the card changed during the update.
                 set currentIDs to my idsOfKinds(kinds)
                 repeat with k from 1 to count of kinds
-                    repeat with theID in item k of oldIDs
-                        if (item k of currentIDs) does not contain (contents of theID) then error "an entry to replace was removed from the card during the update" number 30002
-                    end repeat
+                    if not my containsAll(item k of currentIDs, item k of oldIDs) then error "an entry to replace was removed from the card during the update" number 30002
                 end repeat
             on error theMessage number theNumber
-                my takeBack(addedEntries, kinds, oldIDs, theMessage, theNumber)
+                my takeBack(kinds, oldIDs, newIDs, theMessage, theNumber)
             end try
             try
                 CardStore's setFields(setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setBirthday, theDate)
@@ -198,19 +205,47 @@ enum NotedContactSave {
             end try
         end saveCard
 
-        -- Removes the entries that saveCard added, then raises an error that says whether the card is as it was.
-        on takeBack(addedEntries, kinds, oldIDs, theMessage, theNumber)
-            set isRestored to false
+        -- Removes the entries that saveCard added, then raises an error that says what is on the card.
+        on takeBack(kinds, oldIDs, newIDs, theMessage, theNumber)
+            set removedCount to 0
+            set isRead to false
+            set hasOldEntries to true
+            set hasNewEntries to false
+            set hasOtherEntries to false
             try
-                repeat with i from (count of addedEntries) to 1 by -1
-                    set {theKind, theID} to item i of addedEntries
-                    CardStore's deleteEntry(theKind, theID)
+                repeat with k from (count of kinds) to 1 by -1
+                    set currentIDs to CardStore's entryIDs(item k of kinds)
+                    repeat with i from (count of item k of newIDs) to 1 by -1
+                        set theID to item i of item k of newIDs
+                        if currentIDs contains theID then
+                            CardStore's deleteEntry(item k of kinds, theID)
+                            set removedCount to removedCount + 1
+                        end if
+                    end repeat
                 end repeat
-                set isRestored to my hasOnly(my idsOfKinds(kinds), oldIDs)
+                set currentIDs to my idsOfKinds(kinds)
+                repeat with k from 1 to count of kinds
+                    if not my containsAll(item k of currentIDs, item k of oldIDs) then set hasOldEntries to false
+                    repeat with theID in item k of currentIDs
+                        if (item k of newIDs) contains (contents of theID) then
+                            set hasNewEntries to true
+                        else if (item k of oldIDs) does not contain (contents of theID) then
+                            set hasOtherEntries to true
+                        end if
+                    end repeat
+                end repeat
+                set isRead to true
             end try
-            if not isRestored then error "a new entry may still be on the card: " & theMessage number 30003
-            if theNumber is 30002 then error theMessage number 30002
-            error "a new entry couldn't be added: " & theMessage number 30001
+            -- After a conflict, every new entry has a known ID, so any other entry came from elsewhere.
+            -- After a failed addition, it may be the entry that Contacts added without saying so.
+            if not isRead or hasNewEntries or (hasOtherEntries and theNumber is not 30002) then
+                error "a new entry may still be on the card: " & theMessage number 30003
+            end if
+            if theNumber is not 30002 then
+                if hasOldEntries then error "a new entry couldn't be added: " & theMessage number 30001
+                set theMessage to "a new entry couldn't be added (" & theMessage & "), and an entry that the card had before is gone"
+            end if
+            error theMessage & ". iMCP removed the new entries that were still on the card (" & removedCount & ") and changed nothing else" number 30002
         end takeBack
 
         -- The IDs of the card's entries, as one list for each kind.
@@ -222,15 +257,12 @@ enum NotedContactSave {
             return theIDs
         end idsOfKinds
 
-        -- Whether every entry in currentIDs was in oldIDs.
-        on hasOnly(currentIDs, oldIDs)
-            repeat with k from 1 to count of currentIDs
-                repeat with theID in item k of currentIDs
-                    if (item k of oldIDs) does not contain (contents of theID) then return false
-                end repeat
+        on containsAll(theIDs, expectedIDs)
+            repeat with theID in expectedIDs
+                if theIDs does not contain (contents of theID) then return false
             end repeat
             return true
-        end hasOnly
+        end containsAll
         """
 
     /// The `CardStore` that reads and changes the card in Contacts.app.
