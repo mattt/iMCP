@@ -179,10 +179,10 @@ struct MusicLibraryQuery {
         }
         func date(_ key: String) throws -> Date? {
             guard let raw = try text(key) else { return nil }
-            guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: raw) else {
+            guard let date = Self.date(fromISO8601String: raw) else {
                 throw MusicLibraryError.invalid("\(key) must be an ISO 8601 date or time")
             }
-            return parsed.date
+            return date
         }
         func flag(_ key: String) throws -> Bool? {
             guard let value = present(key) else { return nil }
@@ -195,7 +195,7 @@ struct MusicLibraryQuery {
         album = try text("album")
         genre = try text("genre")
         name = try text("name")
-        catalogIDs = Set(try Self.catalogIDs(from: arguments["catalogIDs"]))
+        catalogIDs = try Self.catalogIDs(from: arguments["catalogIDs"])
         explicit = try flag("explicit")
         includePlaylistOnly = try flag("includePlaylistOnly") ?? false
         if let value = present("limit") {
@@ -216,25 +216,46 @@ struct MusicLibraryQuery {
     }
 
     /// Checks a list of Apple Music catalog song IDs, as music_catalog_search returns them:
-    /// up to ``maximumCatalogIDs`` IDs made of digits, without repeats. Absent or null is no IDs.
-    static func catalogIDs(from value: Value?) throws -> [String] {
+    /// up to ``maximumCatalogIDs`` IDs made of digits. Repeats count toward the limit and are merged.
+    /// Absent or null is no IDs.
+    static func catalogIDs(from value: Value?) throws -> Set<String> {
         guard let value, !value.isNull else { return [] }
         guard let items = value.arrayValue else {
             throw MusicLibraryError.invalid("catalogIDs must be an array of catalog song IDs")
         }
-        var ids: [String] = []
+        guard items.count <= maximumCatalogIDs else {
+            throw MusicLibraryError.invalid("catalogIDs can have at most \(maximumCatalogIDs) IDs")
+        }
+        var ids: Set<String> = []
         for item in items {
             guard let id = item.stringValue?.trimmingCharacters(in: .whitespaces), isCatalogID(id) else {
                 throw MusicLibraryError.invalid(
                     "each catalog ID must be a song's numeric ID, as music_catalog_search returns it for type song"
                 )
             }
-            if !ids.contains(id) { ids.append(id) }
-        }
-        guard ids.count <= maximumCatalogIDs else {
-            throw MusicLibraryError.invalid("catalogIDs can have at most \(maximumCatalogIDs) IDs")
+            ids.insert(id)
         }
         return ids
+    }
+
+    /// Reads an `addedAfter` or `addedBefore` date.
+    ///
+    /// `ISO8601DateFormatter` reads February 30 as March 2
+    /// and ignores text after a time with a time zone,
+    /// so this accepts only a string that is a date or time from start to end,
+    /// with a day that is on the calendar and a time and offset that are in range.
+    static func date(fromISO8601String string: String) -> Date? {
+        let pattern =
+            #/([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?(?:\x20?(?:[Zz]|[+-]([0-9]{2})(?::?([0-9]{2}))?))?)?/#
+        guard let match = string.wholeMatch(of: pattern) else { return nil }
+        let (_, year, month, day, hour, minute, second, offsetHours, offsetMinutes) = match.output
+        func number(_ field: Substring?) -> Int? { field.flatMap { Int($0) } }
+        let calendarDay = DateComponents(year: number(year), month: number(month), day: number(day))
+        guard calendarDay.isValidDate(in: Calendar(identifier: .gregorian)) else { return nil }
+        for (field, limit) in [(hour, 24), (minute, 60), (second, 60), (offsetHours, 24), (offsetMinutes, 60)] {
+            if let value = number(field), value >= limit { return nil }
+        }
+        return ISO8601DateFormatter.lenientDate(fromISO8601String: string)
     }
 
     static func isCatalogID(_ id: String) -> Bool {
@@ -245,6 +266,7 @@ struct MusicLibraryQuery {
         func contains(_ field: String, _ wanted: String?) -> Bool {
             wanted.map(field.localizedCaseInsensitiveContains) ?? true
         }
+        if track.mediaKind != .song { return false }
         if !includePlaylistOnly, !track.inLibrary { return false }
         if let after, (track.dateAdded ?? .distantPast) < after { return false }
         if let before, (track.dateAdded ?? .distantFuture) >= before { return false }
@@ -279,7 +301,7 @@ struct MusicLibraryQuery {
             "total": .int(matching.count),
             "offset": .int(offset),
             "nextOffset": next < matching.count ? .int(next) : .null,
-            "libraryTrackCount": .int(snapshot.tracks.values.count(where: \.inLibrary)),
+            "libraryTrackCount": .int(snapshot.tracks.values.count { $0.mediaKind == .song && $0.inLibrary }),
             "tracks": .array(tracks),
         ]
     }

@@ -71,7 +71,7 @@ enum FilesError: Error, LocalizedError, Equatable {
         case .alreadyExists(let path):
             return "\"\(path)\" already exists."
         case .hardLinked(let path):
-            return "\"\(path)\" has more than one hard link, so iMCP won't append to it in place."
+            return "\"\(path)\" has more than one hard link, so iMCP won't change it in place."
         case .tooLarge(let message):
             return message
         case .binaryFile(let path, let size, let limit):

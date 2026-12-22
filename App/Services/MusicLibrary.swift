@@ -15,6 +15,13 @@ import os
 /// One read of the Music library.
 struct MusicLibrarySnapshot: Sendable {
     struct Track: Sendable, Equatable {
+        /// The kinds of item that the library holds. Only songs are in `music_library_tracks`.
+        enum MediaKind: Sendable, Equatable {
+            case song
+            case musicVideo
+            case other
+        }
+
         let id: String
         let name: String
         let artist: String
@@ -27,6 +34,7 @@ struct MusicLibrarySnapshot: Sendable {
         let contentRating: String?
         /// False for a song that is only in playlists.
         let inLibrary: Bool
+        let mediaKind: MediaKind
         var duration: Double? = nil
     }
 
@@ -59,17 +67,32 @@ struct MusicLibrarySnapshot: Sendable {
 }
 
 /// Why a library read failed.
-enum MusicLibraryError: LocalizedError, Equatable {
+enum MusicLibraryError: LocalizedError, CustomStringConvertible, Equatable {
     case invalid(String)
+    /// The user denied iMCP access to the Music library, or a policy restricts it.
+    case denied
     case unreadable(String)
 
     var errorDescription: String? {
         switch self {
         case .invalid(let message):
             return "Invalid argument: \(message)"
-        case .unreadable(let reason):
+        case .denied:
             return
-                "iMCP can't read the Music library (\(reason)). Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+                "iMCP doesn't have access to the Music library. Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+        case .unreadable(let reason):
+            return "iMCP can't read the Music library: \(reason)"
+        }
+    }
+
+    /// The text that a client sees in the tool's error result.
+    var description: String { errorDescription! }
+
+    /// The error for a library that failed to load, given the app's Apple Music authorization.
+    static func loadFailure(_ error: any Error, authorization: MusicAuthorization.Status) -> Self {
+        switch authorization {
+        case .denied, .restricted: .denied
+        default: .unreadable(error.localizedDescription)
         }
     }
 }
@@ -88,7 +111,7 @@ enum MusicLibraryIndex {
         do {
             library = try ITLibrary(apiVersion: "1.1", options: .lazyLoadData)
         } catch {
-            throw MusicLibraryError.unreadable(error.localizedDescription)
+            throw MusicLibraryError.loadFailure(error, authorization: MusicAuthorization.currentStatus)
         }
         var tracks: [String: MusicLibrarySnapshot.Track] = [:]
         for item in library.allMediaItems {
@@ -102,6 +125,12 @@ enum MusicLibraryIndex {
                 case .clean: "clean"
                 default: nil
                 }
+            let mediaKind: MusicLibrarySnapshot.Track.MediaKind =
+                switch item.mediaKind {
+                case .kindSong: .song
+                case .kindMusicVideo: .musicVideo
+                default: .other
+                }
             tracks[id] = .init(
                 id: id,
                 name: item.title,
@@ -112,6 +141,7 @@ enum MusicLibraryIndex {
                 catalogID: catalogID,
                 contentRating: rating,
                 inLibrary: (value(item, "isPlaylistOnly") as? Bool) != true,
+                mediaKind: mediaKind,
                 duration: item.totalTime > 0 ? Double(item.totalTime) / 1000 : nil
             )
         }

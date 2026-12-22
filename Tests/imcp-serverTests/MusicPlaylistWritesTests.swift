@@ -296,7 +296,7 @@ final class MusicPlaylistWritesTests: XCTestCase {
                 catalogID: catalog,
                 contentRating: nil,
                 inLibrary: true,
-                duration: nil
+                mediaKind: .song
             )
         }
         let tracks = [

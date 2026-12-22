@@ -121,7 +121,15 @@ enum MusicPlaylistWrites {
     /// Checks a list of Apple Music catalog song IDs, as music_catalog_search returns them:
     /// up to ``maximumTracks`` IDs made of digits, without repeats. Absent or null is no IDs.
     static func validatedCatalogIDs(from value: Value?) throws -> [String] {
-        try MusicLibraryQuery.catalogIDs(from: value)
+        let ids = try MusicLibraryQuery.catalogIDs(from: value)
+        var ordered: [String] = []
+        for item in value?.arrayValue ?? [] {
+            guard let id = item.stringValue?.trimmingCharacters(in: .whitespaces), ids.contains(id),
+                !ordered.contains(id)
+            else { continue }
+            ordered.append(id)
+        }
+        return ordered
     }
 
     static func isCatalogID(_ id: String) -> Bool { MusicLibraryQuery.isCatalogID(id) }

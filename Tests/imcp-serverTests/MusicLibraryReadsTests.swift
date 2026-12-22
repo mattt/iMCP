@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import MusicKit
 import XCTest
 
 /// These tests read made-up libraries, never the one on this Mac.
@@ -11,7 +12,8 @@ final class MusicLibraryReadsTests: XCTestCase {
         day: Double? = nil,
         catalogID: String? = nil,
         rating: String? = nil,
-        inLibrary: Bool = true
+        inLibrary: Bool = true,
+        mediaKind: MusicLibrarySnapshot.Track.MediaKind = .song
     ) -> MusicLibrarySnapshot.Track {
         .init(
             id: id,
@@ -22,7 +24,8 @@ final class MusicLibraryReadsTests: XCTestCase {
             dateAdded: day.map { Date(timeIntervalSince1970: $0 * 86400) },
             catalogID: catalogID,
             contentRating: rating,
-            inLibrary: inLibrary
+            inLibrary: inLibrary,
+            mediaKind: mediaKind
         )
     }
 
@@ -39,11 +42,13 @@ final class MusicLibraryReadsTests: XCTestCase {
             track("C", "Gamma", artist: "Other", day: 2),
             track("D", "Delta", day: 4, catalogID: "400", inLibrary: false),
             track("E", "Epsilon"),
+            track("V", "Video", artist: "Björk", day: 5, catalogID: "500", rating: "explicit", mediaKind: .musicVideo),
+            track("W", "Podcast", day: 6, mediaKind: .other),
         ]
         return .init(
             tracks: Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) }),
             playlists: [
-                playlist("P1", "user", in: "F2", ["A", "A", "D"]), playlist("P2", "smart", ["A"]),
+                playlist("P1", "user", in: "F2", ["A", "A", "D", "V"]), playlist("P2", "smart", ["A"]),
                 playlist("F1", "folder"), playlist("F2", "folder", in: "F1"), playlist("S", "system", ["A"]),
             ]
         )
@@ -64,6 +69,14 @@ final class MusicLibraryReadsTests: XCTestCase {
     func testSongsAreNewestFirstWithoutPlaylistOnlyOnes() throws {
         XCTAssertEqual(try ids([:]), ["B", "C", "A", "E"])
         XCTAssertEqual(try ids(["includePlaylistOnly": true]), ["D", "B", "C", "A", "E"])
+    }
+
+    func testOnlySongsAreListedAndCounted() throws {
+        let page = try XCTUnwrap(MusicLibraryQuery(["includePlaylistOnly": true]).page(of: library).objectValue)
+        XCTAssertEqual(page["total"], 5)
+        XCTAssertEqual(page["libraryTrackCount"], 4)
+        XCTAssertEqual(try ids(["catalogIDs": ["500"]]), [])
+        XCTAssertEqual(try ids(["artist": "Björk", "explicit": true]), ["A"])
     }
 
     func testFiltersNarrowTheSongs() throws {
@@ -107,10 +120,40 @@ final class MusicLibraryReadsTests: XCTestCase {
             ["addedAfter": "yesterday"], ["artist": 1], ["explicit": "yes"], ["includePlaylistOnly": 1],
             ["catalogIDs": "100"], ["catalogIDs": ["pl.u-abc"]], ["catalogIDs": [100]],
             ["catalogIDs": .array((0 ... MusicLibraryQuery.maximumCatalogIDs).map { .string(String($0)) })],
+            // Repeats count toward the limit.
+            ["catalogIDs": .array(Array(repeating: "100", count: MusicLibraryQuery.maximumCatalogIDs + 1))],
         ] {
             XCTAssertThrowsError(try MusicLibraryQuery(arguments), "\(arguments)")
         }
         XCTAssertNoThrow(try MusicLibraryQuery(["limit": .null, "artist": .null, "catalogIDs": .null]))
+    }
+
+    func testDatesMustBeOnTheCalendarAndEndWithTheTime() throws {
+        for key in ["addedAfter", "addedBefore"] {
+            for raw in [
+                "2026-02-30T12:00:00Z", "2026-02-30", "2026-13-01T12:00:00Z", "2026-02-28T24:00:00Z",
+                "2026-02-28T12:00:00Zjunk", "2026-02-28T12:00:00Z junk", "2026-02-28T12:00:00+02:00 noon",
+                "2026-02-28junk",
+            ] {
+                XCTAssertThrowsError(try MusicLibraryQuery([key: .string(raw)]), "\(key): \(raw)")
+            }
+            for raw in [
+                "2026-02-28T12:00:00Z", "2028-02-29T12:00:00.5+02:00", "2026-02-28", "2026-02-28 12:00",
+                "2026-02-28T12:00:00",
+            ] {
+                XCTAssertNoThrow(try MusicLibraryQuery([key: .string(raw)]), "\(key): \(raw)")
+            }
+        }
+        XCTAssertEqual(
+            MusicLibraryQuery.date(fromISO8601String: "2026-02-28T12:00:00+02:00"),
+            Date(timeIntervalSince1970: 1_772_272_800)
+        )
+    }
+
+    func testRepeatedCatalogIDsAreMerged() throws {
+        let repeated = Array(repeating: Value.string("100"), count: MusicLibraryQuery.maximumCatalogIDs - 1) + ["200"]
+        XCTAssertEqual(try MusicLibraryQuery.catalogIDs(from: .array(repeated)), ["100", "200"])
+        XCTAssertEqual(try ids(["catalogIDs": .array(repeated)]), ["B", "A"])
     }
 
     func testASongListsThePlaylistsTheUserFilledOnce() throws {
@@ -131,7 +174,7 @@ final class MusicLibraryReadsTests: XCTestCase {
                         "folders": [
                             [
                                 "id": "F2", "name": "Name F2", "parentID": "F1", "folders": [],
-                                "playlists": [["id": "P1", "name": "Name P1", "kind": "user", "trackCount": 3]],
+                                "playlists": [["id": "P1", "name": "Name P1", "kind": "user", "trackCount": 4]],
                             ]
                         ],
                     ]
@@ -148,5 +191,37 @@ final class MusicLibraryReadsTests: XCTestCase {
         XCTAssertEqual(detailed.dateAdded, "1970-01-05T00:00:00Z")
         XCTAssertEqual(detailed.inLibrary, false)
         XCTAssertNil(plain.adding(nil).inLibrary)
+        // A music video in a playlist keeps its library details too.
+        let video = MusicPlaylistTrack(id: "V", name: "Video", artist: "", album: "", duration: 1).adding(
+            library.tracks["V"]
+        )
+        XCTAssertEqual(video.catalogID, "500")
+        XCTAssertEqual(video.contentRating, "explicit")
+    }
+
+    func testAFailedReadTellsTheClientWhatToDo() throws {
+        struct LoadFailed: LocalizedError {
+            var errorDescription: String? { "The library file is damaged." }
+        }
+        func text(_ error: MusicLibraryError) throws -> String? {
+            let result = try CallTool.Result(toolError: error)
+            XCTAssertEqual(result.isError, true)
+            guard case .text(let text, _, _) = result.content.first else { return nil }
+            return text
+        }
+        for status: MusicAuthorization.Status in [.denied, .restricted] {
+            XCTAssertEqual(
+                try text(.loadFailure(LoadFailed(), authorization: status)),
+                "Error: iMCP doesn't have access to the Music library. Allow iMCP in System Settings > Privacy & Security > Media & Apple Music."
+            )
+        }
+        XCTAssertEqual(
+            try text(.loadFailure(LoadFailed(), authorization: .authorized)),
+            "Error: iMCP can't read the Music library: The library file is damaged."
+        )
+        XCTAssertEqual(
+            try text(.invalid("offset must be a non-negative integer")),
+            "Error: Invalid argument: offset must be a non-negative integer"
+        )
     }
 }
