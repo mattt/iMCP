@@ -194,7 +194,8 @@ actor HomeService: Service, HomeBackend {
     /// Calls `tool` in the helper.
     ///
     /// A change needs the person's approval first.
-    /// A change with too many parts is refused before anything is looked up.
+    /// A change with too many parts, or with arguments that the helper would refuse,
+    /// is refused before anything is looked up.
     /// Then this connects before it asks, so that the person isn't asked about a change
     /// that can't be sent, and so that the window can name what the change refers to.
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
@@ -205,7 +206,11 @@ actor HomeService: Service, HomeBackend {
         guard let confirmer else {
             throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
         }
+        guard let definition = tools.first(where: { $0.name == tool }) else {
+            throw HomeError("Unknown Home tool: \(tool)")
+        }
         try HomeConfirmation.checkItemCount(of: input)
+        try HomeInput.validate(input, schema: definition.inputSchema)
         try await activate()
         let request = try HomeConfirmation.request(
             tool: tool,
@@ -1178,8 +1183,19 @@ enum HomeConfirmation {
     /// A change with a longer line is refused rather than cut short.
     static let lineLength = 1000
 
-    /// The most values that a change can have, counting each string, number, true or false, and null
-    /// in every list and object, so that the person can read the whole change before the window times out.
+    /// The most UTF-8 bytes that one line of the window shows.
+    /// One character can have any number of combining marks, so `lineLength` alone doesn't limit a line.
+    static let lineByteCount = 4 * lineLength
+
+    /// The most arguments that a change can have. Each has a row in the window, and the rows don't scroll.
+    static let detailCount = 10
+
+    /// The most keys that a change can have in all of its objects.
+    static let keyCount = 600
+
+    /// The most values that a change can have, counting each string, number, true or false, null,
+    /// and empty list or object in every list and object,
+    /// so that the person can read the whole change before the window times out.
     /// A change with more is refused before anything is looked up.
     static let itemCount = 500
 
@@ -1187,18 +1203,27 @@ enum HomeConfirmation {
     /// A change with a longer body is refused rather than cut short.
     static let bodyLength = 20_000
 
-    /// Throws when `input` has more than `itemCount` values.
+    /// The most UTF-8 bytes of text from the change and the client that the window shows,
+    /// in its rows and its body together.
+    static let textByteCount = 4 * bodyLength
+
+    /// Throws when `input` has more than `detailCount` arguments, `keyCount` keys, or `itemCount` values.
     static func checkItemCount(of input: [String: Value]) throws {
-        var remaining = itemCount
+        let tooMany = HomeError("This change has too many parts for iMCP to show, so nothing was changed.")
+        guard input.count <= detailCount else { throw tooMany }
+        var remainingKeys = keyCount
+        var remainingItems = itemCount
         func count(_ value: Value) throws {
             switch value {
-            case .array(let items): try items.forEach(count)
-            case .object(let object): try object.values.forEach(count)
+            case .array(let items) where !items.isEmpty:
+                try items.forEach(count)
+            case .object(let object) where !object.isEmpty:
+                remainingKeys -= object.count
+                guard remainingKeys >= 0 else { throw tooMany }
+                try object.values.forEach(count)
             default:
-                remaining -= 1
-                guard remaining >= 0 else {
-                    throw HomeError("This change has too many parts for iMCP to show, so nothing was changed.")
-                }
+                remainingItems -= 1
+                guard remainingItems >= 0 else { throw tooMany }
             }
         }
         try count(.object(input))
@@ -1291,8 +1316,8 @@ enum HomeConfirmation {
     ///
     /// Each argument has a row. A list or an object, such as a scene's actions, has a row that says
     /// how much there is, and the window's body, which scrolls, has a line for each part of it.
-    /// Throws when the change has more than `itemCount` values,
-    /// or when a line or the body is too long to show in full.
+    /// Throws when the change has too many parts, as `checkItemCount(of:)` counts them,
+    /// or when a line, the body, or all of the text is too long to show in full.
     static func request(
         tool: String,
         input: [String: Value],
@@ -1300,6 +1325,7 @@ enum HomeConfirmation {
         clientName: String?
     ) throws -> OutboundConfirmationRequest {
         try checkItemCount(of: input)
+        let tooLong = HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
         func describe(_ value: Value) -> String {
             switch value {
             case .string(let text): UUID(uuidString: text).flatMap { names[$0] }.map { "\($0) (\(text))" } ?? text
@@ -1316,9 +1342,7 @@ enum HomeConfirmation {
         }
         func line(_ text: String) throws -> String {
             let line = OutboundConfirmationRequest.sanitized(text, maxLength: .max)
-            guard line.count <= lineLength else {
-                throw HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
-            }
+            guard line.utf8.count <= lineByteCount, line.count <= lineLength else { throw tooLong }
             return line
         }
         var details: [OutboundConfirmationRequest.Detail] = []
@@ -1346,15 +1370,19 @@ enum HomeConfirmation {
             details.append(.init(label: label, value: summary, maxLength: lineLength))
         }
         let body = sections.isEmpty ? nil : sections.joined(separator: "\n\n")
-        guard (body?.count ?? 0) <= bodyLength else {
-            throw HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
-        }
-        return OutboundConfirmationRequest(
+        guard (body?.count ?? 0) <= bodyLength else { throw tooLong }
+        let request = OutboundConfirmationRequest(
             action: action(for: tool),
             clientName: clientName,
             details: details,
             body: body
         )
+        // The labels and the client's name are cut to a number of characters, which can still be many bytes.
+        let lines = [request.clientName ?? ""] + request.details.flatMap { [$0.label, $0.value] }
+        guard lines.allSatisfy({ $0.utf8.count <= lineByteCount }),
+            lines.reduce(request.body?.utf8.count ?? 0, { $0 + $1.utf8.count }) <= textByteCount
+        else { throw tooLong }
+        return request
     }
 
     /// A label for an argument, such as "Add Rooms" for `add_rooms`.

@@ -277,6 +277,71 @@ final class HomeToolsTests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(shorter.body).count, HomeConfirmation.bodyLength)
     }
 
+    /// Keys and empty lists count too, so a change can't fill the window with rows that have no value.
+    func testConfirmationsRefuseTooManyKeys() throws {
+        func assertRefused(_ input: [String: Value], line: UInt = #line) {
+            XCTAssertThrowsError(try HomeConfirmation.checkItemCount(of: input), line: line) {
+                XCTAssertTrue($0.localizedDescription.contains("too many parts"), line: line)
+            }
+            XCTAssertThrowsError(
+                try HomeConfirmation.request(tool: "rooms_create", input: input, names: [:], clientName: nil),
+                line: line
+            ) { XCTAssertTrue($0.localizedDescription.contains("nothing was changed"), line: line) }
+        }
+        func emptyLists(_ count: Int) -> [String: Value] {
+            Dictionary(uniqueKeysWithValues: (0 ..< count).map { ("key\($0)", []) })
+        }
+        assertRefused(emptyLists(10_000).merging(["name": "Den"]) { $1 })
+        assertRefused(emptyLists(HomeConfirmation.detailCount + 1))
+        XCTAssertNoThrow(try HomeConfirmation.checkItemCount(of: emptyLists(HomeConfirmation.detailCount)))
+        assertRefused(["trigger": .object(emptyLists(10_000))])
+        assertRefused(["rooms": .array(Array(repeating: [], count: 10_000))])
+
+        // The largest scene that the number of values allows also fits the number of keys.
+        let action: Value = ["characteristic": "id", "value": true]
+        let actions = Value.array(Array(repeating: action, count: HomeConfirmation.itemCount / 2 - 1))
+        XCTAssertNoThrow(try HomeConfirmation.checkItemCount(of: ["name": "Night", "home": "id", "actions": actions]))
+
+        for tool in HomeTools.tools(backend: backend) {
+            let properties = try Value(tool.inputSchema).objectValue?["properties"]?.objectValue ?? [:]
+            XCTAssertLessThanOrEqual(properties.count, HomeConfirmation.detailCount, tool.name)
+        }
+    }
+
+    /// One character can have any number of combining marks, so the window's text is limited in bytes too.
+    func testConfirmationsRefuseTooManyBytes() throws {
+        func request(_ input: [String: Value], names: [UUID: String] = [:], clientName: String? = nil) throws
+            -> OutboundConfirmationRequest
+        {
+            try HomeConfirmation.request(tool: "zones_create", input: input, names: names, clientName: clientName)
+        }
+        let marked = "a" + String(repeating: "\u{301}", count: 50_000)
+        XCTAssertEqual(marked.count, 1)
+        let id = UUID()
+        let requests: [() throws -> OutboundConfirmationRequest] = [
+            { try request(["name": .string(marked)]) },
+            { try request(["name": "Up", "rooms": [.string(marked)]]) },
+            { try request([marked: "Up"]) },
+            { try request(["home": .string(id.uuidString)], names: [id: marked]) },
+            { try request(["name": "Up"], clientName: marked) },
+        ]
+        for (index, request) in requests.enumerated() {
+            XCTAssertThrowsError(try request(), "\(index)") {
+                XCTAssertTrue($0.localizedDescription.contains("too long"), "\(index)")
+            }
+        }
+
+        // Lines that each fit can still be too many bytes together.
+        let line = "a" + String(repeating: "\u{301}", count: HomeConfirmation.lineByteCount / 2 - 10)
+        let count = HomeConfirmation.textByteCount / HomeConfirmation.lineByteCount + 1
+        XCTAssertNoThrow(try request(["rooms": .array(Array(repeating: .string(line), count: count - 2))]))
+        XCTAssertThrowsError(try request(["rooms": .array(Array(repeating: .string(line), count: count))]))
+
+        // A long name in a script with three bytes for each character still fits.
+        let name = String(repeating: "家", count: HomeConfirmation.lineLength)
+        XCTAssertEqual(try request(["name": .string(name)]).details.map(\.value), [name])
+    }
+
     /// A lookup that fails stops the change instead of asking about identifiers alone.
     func testAFailedLookupStopsTheChange() async throws {
         let id = UUID()
