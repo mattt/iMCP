@@ -84,7 +84,8 @@ enum FilesTags {
 
     /// The tags argument: an array of names, or of objects with a name and an optional color.
     /// A client that sends the array as JSON text is understood too.
-    static func requests(in arguments: [String: Value]) throws -> [Request] {
+    /// Names that differ only in case are one tag, which keeps the first one's place and the last color given.
+    static func requests(in arguments: [String: Value], maximum: Int) throws -> [Request] {
         guard var value = arguments["tags"], !value.isNull else { throw FilesError.invalidArgument("tags is required") }
         if let text = value.stringValue, let data = text.data(using: .utf8),
             let decoded = try? JSONDecoder().decode(Value.self, from: data), decoded.arrayValue != nil
@@ -92,7 +93,13 @@ enum FilesTags {
             value = decoded
         }
         guard let items = value.arrayValue else { throw FilesError.invalidArgument("tags must be an array") }
+        guard items.count <= maximum else {
+            throw FilesError.invalidArgument("tags must have at most \(maximum) tags")
+        }
         var requests: [Request] = []
+        // Where the names with the same folded form are in `requests`. Names that compare as equal always share one,
+        // but a few Greek names share one without comparing as equal, so the comparison still decides.
+        var indexes: [String: [Int]] = [:]
         for item in items {
             let request: Request
             if let name = item.stringValue {
@@ -109,9 +116,13 @@ enum FilesTags {
                 throw FilesError.invalidArgument("the tag name \"\(name)\" has a line break")
             }
             guard name.utf8.count <= 255 else { throw FilesError.invalidArgument("a tag name is over 255 bytes") }
-            if let index = requests.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            let key = name.folding(options: .caseInsensitive, locale: nil)
+            if let index = indexes[key]?.first(where: {
+                requests[$0].name.caseInsensitiveCompare(name) == .orderedSame
+            }) {
                 requests[index].color = request.color ?? requests[index].color
             } else {
+                indexes[key, default: []].append(requests.count)
                 requests.append(Request(name: name, color: request.color))
             }
         }

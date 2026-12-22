@@ -392,6 +392,8 @@ enum FilesTools {
 
     static let maximumTagReads = 200
     static let maximumTagWrites = 500
+    /// The most tags that one call can name.
+    static let maximumTags = 100
 
     /// Finder's color labels by color, as the person named them.
     private static func labelsValue() -> Value {
@@ -582,7 +584,7 @@ enum FilesTools {
                             maxItems: maximumTagWrites
                         ),
                         "tags": .array(
-                            description: "The tags. For remove, only the names matter",
+                            description: "The tags, up to \(maximumTags). For remove, only the names matter",
                             items: .object(
                                 properties: [
                                     "name": .string(description: "The tag's name, such as \"Work\" or \"Red\""),
@@ -594,7 +596,8 @@ enum FilesTools {
                                 ],
                                 required: ["name"],
                                 additionalProperties: false
-                            )
+                            ),
+                            maxItems: maximumTags
                         ),
                         "mode": .string(
                             description:
@@ -616,7 +619,7 @@ enum FilesTools {
             ) { arguments in
                 try requireEnabled(isEnabled(), tool: "files_set_tags")
                 let (paths, isBatch) = try FilesTags.paths(in: arguments, maximum: maximumTagWrites)
-                let requests = try FilesTags.requests(in: arguments)
+                let requests = try FilesTags.requests(in: arguments, maximum: maximumTags)
                 let modeName = try string("mode", in: arguments) ?? FilesTags.Mode.add.rawValue
                 guard let mode = FilesTags.Mode(rawValue: modeName) else {
                     throw FilesError.invalidArgument("mode must be add, replace, or remove")

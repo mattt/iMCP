@@ -990,6 +990,66 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(getxattr(outside.path, FilesTags.tagsAttribute, nil, 0, 0, 0), -1)
     }
 
+    func testTheNumberOfTagsIsLimited() async throws {
+        _ = try write("x", to: "a.txt")
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let schema = try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(tool.inputSchema))
+        let tagsSchema = schema.objectValue?["properties"]?.objectValue?["tags"]?.objectValue
+        XCTAssertEqual(tagsSchema?["maxItems"], .int(FilesTools.maximumTags))
+
+        // The color keeps the test from looking up the colors that the person gave tags.
+        func tags(_ count: Int) -> Value {
+            .array((0 ..< count).map { ["name": .string("Tag \($0)"), "color": "none"] })
+        }
+        func text(_ value: Value) throws -> Value {
+            .string(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+        }
+        let most = tags(FilesTools.maximumTags)
+        let tooMany = tags(FilesTools.maximumTags + 1)
+        for refused in [tooMany, try text(tooMany)] {
+            do {
+                _ = try await tool(["path": "Shared/a.txt", "tags": refused])
+                XCTFail("Too many tags must be refused")
+            } catch {
+                XCTAssertEqual(
+                    error as? FilesError,
+                    .invalidArgument("tags must have at most \(FilesTools.maximumTags) tags")
+                )
+            }
+            XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [])
+        }
+        for allowed in [most, try text(most)] {
+            let result = try await tool(["path": "Shared/a.txt", "tags": allowed, "mode": "replace"])
+            XCTAssertEqual(result.objectValue?["tags"], most)
+        }
+
+        // The limit counts the tags as sent, before the ones with the same name are joined.
+        let repeated = Value.array(Array(repeating: "Work", count: FilesTools.maximumTags + 1))
+        XCTAssertThrowsError(try FilesTags.requests(in: ["tags": repeated], maximum: FilesTools.maximumTags))
+    }
+
+    func testTagsWithTheSameNameAreJoinedInOrder() throws {
+        let requests = try FilesTags.requests(
+            in: [
+                "tags": [
+                    "Work", ["name": "Straße", "color": "blue"], "\u{E9}t\u{E9}", ["name": "WORK", "color": "red"],
+                    "STRASSE", "E\u{301}TE\u{301}", "work", "\u{1FB3}", "\u{3B1}\u{3B9}",
+                ]
+            ],
+            maximum: 9
+        )
+        XCTAssertEqual(
+            requests,
+            [
+                .init(name: "Work", color: 6), .init(name: "Straße", color: 4),
+                .init(name: "\u{E9}t\u{E9}", color: nil),
+                // These two fold to the same text, but they aren't the same name.
+                .init(name: "\u{1FB3}", color: nil), .init(name: "\u{3B1}\u{3B9}", color: nil),
+            ]
+        )
+    }
+
     func testWriteToolsAreTheOnesTheGateHides() throws {
         let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })
         XCTAssertEqual(Set(tools.map(\.name)), FilesTools.readToolNames.union(FilesTools.writeToolNames))
