@@ -88,15 +88,10 @@ final class MapsService: NSObject, Service {
             searchRequest.naturalLanguageQuery = query
 
             // Configure region if provided
-            if let center = try arguments.coordinate(inObject: "region") {
-                let radius =
-                    try arguments["region"]?.objectValue?.radius(default: defaultSearchRadius)
-                    ?? defaultSearchRadius
-                let region = MKCoordinateRegion(
-                    center: center,
-                    latitudinalMeters: radius,
-                    longitudinalMeters: radius
-                )
+            if let region = try arguments.object(
+                "region",
+                { try $0.searchRegion(default: defaultSearchRadius) }
+            ) {
                 searchRequest.region = region
             }
 

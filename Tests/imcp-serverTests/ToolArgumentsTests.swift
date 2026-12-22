@@ -325,6 +325,55 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testSearchRegionsStayOnTheMap() throws {
+        func span(_ latitude: Double, _ radius: Double) throws -> MKCoordinateSpan {
+            let arguments: [String: Value] = [
+                "latitude": .double(latitude), "longitude": 0, "radius": .double(radius),
+            ]
+            return try arguments.searchRegion(default: 5000).span
+        }
+
+        let small = try span(44, 5000)
+        XCTAssertEqual(small.latitudeDelta, 0.045, accuracy: 0.001)
+        XCTAssertEqual(small.longitudeDelta, 0.062, accuracy: 0.001)
+
+        for latitude in [90.0, -90, 89.99] {
+            let polar = try span(latitude, 5000)
+            XCTAssertEqual(polar.latitudeDelta, 0.045, accuracy: 0.001)
+            XCTAssertEqual(polar.longitudeDelta, 360)
+        }
+        for latitude in stride(from: -90.0, through: 90, by: 7.5) {
+            let largest = try span(latitude, 20_000_000)
+            XCTAssertLessThanOrEqual(largest.latitudeDelta, 180)
+            XCTAssertLessThanOrEqual(largest.longitudeDelta, 360)
+        }
+    }
+
+    func testRadiusesLargerThanTheEarthAreRejected() {
+        for radius: Value in [20_000_001, 1e300] {
+            assertInvalid("radius must be at most 20000000") {
+                try (["radius": radius] as [String: Value]).radius(default: 5000)
+            }
+        }
+    }
+
+    func testErrorsInAnObjectNameTheWholePath() {
+        let arguments: [String: Value] = [
+            "originCoordinates": ["latitude": 91, "longitude": 0],
+            "destinationCoordinates": ["latitude": 44],
+            "region": ["latitude": 44, "longitude": -72, "radius": 0],
+        ]
+        assertInvalid("originCoordinates.latitude must be from -90 to 90") {
+            try arguments.coordinate(inObject: "originCoordinates")
+        }
+        assertInvalid("destinationCoordinates.longitude is required") {
+            try arguments.coordinate(inObject: "destinationCoordinates")
+        }
+        assertInvalid("region.radius must be more than 0") {
+            try arguments.object("region") { try $0.searchRegion(default: 5000) }
+        }
+    }
+
     private func assertInvalid<T>(
         _ message: String,
         _ context: String = "",

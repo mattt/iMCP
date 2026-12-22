@@ -7,6 +7,9 @@ import MapKit
 /// for a snapshot or a points-of-interest request that isn't on the map,
 /// so these methods check every value before MapKit sees it.
 extension [String: Value] {
+    /// The largest search radius in meters, about half of the way around the Earth.
+    static let maximumRadius = 20_000_000.0
+
     func requiredNumber(_ name: String, in range: ClosedRange<Double>) throws -> Double {
         guard let number = try number(name, in: range) else {
             throw ArgumentError.invalid("\(name) is required")
@@ -26,11 +29,22 @@ extension [String: Value] {
 
     /// The coordinate in an object argument, or `nil` when the argument is absent or null.
     func coordinate(inObject name: String) throws -> CLLocationCoordinate2D? {
+        try object(name) { try $0.coordinate() }
+    }
+
+    /// The result of reading an object argument, or `nil` when the argument is absent or null.
+    ///
+    /// An error in the object names the whole path, such as `region.latitude`.
+    func object<T>(_ name: String, _ read: (Self) throws -> T) throws -> T? {
         guard let value = self[name], !value.isNull else { return nil }
         guard let object = value.objectValue else {
             throw ArgumentError.invalid("\(name) has the wrong type")
         }
-        return try object.coordinate()
+        do {
+            return try read(object)
+        } catch ArgumentError.invalid(let message) {
+            throw ArgumentError.invalid("\(name).\(message)")
+        }
     }
 
     /// A search radius in meters.
@@ -39,7 +53,29 @@ extension [String: Value] {
         guard radius > 0, radius.isFinite else {
             throw ArgumentError.invalid("radius must be more than 0")
         }
+        guard radius <= Self.maximumRadius else {
+            throw ArgumentError.invalid("radius must be at most \(Self.maximumRadius.argumentText)")
+        }
         return radius
+    }
+
+    /// The region that a search prefers.
+    ///
+    /// Meridians meet at the poles, so the longitude span that MapKit derives from a distance
+    /// grows without limit there. A region that reaches a pole covers every longitude instead.
+    func searchRegion(default defaultRadius: Double) throws -> MKCoordinateRegion {
+        let center = try coordinate()
+        let radius = try radius(default: defaultRadius)
+        var region = MKCoordinateRegion(
+            center: center,
+            latitudinalMeters: radius,
+            longitudinalMeters: radius
+        )
+        region.span.latitudeDelta = Swift.min(region.span.latitudeDelta, 180)
+        if abs(center.latitude) + region.span.latitudeDelta / 2 >= 90 {
+            region.span.longitudeDelta = 360
+        }
+        return region
     }
 
     /// The region of a map image.
