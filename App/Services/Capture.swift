@@ -166,7 +166,7 @@ final class CaptureService: NSObject, Service {
                     rawValue: arguments["format"]?.stringValue ?? ImageFormat.default.rawValue
                 )
                 ?? .jpeg
-            let quality = arguments["quality"]?.doubleValue ?? 0.8
+            let quality = try arguments.number("quality", in: 0 ... 1) ?? 0.8
             let preset =
                 SessionPreset(
                     rawValue: arguments["preset"]?.stringValue ?? SessionPreset.default.rawValue
@@ -188,7 +188,7 @@ final class CaptureService: NSObject, Service {
             let autoExposure = arguments["autoExposure"]?.boolValue ?? true
             let autoFocus = arguments["autoFocus"]?.boolValue ?? true
             let autoWhiteBalance = arguments["autoWhiteBalance"]?.boolValue ?? true
-            let delay = arguments["delay"]?.doubleValue ?? 1.0
+            let delay = try arguments.number("delay", in: 0 ... 60) ?? 1.0
 
             let captureSession = AVCaptureSession()
             captureSession.sessionPreset = preset.avPreset
@@ -253,50 +253,14 @@ final class CaptureService: NSObject, Service {
             }
             captureSession.addOutput(photoOutput)
 
-            return try await withCheckedThrowingContinuation { continuation in
-                let resumeGate = ResumeGate()
-                let resumeOnce: (Result<Value, Error>, (() async -> Void)?) async -> Void = {
-                    result,
-                    cleanup in
-                    guard await resumeGate.shouldResume() else { return }
-                    if let cleanup = cleanup {
-                        await cleanup()
-                    }
-                    continuation.resume(with: result)
-                }
-
-                let timeoutTask = Task {
-                    try await Task.sleep(for: .seconds(10))
-                    await resumeOnce(
-                        .failure(
-                            NSError(
-                                domain: "CaptureServiceError",
-                                code: 9,
-                                userInfo: [NSLocalizedDescriptionKey: "Camera capture timeout"]
-                            )
-                        ),
-                        {
-                            await MainActor.run {
-                                captureSession.stopRunning()
-                                self.currentPhotoDelegate = nil
-                            }
-                        }
-                    )
-                }
-
-                captureSession.startRunning()
-
-                Task { @MainActor in
-                    do {
-                        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-                    } catch {
-                        timeoutTask.cancel()
-                        captureSession.stopRunning()
-                        self.currentPhotoDelegate = nil
-                        await resumeOnce(.failure(error), nil)
-                        return
-                    }
-
+            return try await PhotoRequest(clock: ContinuousClock()).photo(
+                after: .seconds(delay),
+                start: { captureSession.startRunning() },
+                stop: {
+                    captureSession.stopRunning()
+                    self.currentPhotoDelegate = nil
+                },
+                shutter: { complete in
                     let settings = AVCapturePhotoSettings()
                     if photoOutput.supportedFlashModes.contains(flash.avFlashMode) {
                         settings.flashMode = flash.avFlashMode
@@ -305,20 +269,12 @@ final class CaptureService: NSObject, Service {
                     let delegate = PhotoCaptureDelegate(
                         format: format,
                         quality: quality,
-                        completion: { [weak self = self] result in
-                            Task { @MainActor in
-                                timeoutTask.cancel()
-                                captureSession.stopRunning()
-                                self?.currentPhotoDelegate = nil
-                                await resumeOnce(result, nil)
-                            }
-                        }
+                        completion: complete
                     )
-
                     self.currentPhotoDelegate = delegate
                     photoOutput.capturePhoto(with: settings, delegate: delegate)
                 }
-            }
+            )
         }
 
         Tool(
