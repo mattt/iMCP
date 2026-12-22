@@ -91,6 +91,108 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(try notedSaveError(run).code, 5)
     }
 
+    /// Sync removes a new phone before any earlier one comes off, so the earlier ones stay.
+    func testANewEntryRemovedDuringTheUpdateKeepsTheEarlierOnes() throws {
+        let one = try runNotedSave(phones: ["A"], newPhones: ["555-0103"], failures: ["sync new"])
+        XCTAssertEqual(one.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(one.phones, ["A"])
+        XCTAssertEqual(one.history, ["add new1"])
+        try assertReportsAConflict(one, removed: 0)
+
+        // The new phone that is left is taken back.
+        let two = try runNotedSave(phones: ["A"], newPhones: ["555-0103", "555-0104"], failures: ["sync new"])
+        XCTAssertEqual(two.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(two.phones, ["A"])
+        XCTAssertEqual(two.history, ["add new1", "add new2", "delete new2"])
+        try assertReportsAConflict(two, removed: 1)
+    }
+
+    /// Each list has its own check: here the phones are all there, but the new email address is gone.
+    func testEachListIsCheckedBeforeAnyEntryIsRemoved() throws {
+        let run = try runNotedSave(
+            phones: ["A"],
+            newPhones: ["555-0103"],
+            emails: ["E"],
+            newEmails: ["avery@example.com"],
+            failures: ["sync new email"]
+        )
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(run.phones, ["A"])
+        XCTAssertEqual(run.emails, ["E"])
+        XCTAssertEqual(run.history, ["add new1", "add new2", "delete new1"])
+        try assertReportsAConflict(run, removed: 1)
+    }
+
+    func testReplacingTwoListsRemovesOnlyTheirEarlierEntries() throws {
+        let run = try runNotedSave(
+            phones: ["A", "B"],
+            newPhones: ["555-0103"],
+            emails: ["E"],
+            newEmails: ["avery@example.com"]
+        )
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.phones, ["new1"])
+        XCTAssertEqual(run.emails, ["new2"])
+        XCTAssertEqual(run.history, ["add new1", "add new2", "delete A", "delete B", "delete E", "save"])
+    }
+
+    func testAnEmptyReplacementRemovesTheEarlierEntries() throws {
+        let run = try runNotedSave(phones: ["A", "B"], newPhones: [])
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.phones, [])
+        XCTAssertEqual(run.history, ["delete A", "delete B", "save"])
+    }
+
+    /// An entry that something else adds during the update is neither replaced nor taken back.
+    func testAnEntryAddedElsewhereDuringTheUpdateIsAConflict() throws {
+        let run = try runNotedSave(phones: ["A"], newPhones: ["555-0103"], failures: ["sync other"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.conflict)
+        XCTAssertEqual(run.phones, ["A", "C"])
+        XCTAssertEqual(run.history, ["add new1", "delete new1"])
+        try assertReportsAConflict(run, removed: 1)
+    }
+
+    /// Sync removes the new phone after the check of the lists: right before the first removal,
+    /// and then between the two removals.
+    func testANewEntryRemovedBeforeARemovalStopsTheRemovals() throws {
+        let first = try runNotedSave(phones: ["A", "B"], newPhones: ["555-0103"], failures: ["late sync new"])
+        XCTAssertEqual(first.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(first.phones, ["A", "B"])
+        XCTAssertEqual(try notedSaveError(first).code, 5)
+
+        let second = try runNotedSave(
+            phones: ["A", "B"],
+            newPhones: ["555-0103"],
+            failures: ["sync new after a removal"]
+        )
+        XCTAssertEqual(second.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(second.phones, ["B"])
+        XCTAssertEqual(try notedSaveError(second).code, 5)
+    }
+
+    func testANewEntryMissingAfterTheSaveIsAnUnknownOutcome() throws {
+        let run = try runNotedSave(phones: ["A"], newPhones: ["555-0103"], failures: ["sync new at save"])
+        XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown)
+        XCTAssertEqual(run.history, ["add new1", "delete A", "save"])
+        XCTAssertEqual(try notedSaveError(run).code, 5)
+    }
+
+    /// Contacts adds the second phone, but the script can't learn its ID, and the phone isn't in the list yet.
+    /// The first phone is taken back, and the outcome is still unknown.
+    func testAnAddedEntryWithoutAUsableIDIsAnUnknownOutcome() throws {
+        for failure in ["ID error", "empty ID", "missing ID", "earlier ID", "repeated ID"] {
+            let run = try runNotedSave(
+                phones: ["A", "B"],
+                newPhones: ["555-0103", "555-0104"],
+                failures: [failure]
+            )
+            XCTAssertEqual(run.error?.number, NotedContactSave.ScriptError.unknown, failure)
+            XCTAssertEqual(run.phones, ["A", "B"], failure)
+            XCTAssertEqual(run.history, ["add new1", "add new2", "delete new1"], failure)
+            XCTAssertEqual(try notedSaveError(run).code, 5, failure)
+        }
+    }
+
     /// An update that doesn't replace a list doesn't read it or remove from it.
     func testAnUpdateLeavesTheListsThatItDoesNotReplace() throws {
         let run = try runNotedSave(phones: ["A", "B"], newPhones: nil)
@@ -257,17 +359,24 @@ final class ContactsTests: XCTestCase {
 
     // MARK: - Noted card saves
 
-    /// A `CardStore` that keeps a card's phones in memory and sends no Apple events.
+    /// A `CardStore` that keeps a card's phones and email addresses in memory and sends no Apple events.
     ///
-    /// `setUp` sets the card's phones and the failures to cause:
-    /// "no reply" adds the first phone and then fails as an Apple event without a reply does,
-    /// "refuse" fails the second phone without adding it,
-    /// "cleanup" fails every removal, "save" fails every save,
-    /// "sync" removes phone A when a phone is added,
-    /// and "late sync" removes it when the card's other properties are set.
+    /// `setUp` sets the card's entries and the failures to cause:
+    /// - "no reply" adds the first entry and then fails as an Apple event without a reply does.
+    /// - "refuse" fails the second entry without adding it.
+    /// - "cleanup" fails every removal, and "save" fails every save.
+    /// - "sync" removes phone A when an entry is added,
+    ///   and "late sync" removes it when the card's other properties are set.
+    /// - "sync new" removes the first new entry in place of phone A, and "late sync new" does so later.
+    ///   "sync new after a removal" and "sync new at save" remove it at those steps.
+    /// - "sync new email" removes the second new entry when it is added.
+    /// - "sync other" adds phone C, which isn't part of the update.
+    /// - "ID error", "empty ID", "missing ID", "earlier ID", and "repeated ID" give the second new entry
+    ///   no usable ID and leave it out of the card's list.
     private static let memoryCardStore = """
         script CardStore
             property phones : {}
+            property emails : {}
             property failures : {}
             property addCount : 0
             property history : {}
@@ -279,53 +388,102 @@ final class ContactsTests: XCTestCase {
             on entryIDs(theKind)
                 set end of reads to theKind
                 if theKind is "phone" then return items of phones
+                if theKind is "email" then return items of emails
                 return {}
             end entryIDs
 
             on addPhone(theLabel, theValue)
+                return my addEntry("phone")
+            end addPhone
+
+            on addEmail(theLabel, theValue)
+                return my addEntry("email")
+            end addEmail
+
+            on addEntry(theKind)
                 set addCount to addCount + 1
                 if failures contains "refuse" and addCount is 2 then error "refused" number -10000
                 set theID to "new" & addCount
-                set end of phones to theID
+                if not (addCount is 2 and my hasIDFailure()) then
+                    if theKind is "phone" then
+                        set end of phones to theID
+                    else
+                        set end of emails to theID
+                    end if
+                end if
                 set end of history to "add " & theID
-                if failures contains "sync" then my removePhone("A")
+                if failures contains "sync" then my removeEntry("A")
+                if failures contains "sync new" then my removeEntry("new1")
+                if failures contains "sync new email" then my removeEntry("new2")
+                if failures contains "sync other" then set end of phones to "C"
                 if failures contains "no reply" then error "AppleEvent timed out." number -1712
                 return theID
-            end addPhone
+            end addEntry
+
+            on hasIDFailure()
+                repeat with theFailure in {"ID error", "empty ID", "missing ID", "earlier ID", "repeated ID"}
+                    if failures contains (contents of theFailure) then return true
+                end repeat
+                return false
+            end hasIDFailure
+
+            on idOfEntry(theEntry)
+                if theEntry is "new2" then
+                    if failures contains "ID error" then error "Can't get id." number -1728
+                    if failures contains "empty ID" then return ""
+                    if failures contains "missing ID" then return missing value
+                    if failures contains "earlier ID" then return "A"
+                    if failures contains "repeated ID" then return "new1"
+                end if
+                return theEntry
+            end idOfEntry
 
             on deleteEntry(theKind, theID)
                 if failures contains "cleanup" then error "refused" number -10000
-                if phones does not contain theID then error "Can't get phone." number -1728
-                my removePhone(theID)
+                if my entryIDs(theKind) does not contain theID then error "Can't get " & theKind & "." number -1728
+                my removeEntry(theID)
                 set end of history to "delete " & theID
+                if failures contains "sync new after a removal" then my removeEntry("new1")
             end deleteEntry
 
-            on removePhone(theID)
+            on removeEntry(theID)
+                set phones to my listWithout(phones, theID)
+                set emails to my listWithout(emails, theID)
+            end removeEntry
+
+            on listWithout(theIDs, theID)
                 set kept to {}
-                repeat with entryID in phones
+                repeat with entryID in theIDs
                     if contents of entryID is not theID then set end of kept to contents of entryID
                 end repeat
-                set phones to kept
-            end removePhone
+                return kept
+            end listWithout
 
             on setFields(setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setBirthday, theDate)
-                if failures contains "late sync" then my removePhone("A")
+                if failures contains "late sync" then my removeEntry("A")
+                if failures contains "late sync new" then my removeEntry("new1")
             end setFields
 
             on saveChanges()
                 if failures contains "save" then error "AppleEvent timed out." number -1712
                 set end of history to "save"
+                if failures contains "sync new at save" then my removeEntry("new1")
             end saveChanges
         end script
 
-        on setUp(thePhones, theFailures)
+        on setUp(thePhones, theEmails, theFailures)
             set CardStore's phones to thePhones
+            set CardStore's emails to theEmails
             set CardStore's failures to theFailures
         end setUp
 
         on phonesOnCard()
             return CardStore's phones
         end phonesOnCard
+
+        on emailsOnCard()
+            return CardStore's emails
+        end emailsOnCard
 
         on storeHistory()
             return CardStore's history
@@ -339,16 +497,19 @@ final class ContactsTests: XCTestCase {
     private struct NotedSaveRun {
         let error: NSAppleScript.ExecutionError?
         let phones: [String]
+        let emails: [String]
         let history: [String]
         /// The kinds of entries whose IDs the script read.
         let reads: [String]
     }
 
-    /// Runs `saveCard` with a memory card store, to replace the card's phones with `newPhones`,
-    /// or to change only the given name when `newPhones` is `nil`.
+    /// Runs `saveCard` with a memory card store, to replace the card's phones with `newPhones`
+    /// and its email addresses with `newEmails`, or to change only the given name when both are `nil`.
     private func runNotedSave(
         phones: [String],
         newPhones: [String]?,
+        emails: [String] = [],
+        newEmails: [String]? = nil,
         failures: [String] = []
     ) throws -> NotedSaveRun {
         let source = Self.memoryCardStore + "\n" + NotedContactSave.saveCardSource
@@ -367,17 +528,23 @@ final class ContactsTests: XCTestCase {
             return (0 ..< list.numberOfItems).compactMap { list.atIndex($0 + 1)?.stringValue }
         }
 
-        XCTAssertNil(call(NSAppleScript.Subroutine("setUp", [.strings(phones), .strings(failures)])).1)
+        let setUp = NSAppleScript.Subroutine("setUp", [.strings(phones), .strings(emails), .strings(failures)])
+        XCTAssertNil(call(setUp).1)
         let contact = CNMutableContact()
         contact.givenName = "Avery"
         contact.phoneNumbers = (newPhones ?? []).map {
             CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: $0))
         }
-        let request = NotedContactSave.Request(contact, fields: newPhones == nil ? ["givenName"] : ["phoneNumbers"])
+        contact.emailAddresses = (newEmails ?? []).map { CNLabeledValue(label: CNLabelHome, value: $0 as NSString) }
+        var fields: Set<String> = []
+        if newPhones != nil { fields.insert("phoneNumbers") }
+        if newEmails != nil { fields.insert("emailAddresses") }
+        let request = NotedContactSave.Request(contact, fields: fields.isEmpty ? ["givenName"] : fields)
         let (_, error) = call(request.subroutine)
         return NotedSaveRun(
             error: error,
             phones: try strings("phonesOnCard"),
+            emails: try strings("emailsOnCard"),
             history: try strings("storeHistory"),
             reads: try strings("storeReads")
         )

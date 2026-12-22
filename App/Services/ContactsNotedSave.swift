@@ -121,9 +121,12 @@ enum NotedContactSave {
     /// `saveCard` adds the new entries before it removes any earlier one.
     /// It removes only the entries that were there when it started, by their IDs,
     /// and only from the lists that the update replaces.
-    /// When an entry can't be added, or one to remove is gone because the card changed during the update,
-    /// it takes back the entries it added, then reads the card.
+    /// Before it sets a property or removes an entry, each list must hold its earlier entries and the new ones,
+    /// and before each removal, the new ones must still be there.
+    /// When an entry can't be added, or the card changed during the update, it takes back the entries it added,
+    /// then reads the card.
     /// The card is ``ScriptError/unchanged`` only when it holds the entries it had at the start, and no others.
+    /// After the save, it reads the lists again and checks that they hold the new entries and no others.
     ///
     /// Each error says what the script left on the card, as ``ScriptError`` describes.
     /// An Apple event without a reply may still have made its change,
@@ -161,25 +164,28 @@ enum NotedContactSave {
                 if setPhones then
                     set k to k + 1
                     repeat with i from 1 to count of phoneValues
-                        set end of item k of newIDs to CardStore's addPhone(item i of phoneLabels, item i of phoneValues)
+                        set end of item k of newIDs to my addedID(CardStore's addPhone(item i of phoneLabels, item i of phoneValues), item k of oldIDs, item k of newIDs)
                     end repeat
                 end if
                 if setEmails then
                     set k to k + 1
                     repeat with i from 1 to count of emailValues
-                        set end of item k of newIDs to CardStore's addEmail(item i of emailLabels, item i of emailValues)
+                        set end of item k of newIDs to my addedID(CardStore's addEmail(item i of emailLabels, item i of emailValues), item k of oldIDs, item k of newIDs)
                     end repeat
                 end if
                 if setAddresses then
                     set k to k + 1
                     repeat with i from 1 to count of streets
-                        set end of item k of newIDs to CardStore's addAddress(item i of addressLabels, item i of streets, item i of cities, item i of states, item i of zips, item i of countries)
+                        set end of item k of newIDs to my addedID(CardStore's addAddress(item i of addressLabels, item i of streets, item i of cities, item i of states, item i of zips, item i of countries), item k of oldIDs, item k of newIDs)
                     end repeat
                 end if
-                -- An entry to replace that is gone means that the card changed during the update.
+                -- Each list must hold the entries it had and the new ones, and no others,
+                -- or the card changed during the update.
                 set currentIDs to my idsOfKinds(kinds)
                 repeat with k from 1 to count of kinds
                     if not my containsAll(item k of currentIDs, item k of oldIDs) then error "an entry to replace was removed from the card during the update" number 30002
+                    if not my containsAll(item k of currentIDs, item k of newIDs) then error "a new entry was removed from the card during the update" number 30002
+                    if not my containsAll((item k of oldIDs) & (item k of newIDs), item k of currentIDs) then error "another entry was added to the card during the update" number 30002
                 end repeat
             on error theMessage number theNumber
                 my takeBack(kinds, oldIDs, newIDs, theMessage, theNumber)
@@ -188,6 +194,8 @@ enum NotedContactSave {
                 CardStore's setFields(setFirst, firstValue, setLast, lastValue, setOrg, orgValue, setJob, jobValue, setBirthday, theDate)
                 repeat with k from 1 to count of kinds
                     repeat with theID in item k of oldIDs
+                        -- Never remove an earlier entry unless the ones that replace it are there.
+                        if not my containsAll(CardStore's entryIDs(item k of kinds), item k of newIDs) then error "a new entry is gone from the card, so iMCP stopped removing the earlier ones"
                         CardStore's deleteEntry(item k of kinds, contents of theID)
                     end repeat
                 end repeat
@@ -203,7 +211,29 @@ enum NotedContactSave {
             on error theMessage
                 error "Contacts didn't confirm that it saved the change: " & theMessage number 30003
             end try
+            try
+                set currentIDs to my idsOfKinds(kinds)
+            on error theMessage
+                error "the card couldn't be read after the change: " & theMessage number 30003
+            end try
+            repeat with k from 1 to count of kinds
+                if not (my containsAll(item k of currentIDs, item k of newIDs) and my containsAll(item k of newIDs, item k of currentIDs)) then error "the card doesn't hold the new entries, and only those, after the change" number 30003
+            end repeat
         end saveCard
+
+        -- The ID of an entry that was just added.
+        -- Without a usable ID, the entry can't be told from the others, so it can't be checked or taken back.
+        on addedID(theEntry, oldIDs, newIDs)
+            try
+                set theID to CardStore's idOfEntry(theEntry)
+            on error theMessage
+                error "Contacts added an entry but didn't give its ID: " & theMessage number 30003
+            end try
+            if theID is missing value or theID is "" or oldIDs contains theID or newIDs contains theID then
+                error "Contacts added an entry but didn't give it an ID of its own" number 30003
+            end if
+            return theID
+        end addedID
 
         -- Removes the entries that saveCard added, then raises an error that says what is on the card.
         on takeBack(kinds, oldIDs, newIDs, theMessage, theNumber)
@@ -238,7 +268,7 @@ enum NotedContactSave {
             end try
             -- After a conflict, every new entry has a known ID, so any other entry came from elsewhere.
             -- After a failed addition, it may be the entry that Contacts added without saying so.
-            if not isRead or hasNewEntries or (hasOtherEntries and theNumber is not 30002) then
+            if theNumber is 30003 or not isRead or hasNewEntries or (hasOtherEntries and theNumber is not 30002) then
                 error "a new entry may still be on the card: " & theMessage number 30003
             end if
             if theNumber is not 30002 then
@@ -284,21 +314,26 @@ enum NotedContactSave {
 
             on addPhone(theLabel, theValue)
                 tell application id "com.apple.AddressBook"
-                    return id of (make new phone at end of phones of thePerson with properties {label:theLabel, value:theValue})
+                    return (make new phone at end of phones of thePerson with properties {label:theLabel, value:theValue})
                 end tell
             end addPhone
 
             on addEmail(theLabel, theValue)
                 tell application id "com.apple.AddressBook"
-                    return id of (make new email at end of emails of thePerson with properties {label:theLabel, value:theValue})
+                    return (make new email at end of emails of thePerson with properties {label:theLabel, value:theValue})
                 end tell
             end addEmail
 
             on addAddress(theLabel, theStreet, theCity, theState, theZip, theCountry)
                 tell application id "com.apple.AddressBook"
-                    return id of (make new address at end of addresses of thePerson with properties {label:theLabel, street:theStreet, city:theCity, state:theState, zip:theZip, country:theCountry})
+                    return (make new address at end of addresses of thePerson with properties {label:theLabel, street:theStreet, city:theCity, state:theState, zip:theZip, country:theCountry})
                 end tell
             end addAddress
+
+            -- Apart from the handlers that add an entry, so that a failure here says that the entry was added.
+            on idOfEntry(theEntry)
+                tell application id "com.apple.AddressBook" to return id of theEntry
+            end idOfEntry
 
             -- Fails when the card has no entry with the ID.
             on deleteEntry(theKind, theID)
