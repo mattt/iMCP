@@ -81,10 +81,10 @@ final class ShortcutsService: Service {
         process.executableURL = URL(fileURLWithPath: shortcutsPath)
         process.arguments = ["list"]
 
-        let outputData: Data
-        let errorData: Data
+        let standardOutput: ProcessOutput
+        let standardError: ProcessOutput
         do {
-            (outputData, errorData) = try await process.runReadingOutput()
+            (standardOutput, standardError) = try await process.runReadingOutput()
         } catch {
             log.error("Failed to run shortcuts command: \(error.localizedDescription, privacy: .private)")
             throw NSError(
@@ -97,7 +97,7 @@ final class ShortcutsService: Service {
         }
 
         guard process.terminationStatus == 0 else {
-            let errorMessage = String(data: errorData, encoding: .utf8) ?? "Unknown error"
+            let errorMessage = standardError.message
             log.error(
                 "shortcuts list failed with status \(process.terminationStatus): \(errorMessage, privacy: .private)"
             )
@@ -108,7 +108,19 @@ final class ShortcutsService: Service {
             )
         }
 
-        guard let output = String(data: outputData, encoding: .utf8) else {
+        // Part of a list looks the same as a whole one, so don't return it.
+        guard standardOutput.isComplete else {
+            log.error("shortcuts list exited, but its output is incomplete")
+            throw NSError(
+                domain: "ShortcutsError",
+                code: 7,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "The list of shortcuts is incomplete, because its output was cut off"
+                ]
+            )
+        }
+
+        guard let output = String(data: standardOutput.data, encoding: .utf8) else {
             return .array([])
         }
 
@@ -153,30 +165,19 @@ final class ShortcutsService: Service {
         // Writing the input file is the last step before the launch; a call cancelled by then runs nothing.
         try Task.checkCancellation()
 
-        let errorData: Data
+        let standardError: ProcessOutput
         do {
-            errorData = try await withThrowingTaskGroup(of: Data.self) { group in
-                group.addTask {
-                    try await process.runReadingOutput().error
-                }
-
-                group.addTask {
-                    try await Task.sleep(for: self.executionTimeout)
-                    process.terminate()
-                    throw NSError(
-                        domain: "ShortcutsError",
-                        code: 6,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Shortcut '\(name)' timed out after 5 minutes"
-                        ]
-                    )
-                }
-
-                let errorData = try await group.next()
-                group.cancelAll()
-                return errorData ?? Data()
-            }
+            standardError = try await process.runReadingError(timeout: executionTimeout)
+        } catch is ProcessTimeoutError {
+            log.error("Shortcut '\(name, privacy: .private)' timed out")
+            throw NSError(
+                domain: "ShortcutsError",
+                code: 6,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Shortcut '\(name)' timed out after 5 minutes"
+                ]
+            )
         } catch {
             if process.isRunning {
                 process.terminate()
@@ -188,7 +189,7 @@ final class ShortcutsService: Service {
         }
 
         guard process.terminationStatus == 0 else {
-            let errorMessage = String(data: errorData, encoding: .utf8) ?? "Unknown error"
+            let errorMessage = standardError.message
             log.error(
                 "Shortcut '\(name, privacy: .private)' failed with status \(process.terminationStatus): \(errorMessage, privacy: .private)"
             )

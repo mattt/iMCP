@@ -1,47 +1,156 @@
+import Darwin
 import Foundation
 
+/// What a process wrote to one of its output streams.
+struct ProcessOutput: Sendable, Equatable {
+    var data = Data()
+    /// Whether `data` is everything that was written, up to the end of the stream.
+    var isComplete = true
+
+    /// The output as text, with a note when some of it is missing.
+    var message: String {
+        let text = String(decoding: data, as: UTF8.self)
+        return isComplete ? text : text + " [output incomplete]"
+    }
+}
+
+/// The process was still running when its time ran out.
+struct ProcessTimeoutError: Error {}
+
 extension Process {
+    /// How long to keep reading after the process exits.
+    ///
+    /// What the process itself wrote is already in the pipe by then.
+    /// The stream ends only when every child that inherited the pipe has closed it, which can take forever.
+    static let drainTime: DispatchTimeInterval = .seconds(1)
+
     /// Runs the process until it exits, and returns what it wrote to standard output and standard error.
     ///
     /// The output is read while the process runs.
     /// A pipe holds about 64 KB, and a process that fills one stops until someone reads it,
     /// so waiting for the exit first would never end.
-    func runReadingOutput() async throws -> (output: Data, error: Data) {
+    func runReadingOutput() async throws -> (output: ProcessOutput, error: ProcessOutput) {
         let outputPipe = Pipe()
         let errorPipe = Pipe()
         standardOutput = outputPipe
         standardError = errorPipe
 
-        async let output = outputPipe.fileHandleForReading.readToEndInBackground()
-        async let error = errorPipe.fileHandleForReading.readToEndInBackground()
-
+        let outputReader = PipeReader(outputPipe)
+        let errorReader = PipeReader(errorPipe)
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                terminationHandler = { _ in continuation.resume() }
-                do {
-                    try run()
-                } catch {
-                    terminationHandler = nil
-                    continuation.resume(throwing: error)
-                }
-            }
+            try await runUntilExit(timeout: nil)
         } catch {
-            // Nothing will write to the pipes, so close them to end the reads.
-            try? outputPipe.fileHandleForWriting.close()
-            try? errorPipe.fileHandleForWriting.close()
+            outputReader.cancel()
+            errorReader.cancel()
             throw error
         }
+
+        async let output = outputReader.output(within: Self.drainTime)
+        async let error = errorReader.output(within: Self.drainTime)
         return await (output, error)
+    }
+
+    /// Runs the process until it exits, discards its standard output, and returns what it wrote to standard error.
+    ///
+    /// The timeout covers only the process. It stops counting at the exit, before the last of the output is read.
+    ///
+    /// - Throws: `ProcessTimeoutError` if the process is still running after `timeout`, once it has been terminated.
+    func runReadingError(timeout: Duration) async throws -> ProcessOutput {
+        let errorPipe = Pipe()
+        standardOutput = FileHandle.nullDevice
+        standardError = errorPipe
+
+        let errorReader = PipeReader(errorPipe)
+        do {
+            try await runUntilExit(timeout: timeout)
+        } catch {
+            errorReader.cancel()
+            throw error
+        }
+        return await errorReader.output(within: Self.drainTime)
+    }
+
+    private func runUntilExit(timeout: Duration?) async throws {
+        let (exits, continuation) = AsyncStream.makeStream(of: Void.self)
+        terminationHandler = { _ in continuation.finish() }
+        try run()
+
+        // A task of its own, because a cancelled caller still waits for the process to exit.
+        let exit = Task { for await _ in exits {} }
+        guard let timeout else {
+            await exit.value
+            return
+        }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { await exit.value }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                // The process can exit just as the time runs out.
+                guard self.isRunning else { return }
+                self.terminate()
+                throw ProcessTimeoutError()
+            }
+            try await group.next()
+            group.cancelAll()
+        }
     }
 }
 
-extension FileHandle {
-    /// Reads to the end on a dispatch queue, because the read blocks its thread.
-    fileprivate func readToEndInBackground() async -> Data {
+/// Reads a pipe as data arrives, without holding a thread while it waits.
+///
+/// The mutable state is used only on `queue`.
+private final class PipeReader: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "me.mattt.iMCP.PipeReader", qos: .userInitiated)
+    private let source: any DispatchSourceRead
+    private var data = Data()
+    private var result: ProcessOutput?
+    private var waiter: CheckedContinuation<ProcessOutput, Never>?
+
+    init(_ pipe: Pipe) {
+        let handle = pipe.fileHandleForReading
+        source = DispatchSource.makeReadSource(fileDescriptor: handle.fileDescriptor, queue: queue)
+        source.setEventHandler { self.read(from: handle.fileDescriptor) }
+        source.setCancelHandler { try? handle.close() }
+        source.activate()
+    }
+
+    /// Returns the output at the end of the stream, or what has arrived when the time runs out.
+    func output(within time: DispatchTimeInterval) async -> ProcessOutput {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: (try? self.readToEnd()) ?? Data())
+            queue.async {
+                if let result = self.result {
+                    continuation.resume(returning: result)
+                    return
+                }
+                self.waiter = continuation
+                self.queue.asyncAfter(deadline: .now() + time) { self.finish(atEnd: false) }
             }
         }
+    }
+
+    func cancel() {
+        queue.async { self.finish(atEnd: false) }
+    }
+
+    private func read(from descriptor: Int32) {
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        let count = Darwin.read(descriptor, &buffer, buffer.count)
+        if count > 0 {
+            data.append(contentsOf: buffer[..<count])
+        } else if count == 0 {
+            finish(atEnd: true)
+        } else if errno != EINTR, errno != EAGAIN {
+            finish(atEnd: false)
+        }
+    }
+
+    private func finish(atEnd: Bool) {
+        guard result == nil else { return }
+        let output = ProcessOutput(data: data, isComplete: atEnd)
+        result = output
+        source.cancel()
+        waiter?.resume(returning: output)
+        waiter = nil
     }
 }
