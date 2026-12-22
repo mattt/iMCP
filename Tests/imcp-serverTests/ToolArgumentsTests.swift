@@ -400,6 +400,64 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testSchemasGiveTheLimitsThatTheToolsEnforce() throws {
+        let latitude = [-90.0, 90]
+        let longitude = [-180.0, 180]
+        let point = ["latitude": latitude, "longitude": longitude]
+        // `LocationService` uses the same schemas, but it can start location updates when it's created.
+        let services: [any Service] = [MapsService(), WeatherService()]
+        let tools = Dictionary(uniqueKeysWithValues: services.flatMap(\.tools).map { ($0.name, $0) })
+
+        for (name, object, limits) in [
+            ("maps_search", "region", point),
+            ("maps_directions", "originCoordinates", point),
+            ("maps_directions", "destinationCoordinates", point),
+            ("maps_explore", nil, point),
+            (
+                "maps_eta", nil,
+                [
+                    "originLatitude": latitude, "originLongitude": longitude,
+                    "destinationLatitude": latitude, "destinationLongitude": longitude,
+                ]
+            ),
+            (
+                "maps_generate", nil,
+                point.merging(["latitudeDelta": [0, 180], "longitudeDelta": [0, 360]]) { $1 }
+            ),
+            ("weather_current", nil, point),
+            ("weather_daily", nil, point),
+            ("weather_hourly", nil, point),
+            ("weather_minute", nil, point),
+        ] as [(String, String?, [String: [Double]])] {
+            let properties = try properties(of: XCTUnwrap(tools[name], name), in: object)
+            for (argument, range) in limits {
+                let schema = try XCTUnwrap(properties[argument], "\(name) \(argument)")
+                XCTAssertEqual(schema["minimum"] as? Double, range[0], "\(name) \(argument)")
+                XCTAssertEqual(schema["maximum"] as? Double, range[1], "\(name) \(argument)")
+            }
+        }
+
+        for (name, object) in [("maps_search", "region"), ("maps_explore", nil)] as [(String, String?)] {
+            let radius = try XCTUnwrap(properties(of: XCTUnwrap(tools[name]), in: object)["radius"])
+            XCTAssertEqual(radius["exclusiveMinimum"] as? Double, 0, name)
+            XCTAssertEqual(radius["maximum"] as? Double, 20_000_000, name)
+        }
+        let image = try properties(of: XCTUnwrap(tools["maps_generate"]))
+        XCTAssertEqual(image["width"]?["minimum"] as? Int, 1)
+        XCTAssertEqual(image["height"]?["minimum"] as? Int, 1)
+    }
+
+    /// The schemas of a tool's arguments, or of the properties of one of its object arguments.
+    private func properties(of tool: Tool, in object: String? = nil) throws -> [String: [String: Any]] {
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        var schema = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        if let object {
+            let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+            schema = try XCTUnwrap(properties[object] as? [String: Any])
+        }
+        return try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+    }
+
     private func assertInvalid<T>(
         _ message: String,
         _ context: String = "",

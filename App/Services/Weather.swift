@@ -28,8 +28,8 @@ final class WeatherService: Service {
                 "Get current weather for a location",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
                 ],
                 required: ["latitude", "longitude"],
                 additionalProperties: false
@@ -56,8 +56,8 @@ final class WeatherService: Service {
             description: "Get daily weather forecast for a location",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
                     "days": .integer(
                         description: "Number of forecast days (max 10)",
                         default: 7,
@@ -101,8 +101,8 @@ final class WeatherService: Service {
             description: "Get hourly weather forecast for a location",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
                     "hours": .integer(
                         description: "Number of hours to forecast",
                         default: 24,
@@ -148,8 +148,8 @@ final class WeatherService: Service {
             description: "Get minute-by-minute weather forecast for a location",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
                     "minutes": .integer(
                         description: "Number of minutes to forecast",
                         default: 60,

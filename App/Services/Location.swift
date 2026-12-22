@@ -290,8 +290,8 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
             description: "Convert geographic coordinates to an address",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
                 ],
                 required: ["latitude", "longitude"]
             ),

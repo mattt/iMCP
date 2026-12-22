@@ -1,5 +1,43 @@
 import CoreLocation
+import JSONSchema
 import MapKit
+
+/// The limits that the tools enforce, which their schemas also give.
+enum MapLimits {
+    static let latitude = -90.0 ... 90
+    static let longitude = -180.0 ... 180
+    static let latitudeDelta = 0.0 ... 180
+    static let longitudeDelta = 0.0 ... 360
+    /// The largest search radius in meters, about half of the way around the Earth.
+    static let radius = 20_000_000.0
+}
+
+extension JSONSchema {
+    static let latitude = degrees(in: MapLimits.latitude)
+    static let longitude = degrees(in: MapLimits.longitude)
+
+    static func degrees(in range: ClosedRange<Double>, description: String? = nil) -> JSONSchema {
+        .number(description: description, minimum: range.lowerBound, maximum: range.upperBound)
+    }
+
+    static func coordinates(description: String) -> JSONSchema {
+        .object(
+            description: description,
+            properties: ["latitude": latitude, "longitude": longitude],
+            required: ["latitude", "longitude"],
+            additionalProperties: false
+        )
+    }
+
+    static func searchRadius(default defaultRadius: Double) -> JSONSchema {
+        .number(
+            description: "Search radius in meters",
+            default: .double(defaultRadius),
+            maximum: MapLimits.radius,
+            exclusiveMinimum: 0
+        )
+    }
+}
 
 /// Reads the coordinates of a tool call, and the sizes that go with them.
 ///
@@ -7,9 +45,6 @@ import MapKit
 /// for a snapshot or a points-of-interest request that isn't on the map,
 /// so these methods check every value before MapKit sees it.
 extension [String: Value] {
-    /// The largest search radius in meters, about half of the way around the Earth.
-    static let maximumRadius = 20_000_000.0
-
     func requiredNumber(_ name: String, in range: ClosedRange<Double>) throws -> Double {
         guard let number = try number(name, in: range) else {
             throw ArgumentError.invalid("\(name) is required")
@@ -22,8 +57,8 @@ extension [String: Value] {
         longitude: String = "longitude"
     ) throws -> CLLocationCoordinate2D {
         CLLocationCoordinate2D(
-            latitude: try requiredNumber(latitude, in: -90 ... 90),
-            longitude: try requiredNumber(longitude, in: -180 ... 180)
+            latitude: try requiredNumber(latitude, in: MapLimits.latitude),
+            longitude: try requiredNumber(longitude, in: MapLimits.longitude)
         )
     }
 
@@ -53,8 +88,8 @@ extension [String: Value] {
         guard radius > 0, radius.isFinite else {
             throw ArgumentError.invalid("radius must be more than 0")
         }
-        guard radius <= Self.maximumRadius else {
-            throw ArgumentError.invalid("radius must be at most \(Self.maximumRadius.argumentText)")
+        guard radius <= MapLimits.radius else {
+            throw ArgumentError.invalid("radius must be at most \(MapLimits.radius.argumentText)")
         }
         return radius
     }
@@ -83,8 +118,8 @@ extension [String: Value] {
         MKCoordinateRegion(
             center: try coordinate(),
             span: MKCoordinateSpan(
-                latitudeDelta: try requiredNumber("latitudeDelta", in: 0 ... 180),
-                longitudeDelta: try requiredNumber("longitudeDelta", in: 0 ... 360)
+                latitudeDelta: try requiredNumber("latitudeDelta", in: MapLimits.latitudeDelta),
+                longitudeDelta: try requiredNumber("longitudeDelta", in: MapLimits.longitudeDelta)
             )
         )
     }

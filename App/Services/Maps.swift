@@ -48,12 +48,9 @@ final class MapsService: NSObject, Service {
                     "region": .object(
                         description: "Region to bias search results",
                         properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                            "radius": .number(
-                                description: "Search radius in meters",
-                                default: .double(defaultSearchRadius)
-                            ),
+                            "latitude": .latitude,
+                            "longitude": .longitude,
+                            "radius": .searchRadius(default: defaultSearchRadius),
                         ],
                         required: ["latitude", "longitude"],
                         additionalProperties: false
@@ -137,27 +134,11 @@ final class MapsService: NSObject, Service {
                     "originAddress": .string(
                         description: "Origin address"
                     ),
-                    "originCoordinates": .object(
-                        description: "Origin coordinates",
-                        properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                        ],
-                        required: ["latitude", "longitude"],
-                        additionalProperties: false
-                    ),
+                    "originCoordinates": .coordinates(description: "Origin coordinates"),
                     "destinationAddress": .string(
                         description: "Destination address"
                     ),
-                    "destinationCoordinates": .object(
-                        description: "Destination coordinates",
-                        properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                        ],
-                        required: ["latitude", "longitude"],
-                        additionalProperties: false
-                    ),
+                    "destinationCoordinates": .coordinates(description: "Destination coordinates"),
                     "transportType": .string(
                         description: "Transport type for the route",
                         default: "automobile",
@@ -270,12 +251,9 @@ final class MapsService: NSObject, Service {
                         description: "POI category",
                         enum: MKPointOfInterestCategory.allCases.map { .string($0.stringValue) }
                     ),
-                    "latitude": .number(),
-                    "longitude": .number(),
-                    "radius": .number(
-                        description: "Search radius in meters",
-                        default: .double(defaultSearchRadius)
-                    ),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
+                    "radius": .searchRadius(default: defaultSearchRadius),
                     "limit": .integer(
                         description: "Maximum results to return",
                         default: .int(defaultSearchLimit)
@@ -353,10 +331,10 @@ final class MapsService: NSObject, Service {
             description: "Calculate estimated travel time between two locations",
             inputSchema: .object(
                 properties: [
-                    "originLatitude": .number(),
-                    "originLongitude": .number(),
-                    "destinationLatitude": .number(),
-                    "destinationLongitude": .number(),
+                    "originLatitude": .latitude,
+                    "originLongitude": .longitude,
+                    "destinationLatitude": .latitude,
+                    "destinationLongitude": .longitude,
                     "transportType": .string(
                         description: "Transport type",
                         default: "automobile",
@@ -443,21 +421,25 @@ final class MapsService: NSObject, Service {
             description: "Generate a static map image for given coordinates and parameters",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
-                    "latitudeDelta": .number(
+                    "latitude": .latitude,
+                    "longitude": .longitude,
+                    "latitudeDelta": .degrees(
+                        in: MapLimits.latitudeDelta,
                         description: "Latitude degrees visible on map"
                     ),
-                    "longitudeDelta": .number(
+                    "longitudeDelta": .degrees(
+                        in: MapLimits.longitudeDelta,
                         description: "Longitude degrees visible on map"
                     ),
                     "width": .integer(
                         description: "Image width in pixels",
-                        default: .int(Int(defaultMapImageSize.width))
+                        default: .int(Int(defaultMapImageSize.width)),
+                        minimum: 1
                     ),
                     "height": .integer(
                         description: "Image height in pixels",
-                        default: .int(Int(defaultMapImageSize.height))
+                        default: .int(Int(defaultMapImageSize.height)),
+                        minimum: 1
                     ),
                     "mapType": .string(
                         description: "Map type",
