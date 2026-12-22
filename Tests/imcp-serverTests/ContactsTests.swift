@@ -239,6 +239,85 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(flags, [false, false, false, true, true, false, false, false])
     }
 
+    /// The card in the result is the one read after the save, not the one built before the script ran.
+    func testAnUpdateThroughContactsAppReturnsTheCardReadAfterTheSave() async throws {
+        let card = try await ContactsService.update(
+            in: SerialOperations(),
+            areWritesEnabled: { true },
+            saveWithStore: { _ in
+                let edited = CNMutableContact()
+                edited.givenName = "Avery"
+                edited.jobTitle = "Before the save"
+                return (ContactCard(edited), NotedContactSave.Request(edited, fields: ["givenName"]))
+            },
+            saveWithContactsApp: { request, _ in
+                try request.savedCard {
+                    let saved = CNMutableContact()
+                    saved.givenName = "Avery"
+                    saved.jobTitle = "After the save"
+                    return saved
+                }
+            }
+        )
+        let saved = try json(XCTUnwrap(card))
+        XCTAssertTrue(String(describing: saved).contains("After the save"), String(describing: saved))
+    }
+
+    func testASavedCardWithoutTheRequestedValuesIsAnUnknownOutcome() throws {
+        func contact(phones: [String], jobTitle: String = "Editor") -> CNMutableContact {
+            let contact = CNMutableContact()
+            contact.jobTitle = jobTitle
+            contact.phoneNumbers = phones.map {
+                CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: $0))
+            }
+            return contact
+        }
+        let requested = contact(phones: ["+1-202-555-0103", "+1-202-555-0104"])
+        let request = NotedContactSave.Request(requested, fields: ["jobTitle", "phoneNumbers"])
+
+        let lost = contact(phones: ["+1-202-555-0104"])
+        XCTAssertThrowsError(try request.savedCard { lost }) { error in
+            XCTAssertEqual((error as NSError).code, 5)
+            XCTAssertTrue(error.localizedDescription.contains("for phoneNumbers."), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("Read the card again"), error.localizedDescription)
+        }
+        let unsaved = contact(phones: ["+1-202-555-0103", "+1-202-555-0104"], jobTitle: "Writer")
+        XCTAssertThrowsError(try request.savedCard { unsaved }) { error in
+            XCTAssertTrue(error.localizedDescription.contains("for jobTitle."), error.localizedDescription)
+        }
+        XCTAssertThrowsError(try request.savedCard { throw CocoaError(.fileNoSuchFile) }) { error in
+            XCTAssertEqual((error as NSError).code, 5)
+        }
+    }
+
+    /// Contacts may write a value in another form, and the contact store adds the entries of linked cards.
+    func testASavedCardMayDifferInForm() throws {
+        let address = CNMutablePostalAddress()
+        address.street = "1 Main St\nApt 2"
+        address.city = "Montpelier"
+        let requested = CNMutableContact()
+        requested.phoneNumbers = [
+            CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: "+1-202-555-0103"))
+        ]
+        requested.postalAddresses = [CNLabeledValue(label: CNLabelHome, value: address)]
+        requested.birthday = DateComponents(month: 2, day: 3)
+        let request = NotedContactSave.Request(requested, fields: ["phoneNumbers", "postalAddresses", "birthday"])
+
+        let savedAddress = CNMutablePostalAddress()
+        savedAddress.street = "1 Main St\rApt 2"
+        savedAddress.city = "Montpelier"
+        savedAddress.isoCountryCode = "us"
+        let saved = CNMutableContact()
+        saved.givenName = "Avery"
+        saved.phoneNumbers = [
+            CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: "+1 (202) 555-0103")),
+            CNLabeledValue(label: CNLabelWork, value: CNPhoneNumber(stringValue: "+1-202-555-0199")),
+        ]
+        saved.postalAddresses = [CNLabeledValue(label: CNLabelHome, value: savedAddress)]
+        saved.birthday = DateComponents(year: 1604, month: 2, day: 3)
+        XCTAssertNotNil(try request.savedCard { saved })
+    }
+
     /// An update waits for the one before it, including the part that Contacts.app saves.
     func testUpdatesRunOneAtATime() async {
         let updates = SerialOperations()
@@ -594,6 +673,7 @@ final class ContactsTests: XCTestCase {
                     entered.continuation.yield()
                     for await _ in release.stream { break }
                     saved.withLock { $0.append("first") }
+                    return nil
                 }
             )
         }
@@ -620,6 +700,7 @@ final class ContactsTests: XCTestCase {
                 saveWithContactsApp: { request, checkWrites in
                     try await NotedContactSave.save(request, source: source, beforeSending: checkWrites)
                     saved.withLock { $0.append("second with Contacts.app") }
+                    return nil
                 }
             )
         }

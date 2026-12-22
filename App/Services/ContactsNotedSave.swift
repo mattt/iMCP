@@ -15,12 +15,15 @@ enum NotedContactSave {
     /// The properties to write, as the script's `saveCard` handler takes them.
     struct Request: Sendable {
         let subroutine: NSAppleScript.Subroutine
+        /// The values that the saved card must have, by property.
+        private let expected: [String: Set<String>]
 
         /// Takes from `contact` the properties named in `fields`.
         init(_ contact: CNContact, fields: Set<String>) {
             func labels<T>(_ values: [CNLabeledValue<T>]) -> NSAppleScript.Subroutine.Parameter {
                 .strings(values.map { $0.label ?? CNLabelOther })
             }
+            expected = Dictionary(uniqueKeysWithValues: fields.map { ($0, Self.values(of: $0, in: contact)) })
             let addresses = contact.postalAddresses
             let birthday = fields.contains("birthday") ? contact.birthday : nil
             subroutine = NSAppleScript.Subroutine(
@@ -46,6 +49,73 @@ enum NotedContactSave {
                     .string(String(birthday?.year ?? 1604)),
                 ]
             )
+        }
+
+        /// Reads the card after Contacts.app saved it, and checks that it has the requested values.
+        ///
+        /// A list may hold other entries too: the contact store adds those of linked cards.
+        /// The script checks that the card itself has no others.
+        ///
+        /// - Returns: The card that was read.
+        /// - Throws: An error that says the outcome is unknown
+        ///   when the card can't be read or lacks a requested value.
+        func savedCard(read: () throws -> CNContact) throws -> ContactCard? {
+            let contact: CNContact
+            do {
+                contact = try read()
+            } catch {
+                throw NotedContactSave.unknownOutcome(
+                    "the card couldn't be read after the save: \(error.localizedDescription)"
+                )
+            }
+            let missing = expected.filter { !$0.value.isSubset(of: Self.values(of: $0.key, in: contact)) }
+            guard missing.isEmpty else {
+                throw NotedContactSave.unknownOutcome(
+                    "the card doesn't have the requested values after the save for "
+                        + missing.keys.sorted().joined(separator: ", ")
+                )
+            }
+            return ContactCard(contact)
+        }
+
+        /// The values of a property, without the differences in form that Contacts may make:
+        /// spaces around text, line endings, the punctuation of a phone number,
+        /// a label's constant or its name, and 1604 for a birthday without a year.
+        private static func values(of field: String, in contact: CNContact) -> Set<String> {
+            func text(_ value: String) -> String {
+                value.components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+            }
+            func entries<T>(_ values: [CNLabeledValue<T>], _ value: (T) -> String) -> Set<String> {
+                Set(
+                    values.map {
+                        let label = CNLabeledValue<T>.localizedString(forLabel: $0.label ?? CNLabelOther)
+                        return "\(label.lowercased()): \(value($0.value))"
+                    }
+                )
+            }
+            switch field {
+            case "givenName": return [text(contact.givenName)]
+            case "familyName": return [text(contact.familyName)]
+            case "organizationName": return [text(contact.organizationName)]
+            case "jobTitle": return [text(contact.jobTitle)]
+            case "phoneNumbers":
+                return entries(contact.phoneNumbers) { number in
+                    number.stringValue.filter { $0.isLetter || $0.isNumber || "+*#,;".contains($0) }
+                }
+            case "emailAddresses":
+                return entries(contact.emailAddresses) { text($0 as String) }
+            case "postalAddresses":
+                return entries(contact.postalAddresses) {
+                    [$0.street, $0.city, $0.state, $0.postalCode, $0.country].map(text).joined(separator: " | ")
+                }
+            case "birthday":
+                guard let birthday = contact.birthday else { return [] }
+                return ["\(birthday.year ?? 1604)-\(birthday.month ?? 0)-\(birthday.day ?? 0)"]
+            default: return []
+            }
         }
     }
 
@@ -76,6 +146,10 @@ enum NotedContactSave {
         static let conflict = 30002
         /// Contacts may have made some or all of the change.
         static let unknown = 30003
+    }
+
+    private static func unknownOutcome(_ message: String) -> NSError {
+        error(for: .init(number: ScriptError.unknown, message: message))
     }
 
     /// The error for a script that failed.

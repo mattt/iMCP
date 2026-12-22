@@ -94,6 +94,30 @@ final class ContactsService: Service {
         }
     }
 
+    /// Reads a card to edit. Call it on the contact store's queue.
+    private func fetchContact(withIdentifier identifier: String) throws -> CNMutableContact {
+        // Preserve the stored identity and leave unfetched fields untouched.
+        let request = CNContactFetchRequest(keysToFetch: contactKeys)
+        request.predicate = CNContact.predicateForContacts(withIdentifiers: [identifier])
+        request.mutableObjects = true
+        request.unifyResults = true
+
+        var contact: CNMutableContact?
+        try contactStore.enumerateContacts(with: request) { fetchedContact, stop in
+            contact = fetchedContact as? CNMutableContact
+            stop.pointee = true
+        }
+
+        guard let contact else {
+            throw NSError(
+                domain: "ContactsService",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Contact not found with identifier: \(identifier)"]
+            )
+        }
+        return contact
+    }
+
     /// The filters of `contacts_search`, without a name or an email address that is blank.
     static func searchFilters(
         from arguments: [String: Value]
@@ -322,29 +346,7 @@ final class ContactsService: Service {
                 areWritesEnabled: { self.areWritesEnabled() },
                 saveWithStore: { checkWrites in
                     try await self.runContactStore { () -> (ContactCard?, NotedContactSave.Request?) in
-                        // Preserve the stored identity and leave unfetched fields untouched.
-                        let request = CNContactFetchRequest(keysToFetch: contactKeys)
-                        request.predicate = CNContact.predicateForContacts(withIdentifiers: [identifier])
-                        request.mutableObjects = true
-                        request.unifyResults = true
-
-                        var contact: CNMutableContact?
-                        try self.contactStore.enumerateContacts(with: request) { fetchedContact, stop in
-                            contact = fetchedContact as? CNMutableContact
-                            stop.pointee = true
-                        }
-
-                        guard let updatedContact = contact else {
-                            throw NSError(
-                                domain: "ContactsService",
-                                code: 2,
-                                userInfo: [
-                                    NSLocalizedDescriptionKey:
-                                        "Contact not found with identifier: \(identifier)"
-                                ]
-                            )
-                        }
-
+                        let updatedContact = try self.fetchContact(withIdentifier: identifier)
                         let edited = updatedContact.populate(from: arguments)
                         let noted = try Self.save(
                             updatedContact,
@@ -357,6 +359,9 @@ final class ContactsService: Service {
                 },
                 saveWithContactsApp: { request, checkWrites in
                     try await NotedContactSave.save(request, beforeSending: checkWrites)
+                    return try await self.runContactStore {
+                        try request.savedCard { try self.fetchContact(withIdentifier: identifier) }
+                    }
                 }
             )
         }
@@ -409,6 +414,7 @@ extension ContactsService {
     ///     after the given check. Returns the card, and the request for Contacts.app
     ///     when the store can't save a card with a note.
     ///   - saveWithContactsApp: Asks Contacts.app to save the card, after the given check.
+    ///     Returns the card as it is after the save.
     static func update(
         in updates: SerialOperations,
         areWritesEnabled: @escaping @Sendable () -> Bool,
@@ -418,7 +424,7 @@ extension ContactsService {
             ),
         saveWithContactsApp:
             @escaping @Sendable (NotedContactSave.Request, _ checkWrites: @escaping @Sendable () throws -> Void)
-            async throws -> Void
+            async throws -> ContactCard?
     ) async throws -> ContactCard? {
         let checkWrites: @Sendable () throws -> Void = {
             guard areWritesEnabled() else { throw WritesDisabledError(tool: "contacts_update") }
@@ -427,8 +433,8 @@ extension ContactsService {
         // so later updates use the latest contact.
         return try await updates.run {
             let (card, noted) = try await saveWithStore(checkWrites)
-            if let noted { try await saveWithContactsApp(noted, checkWrites) }
-            return card
+            guard let noted else { return card }
+            return try await saveWithContactsApp(noted, checkWrites)
         }
     }
 
