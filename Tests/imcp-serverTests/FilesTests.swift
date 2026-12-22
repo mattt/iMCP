@@ -736,10 +736,12 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(result, 0)
     }
 
-    private func setTags(_ path: String, _ names: [String], mode: FilesTags.Mode = .add) throws -> Value {
+    private func setTags(_ path: String, _ names: [String], color: Int = 0, mode: FilesTags.Mode = .add) throws
+        -> Value
+    {
         try FilesTags.set(
             try access.resolve(path),
-            requests: names.map { .init(name: $0, color: 0) },
+            requests: names.map { .init(name: $0, color: color) },
             mode: mode,
             catalog: [:],
             labels: []
@@ -781,6 +783,88 @@ final class FilesTests: XCTestCase {
             try await group.waitForAll()
         }
         XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")).count, 50)
+    }
+
+    private func label(of name: String) throws -> Int? {
+        // A new URL each time, because a URL keeps the values that it read.
+        try URL(fileURLWithPath: shared.appendingPathComponent(name).path)
+            .resourceValues(forKeys: [.labelNumberKey]).labelNumber
+    }
+
+    func testAFailedLabelIsReportedAndRepairedByARetry() async throws {
+        let savedWrite = FilesTags.writeAttribute
+        let savedCatalog = FilesTools.tagCatalog
+        defer {
+            FilesTags.writeAttribute = savedWrite
+            FilesTools.tagCatalog = savedCatalog
+        }
+        FilesTools.tagCatalog = { _ in [:] }
+        for name in ["a.txt", "b.txt"] { _ = try write("x", to: name) }
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let red: Value = [["name": "Work", "color": "red"]]
+        let single: [String: Value] = ["path": "Shared/a.txt", "tags": red]
+        let batch: [String: Value] = ["paths": ["Shared/a.txt", "Shared/b.txt"], "tags": red]
+        let failLabels: (String, Data?, Int32) -> Int32 = { name, data, descriptor in
+            name == FilesTags.finderInfoAttribute ? EIO : savedWrite(name, data, descriptor)
+        }
+
+        // The tags change and the label doesn't, and the result says so.
+        FilesTags.writeAttribute = failLabels
+        let partial = try await tool(single).objectValue
+        XCTAssertEqual(partial?["tags"], red)
+        XCTAssertEqual(partial?["changed"], true)
+        XCTAssertEqual(partial?["partial"], true)
+        XCTAssertNotNil(partial?["error"]?.stringValue)
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [.init(name: "Work", color: 6)])
+        XCTAssertEqual(try label(of: "a.txt"), 0)
+
+        // In a batch, an item whose tags changed is partial, and one that didn't change at all has failed.
+        let mixed = try await tool(batch).objectValue
+        XCTAssertEqual(mixed?["changed"], 1)
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.count, 1)
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.first?.objectValue?["path"], "Shared/b.txt")
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.first?.objectValue?["partial"], true)
+        XCTAssertEqual(mixed?["failed"]?.arrayValue?.count, 1)
+        XCTAssertEqual(mixed?["failed"]?.arrayValue?.first?.objectValue?["path"], "Shared/a.txt")
+        XCTAssertEqual(try label(of: "b.txt"), 0)
+
+        // A retry updates the labels although the tags match, and another one has nothing to do.
+        FilesTags.writeAttribute = savedWrite
+        let repaired = try await tool(batch).objectValue
+        XCTAssertEqual(repaired?["changed"], 2)
+        XCTAssertEqual(repaired?["failed"], [])
+        XCTAssertNil(repaired?["items"]?.arrayValue?.first?.objectValue?["partial"])
+        XCTAssertEqual(try label(of: "a.txt"), 6)
+        XCTAssertEqual(try label(of: "b.txt"), 6)
+        let unchanged = try await tool(batch).objectValue
+        XCTAssertEqual(unchanged?["changed"], 0)
+
+        // The same holds when the last tag is taken off.
+        let removal: [String: Value] = ["path": "Shared/a.txt", "tags": ["Work"], "mode": "remove"]
+        FilesTags.writeAttribute = failLabels
+        let removed = try await tool(removal).objectValue
+        XCTAssertEqual(removed?["partial"], true)
+        XCTAssertEqual(try label(of: "a.txt"), 6)
+        FilesTags.writeAttribute = savedWrite
+        _ = try await tool(removal)
+        XCTAssertEqual(try label(of: "a.txt"), 0)
+    }
+
+    /// If the tags can't be written, the label is left as it was.
+    func testAFailedTagWriteChangesNothing() throws {
+        let saved = FilesTags.writeAttribute
+        defer { FilesTags.writeAttribute = saved }
+        _ = try write("x", to: "a.txt")
+        var written: [String] = []
+        FilesTags.writeAttribute = { name, _, _ in
+            written.append(name)
+            return EIO
+        }
+        XCTAssertThrowsError(try setTags("Shared/a.txt", ["Work"], color: 6))
+        XCTAssertEqual(written, [FilesTags.tagsAttribute])
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [])
+        XCTAssertEqual(try label(of: "a.txt"), 0)
     }
 
     func testABatchStopsWhenChangesAreTurnedOff() async throws {
