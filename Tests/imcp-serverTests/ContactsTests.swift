@@ -361,11 +361,14 @@ final class ContactsTests: XCTestCase {
     }
 
     /// Update A waits, as for an Automation prompt, while update B waits behind it.
-    /// "Allow tools that make changes" goes off before B runs, so B saves nothing.
+    /// "Allow tools that make changes" goes off once B's turn comes, before its save with the store,
+    /// so B saves nothing.
     func testAQueuedStoreSaveChecksTheWriteSettingAgain() async throws {
         try await assertQueuedUpdateSavesNothing(throughContactsApp: false)
     }
 
+    /// The same, but the setting goes off while the store refuses B's card,
+    /// so only the check right before the script can stop the save.
     func testAQueuedContactsAppSaveChecksTheWriteSettingAgain() async throws {
         try await assertQueuedUpdateSavesNothing(throughContactsApp: true)
     }
@@ -670,9 +673,11 @@ final class ContactsTests: XCTestCase {
     private func assertQueuedUpdateSavesNothing(throughContactsApp: Bool) async throws {
         let updates = SerialOperations()
         let writes = OSAllocatedUnfairLock(initialState: true)
-        let saved = OSAllocatedUnfairLock(initialState: [String]())
+        let events = OSAllocatedUnfairLock(initialState: [String]())
         let entered = AsyncStream.makeStream(of: Void.self)
+        let asked = AsyncStream.makeStream(of: Void.self)
         let release = AsyncStream.makeStream(of: Void.self)
+        // Its `saveCard` succeeds, so a script that runs makes the second update succeed.
         let source = Self.memoryCardStore + "\n" + NotedContactSave.saveCardSource
 
         @Sendable func editedContact() -> CNMutableContact {
@@ -692,7 +697,7 @@ final class ContactsTests: XCTestCase {
                     try checkWrites()
                     entered.continuation.yield()
                     for await _ in release.stream { break }
-                    saved.withLock { $0.append("first") }
+                    events.withLock { $0.append("first saved") }
                     return nil
                 }
             )
@@ -700,33 +705,36 @@ final class ContactsTests: XCTestCase {
         for await _ in entered.stream { break }
 
         let second = Task {
-            try await ContactsService.update(
+            asked.continuation.yield()
+            return try await ContactsService.update(
                 in: updates,
                 areWritesEnabled: { writes.withLock { $0 } },
                 saveWithStore: { checkWrites in
+                    events.withLock { $0.append("second started") }
+                    if !throughContactsApp { writes.withLock { $0 = false } }
                     let noted = try ContactsService.save(
                         editedContact(),
                         edited: ["givenName"],
                         checkWrites: checkWrites,
                         execute: { _ in
+                            events.withLock { $0.append("second reached the store") }
                             if throughContactsApp {
+                                writes.withLock { $0 = false }
                                 throw NSError(domain: NSCocoaErrorDomain, code: 134092)
                             }
-                            saved.withLock { $0.append("second with the store") }
                         }
                     )
                     return (nil, noted)
                 },
                 saveWithContactsApp: { request, checkWrites in
+                    events.withLock { $0.append("second asked Contacts.app") }
                     try await NotedContactSave.save(request, source: source, beforeSending: checkWrites)
-                    saved.withLock { $0.append("second with Contacts.app") }
+                    events.withLock { $0.append("second ran the script") }
                     return nil
                 }
             )
         }
-        // Let the second update join the queue while writes are still on.
-        try await Task.sleep(for: .milliseconds(50))
-        writes.withLock { $0 = false }
+        for await _ in asked.stream { break }
         release.continuation.yield()
 
         _ = try await first.value
@@ -736,6 +744,10 @@ final class ContactsTests: XCTestCase {
         } catch let error as WritesDisabledError {
             XCTAssertEqual(error, WritesDisabledError(tool: "contacts_update"))
         }
-        XCTAssertEqual(saved.withLock { $0 }, ["first"])
+        XCTAssertEqual(
+            events.withLock { $0 },
+            ["first saved", "second started"]
+                + (throughContactsApp ? ["second reached the store", "second asked Contacts.app"] : [])
+        )
     }
 }
