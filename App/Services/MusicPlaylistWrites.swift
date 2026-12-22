@@ -129,6 +129,7 @@ extension MusicService {
                 trackIDs, from music_library_tracks or music_playlist_tracks, or both; trackIDs are added first. \
                 A track is added by its Apple Music catalog ID, \
                 so a song that only the library has, such as one from a CD, fails. \
+                A song is added once in each call, also when its ID is given twice. \
                 Returns one result for each ID, with status added, pending, failed, unconfirmed, or notSent. \
                 added means Music shows the song in the playlist, and playlistTrackID is its track there. \
                 pending means Apple Music took the song, but Music didn't show it within about 20 seconds. \
@@ -686,6 +687,12 @@ struct MusicPlaylistClient: Sendable {
                 songs[index].note =
                     "\(songs[index].note ?? "") The playlist already had this song, and Apple Music may not add a second copy."
             }
+        }
+        var seen: Set<String> = []
+        for index in songs.indices {
+            guard let id = songs[index].catalogID, !seen.insert(id).inserted else { continue }
+            let note = "The call has this song more than once, and a call adds a song only once."
+            songs[index].note = [songs[index].note, note].compactMap(\.self).joined(separator: " ")
         }
         var result = answer
         result.trackCount = trackCount

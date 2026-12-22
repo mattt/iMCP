@@ -183,6 +183,15 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertEqual(world.sentSongs, ["1"])
     }
 
+    func testARepeatedSongSaysThatItWasAddedOnce() async throws {
+        world.playlists = [playlist("00000000000000AA", "Mix")]
+        world.onPost = { $0.show("1", as: "00000000000000B1", in: "00000000000000AA") }
+        let answer = try await client().add(trackIDs: [], catalogIDs: ["1", "1"], to: "00000000000000AA")
+        XCTAssertEqual(world.sentSongs, ["1"])
+        XCTAssertNil(answer.songs[0].note)
+        XCTAssertNotNil(answer.songs[1].note)
+    }
+
     func testAPlaylistInTheCloudIsMatchedByGlobalIDThenNameThenDate() throws {
         let cloud = try JSONDecoder().decode(
             MusicCloudPage.self,
