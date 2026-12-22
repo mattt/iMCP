@@ -1,990 +1,724 @@
 import Foundation
 import MCP
+import MusicKit
 
-// Changing playlists, folders and the library, through Music's scripting interface and the Apple Music API.
+// The Music tools that create a playlist and add songs to one.
 //
-// This file holds the logic that needs no Music app, so that tests can cover it:
-// checking a request, the fixed script, and shaping what it returns.
-// `Music.swift` connects it to the Music service, and `MusicLibrary.swift` reads the library.
-//
-// Playlist membership and library membership are independent. Adding a song to a playlist or removing
-// it from one never adds it to or removes it from the library (Music's "Add & Delete Playlist Songs"
-// setting off). Only `music_library_add` changes the library.
+// Both send their changes to the Apple Music API,
+// so a change is in the cloud library at once and Music then brings it to this Mac.
+// They don't edit a playlist through Music's scripting interface,
+// because Music can lose such an edit on its way to iCloud.
 
-/// A request that the playlist tools refuse, and the reason.
-enum MusicPlaylistWriteError: LocalizedError, CustomStringConvertible, Equatable {
+/// The most songs that `music_playlist_add_tracks` takes in one call.
+private let maximumPlaylistAddSongs = 100
+
+/// The most characters that a playlist's name or description can have.
+private let maximumPlaylistTextLength = 255
+
+/// A call that the playlist tools refuse, or a change that they didn't send.
+enum MusicPlaylistError: LocalizedError, CustomStringConvertible, Equatable {
     case invalid(String)
-    case noSuchPlaylist(String)
-    case notEditable(String)
-    case automationDenied
-    case scriptFailed(String)
-    /// A failure whose text is already complete.
-    case failed(String)
-    /// The person turned off the Music service's write switch while the call was waiting.
-    case writesTurnedOff
-
-    var description: String { localizedDescription }
+    case refused(String)
+    /// The call was cancelled, or its permission was turned off, before it sent the change.
+    case notSent(String)
 
     var errorDescription: String? {
         switch self {
-        case .invalid(let message):
-            return "Invalid argument: \(message)"
-        case .noSuchPlaylist(let id):
-            return "No playlist or folder has ID \(id). Use music_playlists_list or music_folders_list to find IDs."
-        case .notEditable(let message):
-            return message
-        case .automationDenied:
-            return
-                "Not authorized to send Apple events to Music. Enable iMCP in System Settings > Privacy & Security > Automation."
-        case .scriptFailed(let message):
-            return "Music could not complete the request: \(message)"
-        case .failed(let message):
-            return message
-        case .writesTurnedOff:
-            return
-                "\"Allow tools that make changes\" was turned off in iMCP's Music settings, so this change wasn't made."
+        case .invalid(let message): return "Invalid argument: \(message)"
+        case .refused(let message): return message
+        case .notSent(let reason): return "Not sent, because \(reason)."
         }
     }
+
+    var description: String { errorDescription! }
 }
 
-/// Playlist and library changes follow the Music service's "Allow tools that make changes" switch, like playback control.
-enum MusicPlaylistWrites {
-    static let toolNames: Set<String> = [
-        "music_playlist_create", "music_playlist_add_tracks", "music_playlist_remove_tracks",
-        "music_playlist_replace_track", "music_playlist_update", "music_playlist_reorder",
-        "music_playlist_remove_duplicates", "music_playlist_move",
-        "music_folder_create",
-    ]
-
-    /// The most tracks or songs that one call changes.
-    static let maximumTracks = 500
-    static let maximumNameLength = 255
-    /// Music silently truncates descriptions set by AppleScript at 255 characters.
-    static let maximumDescriptionLength = 255
-
-    /// Checks the name of a playlist or folder.
-    static func validatedName(_ name: String) throws -> String {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw MusicPlaylistWriteError.invalid("name can't be empty") }
-        guard name.count <= maximumNameLength else {
-            throw MusicPlaylistWriteError.invalid("name can have at most \(maximumNameLength) characters")
-        }
-        guard !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            throw MusicPlaylistWriteError.invalid("name can't contain control characters or line breaks")
-        }
-        return name
+/// The result of adding one song with `music_playlist_add_tracks`.
+struct MusicPlaylistAddResult: Encodable, Equatable, Sendable {
+    enum Status: String, Encodable, Sendable {
+        /// Apple Music took the song, and Music shows it in the playlist.
+        case added
+        /// Apple Music took the song, in this call or an earlier one, but Music doesn't show it yet.
+        case pending
+        /// The song wasn't added; `error` says why.
+        case failed
+        /// The request failed in a way that doesn't tell whether Apple Music added the song.
+        case unconfirmed
+        /// The call stopped before it sent the song, so nothing was added.
+        case notSent
     }
 
-    /// Checks a playlist description. Line breaks are allowed; an empty one clears it.
-    static func validatedDescription(_ text: String) throws -> String {
-        guard text.count <= maximumDescriptionLength else {
-            throw MusicPlaylistWriteError.invalid("description can have at most \(maximumDescriptionLength) characters")
+    /// The track ID that the client gave, if it gave one.
+    var trackID: String?
+    var catalogID: String?
+    var title: String?
+    var artistName: String?
+    /// The ID of the track that Music shows in the playlist for this song.
+    var playlistTrackID: String?
+    var status = Status.failed
+    var error: String?
+    var note: String?
+
+    var isAwaited: Bool { status == .pending || status == .unconfirmed }
+}
+
+/// The answer of `music_playlist_add_tracks`.
+struct MusicPlaylistAddAnswer: Encodable {
+    let id: String
+    let name: String
+    var trackCount: Int
+    var songs: [MusicPlaylistAddResult]
+}
+
+extension MusicService {
+    @ToolBuilder var musicPlaylistWriteTools: [Tool] {
+        Tool(
+            name: "music_playlist_create",
+            description: """
+                Create an empty playlist at the top level of the user's Music library. \
+                It is made through Apple Music, so it is on the user's other devices too. \
+                The status is created when Music shows the playlist, and the result has its ID. \
+                It is pending when Music hasn't shown it after about 20 seconds; \
+                make the same call again in a minute to get the ID. \
+                For 10 minutes, a call with the same name returns the first playlist, with alreadyCreated, \
+                or pending while Music doesn't show it, and never makes a second one. \
+                Music allows several playlists with one name, so check music_playlists_list first. \
+                Needs an Apple Music subscription with Sync Library on. \
+                Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "name": .string(
+                        description: "The playlist's name",
+                        minLength: 1,
+                        maxLength: maximumPlaylistTextLength
+                    ),
+                    "description": .string(
+                        description: "The playlist's description",
+                        maxLength: maximumPlaylistTextLength
+                    ),
+                ],
+                required: ["name"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Create Playlist",
+                readOnlyHint: false,
+                destructiveHint: false,
+                openWorldHint: true
+            )
+        ) { arguments in
+            // `Service.call` refuses the call first; this keeps the tool safe where it is called directly.
+            guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "music_playlist_create") }
+            guard let name = try Self.playlistText(arguments["name"], name: "name"), !name.isEmpty else {
+                throw MusicPlaylistError.invalid("name is required")
+            }
+            let description = try Self.playlistText(arguments["description"], name: "description")
+            try await self.authorizeCatalogAccess()
+            try await self.requireLibraryAddAccount(for: "Changing playlists")
+            return try await self.playlistClient.create(name: name, description: description)
         }
-        guard
-            !text.unicodeScalars.contains(where: {
-                $0.properties.generalCategory == .control && $0 != "\n" && $0 != "\t"
-            })
-        else { throw MusicPlaylistWriteError.invalid("description can't contain control characters") }
+
+        Tool(
+            name: "music_playlist_add_tracks",
+            description: """
+                Add songs to the end of a playlist that the user filled themselves, through Apple Music. \
+                Give catalogIDs, from music_catalog_search results of type song, \
+                trackIDs, from music_library_tracks or music_playlist_tracks, or both; trackIDs are added first. \
+                A track is added by its Apple Music catalog ID, \
+                so a song that only the library has, such as one from a CD, fails. \
+                Returns one result for each ID, with status added, pending, failed, unconfirmed, or notSent. \
+                added means Music shows the song in the playlist, and playlistTrackID is its track there. \
+                pending means Apple Music took the song, but Music didn't show it within about 20 seconds. \
+                failed and notSent mean the song wasn't added; error says why. \
+                unconfirmed means the outcome is unknown, such as after a timeout. \
+                Check music_playlist_tracks before adding a pending or unconfirmed song again. \
+                For 10 minutes, or until iMCP quits, a song that Music doesn't show yet isn't sent to the same playlist again. \
+                Songs stay out of the library, unless Music is set to add playlist songs to it. \
+                Smart playlists, folders, shared playlists, and playlists that Music manages can't be changed. \
+                Needs an Apple Music subscription with Sync Library on. \
+                Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "id": .string(description: "The playlist's ID, from music_playlists_list"),
+                    "trackIDs": .array(
+                        description: "The IDs of tracks that Music has",
+                        items: .string(),
+                        maxItems: maximumPlaylistAddSongs
+                    ),
+                    "catalogIDs": .array(
+                        description:
+                            "The IDs of Apple Music catalog songs. trackIDs and catalogIDs can have at most \(maximumPlaylistAddSongs) IDs together",
+                        items: .string(),
+                        maxItems: maximumPlaylistAddSongs
+                    ),
+                ],
+                required: ["id"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Add Tracks to Playlist",
+                readOnlyHint: false,
+                destructiveHint: false,
+                openWorldHint: true
+            )
+        ) { arguments in
+            guard self.areWritesEnabled() else { throw WritesDisabledError(tool: "music_playlist_add_tracks") }
+            let id = try Self.playlistID(from: arguments["id"])
+            let (trackIDs, catalogIDs) = try Self.playlistAddIDs(from: arguments)
+            try await self.authorizeCatalogAccess()
+            try await self.requireLibraryAddAccount(for: "Changing playlists")
+            return try await self.playlistClient.add(trackIDs: trackIDs, catalogIDs: catalogIDs, to: id)
+        }
+    }
+
+    /// Reads the name or description of a new playlist, without the spaces around it.
+    static func playlistText(_ value: Value?, name: String) throws -> String? {
+        guard let value, !value.isNull else { return nil }
+        guard let text = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            throw MusicPlaylistError.invalid("\(name) must be a string")
+        }
+        guard text.count <= maximumPlaylistTextLength else {
+            throw MusicPlaylistError.invalid("\(name) can have at most \(maximumPlaylistTextLength) characters")
+        }
+        guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control && $0 != "\n" }),
+            name != "name" || !text.contains("\n")
+        else { throw MusicPlaylistError.invalid("\(name) can't contain control characters") }
         return text
     }
 
-    /// Checks one persistent ID, as Music and music_playlists_list give them.
-    static func validatedID(_ value: Value?, name: String) throws -> String {
-        guard let id = value?.stringValue?.uppercased(), id.count == 16, id.allSatisfy(\.isHexDigit) else {
-            throw MusicPlaylistWriteError.invalid("\(name) must be a 16-digit hexadecimal ID")
-        }
-        return id
-    }
-
-    /// Checks a list of track IDs: one to ``maximumTracks`` persistent IDs, in uppercase, without repeats.
-    static func validatedTrackIDs(from value: Value?, name: String = "trackIDs") throws -> [String] {
-        guard let value, !value.isNull else { throw MusicPlaylistWriteError.invalid("\(name) is required") }
-        guard let items = value.arrayValue else {
-            throw MusicPlaylistWriteError.invalid("\(name) must be an array of track IDs")
-        }
-        guard !items.isEmpty else { throw MusicPlaylistWriteError.invalid("\(name) can't be empty") }
-        var ids: [String] = []
-        for item in items {
-            guard let id = item.stringValue?.uppercased(), id.count == 16, id.allSatisfy(\.isHexDigit) else {
-                throw MusicPlaylistWriteError.invalid(
-                    "each track ID must be a 16-digit hexadecimal ID, as music_playlist_tracks lists them"
-                )
-            }
-            if !ids.contains(id) { ids.append(id) }
-        }
-        guard ids.count <= maximumTracks else {
-            throw MusicPlaylistWriteError.invalid("\(name) can have at most \(maximumTracks) different IDs")
-        }
-        return ids
-    }
-
-    /// Checks a list of Apple Music catalog song IDs, as music_catalog_search returns them:
-    /// up to ``maximumTracks`` IDs made of digits, without repeats. Absent or null is no IDs.
-    static func validatedCatalogIDs(from value: Value?) throws -> [String] {
-        let ids = try MusicLibraryQuery.catalogIDs(from: value)
-        var ordered: [String] = []
-        for item in value?.arrayValue ?? [] {
-            guard let id = item.stringValue?.trimmingCharacters(in: .whitespaces), ids.contains(id),
-                !ordered.contains(id)
-            else { continue }
-            ordered.append(id)
-        }
-        return ordered
-    }
-
-    static func isCatalogID(_ id: String) -> Bool { MusicLibraryQuery.isCatalogID(id) }
-
-    /// The track IDs and catalog IDs of one add: at least one of either, and no more than ``maximumTracks`` together.
-    static func validatedAddition(
-        trackIDs: Value?,
-        catalogIDs: Value?
-    ) throws -> (tracks: [String], catalog: [String]) {
-        var catalog = try validatedCatalogIDs(from: catalogIDs)
-        // A catalog ID is all digits and shorter than a persistent ID's 16 hexadecimal digits, so one
-        // given in trackIDs is still a catalog song: a client with an older tool list has no other place for it.
-        var libraryItems: [Value] = []
-        for item in trackIDs?.arrayValue ?? [] {
-            if let id = item.stringValue, id.count < 16, !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }) {
-                if !catalog.contains(id) { catalog.append(id) }
-            } else {
-                libraryItems.append(item)
+    /// Reads the `trackIDs` and `catalogIDs` arguments of `music_playlist_add_tracks`.
+    static func playlistAddIDs(from arguments: [String: Value]) throws -> (tracks: [String], catalog: [String]) {
+        func ids(_ name: String, _ hint: String, _ isValid: (String) -> Bool) throws -> [String] {
+            guard let value = arguments[name], !value.isNull else { return [] }
+            guard let items = value.arrayValue else { throw MusicPlaylistError.invalid("\(name) must be an array") }
+            return try items.map { item in
+                guard let id = item.stringValue?.uppercased(), isValid(id) else {
+                    throw MusicPlaylistError.invalid("each of \(name) must be \(hint)")
+                }
+                return id
             }
         }
-        let hasTracks = trackIDs.map { !$0.isNull && ($0.arrayValue == nil || !libraryItems.isEmpty) } ?? false
-        guard hasTracks || !catalog.isEmpty else {
-            throw MusicPlaylistWriteError.invalid("give trackIDs, catalogIDs, or both")
+        let tracks = try ids("trackIDs", "a 16-digit hexadecimal ID, as music_library_tracks gives it") {
+            $0.count == 16 && $0.allSatisfy(\.isHexDigit)
         }
-        let tracks =
-            hasTracks ? try validatedTrackIDs(from: trackIDs?.arrayValue == nil ? trackIDs : .array(libraryItems)) : []
-        guard tracks.count + catalog.count <= maximumTracks else {
-            throw MusicPlaylistWriteError.invalid(
-                "trackIDs and catalogIDs can have at most \(maximumTracks) IDs together"
+        let catalog = try ids(
+            "catalogIDs",
+            "a song's numeric ID, as music_catalog_search returns it for type song",
+            MusicLibraryQuery.isCatalogID
+        )
+        guard (1 ... maximumPlaylistAddSongs).contains(tracks.count + catalog.count) else {
+            throw MusicPlaylistError.invalid(
+                "give 1 to \(maximumPlaylistAddSongs) IDs in trackIDs and catalogIDs together"
             )
         }
         return (tracks, catalog)
     }
 
-    /// The AppleScript error numbers that the script uses.
-    static let noSuchPlaylistNumber = 1003
-    static let notEditableNumber = 1004
-}
-
-/// Working out a new track order. Positions are 1-based, as Music counts tracks.
-enum MusicPlaylistOrder {
-    /// The positions to copy, in their new order, to put a playlist's tracks in the order `wanted` lists them.
-    /// `wanted` must hold the same tracks as `current`, each as often.
-    static func positions(current: [String], wanted: [String]) throws -> [Int] {
-        guard current.count == wanted.count, current.sorted() == wanted.sorted() else {
-            throw MusicPlaylistWriteError.invalid(
-                "trackIDs must list every track of the playlist exactly as often as it appears (\(current.count) entries); read it with music_playlist_tracks"
-            )
-        }
-        var free: [String: [Int]] = [:]
-        for (index, id) in current.enumerated() { free[id, default: []].append(index + 1) }
-        return wanted.map { free[$0]!.removeFirst() }
-    }
-
-    enum SortKey: String, CaseIterable {
-        case name, artist, album, dateAdded, duration
-    }
-
-    /// The positions in sorted order. Ties keep their current order.
-    static func sorted(
-        current: [String],
-        by key: SortKey,
-        descending: Bool,
-        tracks: [String: MusicLibrarySnapshot.Track]
-    ) -> [Int] {
-        func compare(_ a: String, _ b: String) -> ComparisonResult {
-            let left = tracks[a]
-            let right = tracks[b]
-            switch key {
-            case .name: return (left?.name ?? "").localizedStandardCompare(right?.name ?? "")
-            case .artist: return (left?.artist ?? "").localizedStandardCompare(right?.artist ?? "")
-            case .album: return (left?.album ?? "").localizedStandardCompare(right?.album ?? "")
-            case .dateAdded:
-                let x = left?.dateAdded ?? .distantPast
-                let y = right?.dateAdded ?? .distantPast
-                return x == y ? .orderedSame : x < y ? .orderedAscending : .orderedDescending
-            case .duration:
-                let x = left?.duration ?? 0
-                let y = right?.duration ?? 0
-                return x == y ? .orderedSame : x < y ? .orderedAscending : .orderedDescending
-            }
-        }
-        return current.enumerated()
-            .sorted { first, second in
-                let result = compare(first.element, second.element)
-                if result == .orderedSame { return first.offset < second.offset }
-                return descending ? result == .orderedDescending : result == .orderedAscending
-            }
-            .map { $0.offset + 1 }
-    }
-
-    /// The positions of the later copies of each track: the same track ID, or with `sameCatalogSong`,
-    /// another track with the same catalog ID. The first copy stays.
-    static func duplicatePositions(
-        current: [String],
-        sameCatalogSong: Bool,
-        tracks: [String: MusicLibrarySnapshot.Track]
-    ) -> [Int] {
-        var seen = Set<String>()
-        var result: [Int] = []
-        for (index, id) in current.enumerated() {
-            let key = sameCatalogSong ? (tracks[id]?.catalogID.map { "c" + $0 } ?? id) : id
-            if seen.contains(key) { result.append(index + 1) } else { seen.insert(key) }
-        }
-        return result
-    }
-}
-
-/// The script, and the calls to its handlers.
-///
-/// The script is fixed text. Names, IDs and positions reach it as arguments of a handler,
-/// never as part of its source.
-enum MusicPlaylistScripts {
-    static let source = """
-        on findplaylist(playlistID)
-            tell application id "com.apple.Music"
-                set matchingPlaylists to (every playlist whose persistent ID is playlistID)
-                if (count of matchingPlaylists) is 0 then error "No playlist has that ID." number \(MusicPlaylistWrites.noSuchPlaylistNumber)
-                return item 1 of matchingPlaylists
-            end tell
-        end findplaylist
-
-        on requireplain(thePlaylist)
-            tell application id "com.apple.Music"
-                if (class of thePlaylist) is not user playlist then
-                    error "That playlist can't be changed through iMCP." number \(MusicPlaylistWrites.notEditableNumber)
-                end if
-                if smart of thePlaylist then
-                    error "That is a smart playlist, which Music fills by its rules. Only playlists that you filled yourself can be changed." number \(MusicPlaylistWrites.notEditableNumber)
-                end if
-                if (special kind of thePlaylist) is not none then
-                    error "That is a folder or a playlist that Music manages itself. Only playlists that you filled yourself can be changed." number \(MusicPlaylistWrites.notEditableNumber)
-                end if
-            end tell
-        end requireplain
-
-        on requirefolder(theFolder)
-            tell application id "com.apple.Music"
-                if (special kind of theFolder) is not folder then
-                    error "That ID is not a folder." number \(MusicPlaylistWrites.notEditableNumber)
-                end if
-            end tell
-        end requirefolder
-
-        on createplaylist(playlistName, playlistDescription, folderID)
-            tell application id "com.apple.Music"
-                set newPlaylist to make new user playlist with properties {name:playlistName}
-                if playlistDescription is not "" then set description of newPlaylist to playlistDescription
-                if folderID is not "" then
-                    set theFolder to my findplaylist(folderID)
-                    my requirefolder(theFolder)
-                    move newPlaylist to theFolder
-                end if
-                return {(persistent ID of newPlaylist) as text, (name of newPlaylist) as text}
-            end tell
-        end createplaylist
-
-        on addtracks(playlistID, trackIDs, sourceIDs)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                my requireplain(thePlaylist)
-                set countBefore to count of tracks of thePlaylist
-                set addedIDs to {}
-                set missingIDs to {}
-                set presentIDs to {}
-                repeat with i from 1 to (count of trackIDs)
-                    set theID to (item i of trackIDs) as text
-                    set sourceID to (item i of sourceIDs) as text
-                    if sourceID is "" then
-                        set matchingTracks to (every track of library playlist 1 whose persistent ID is theID)
-                    else
-                        set matchingTracks to (every track of (my findplaylist(sourceID)) whose persistent ID is theID)
-                    end if
-                    if (count of matchingTracks) is 0 then
-                        set end of missingIDs to theID
-                    else
-                        -- Music can drop a song that the playlist already has, without an error.
-                        set hadIt to (count of (every track of thePlaylist whose persistent ID is theID)) > 0
-                        set countNow to count of tracks of thePlaylist
-                        duplicate (item 1 of matchingTracks) to thePlaylist
-                        if hadIt and (count of tracks of thePlaylist) is countNow then
-                            set end of presentIDs to theID
-                        else
-                            set end of addedIDs to theID
-                        end if
-                    end if
-                end repeat
-                return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist, addedIDs, missingIDs, presentIDs}
-            end tell
-        end addtracks
-
-        on removetracks(playlistID, trackIDs)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                my requireplain(thePlaylist)
-                set countBefore to count of tracks of thePlaylist
-                set takenOutIDs to {}
-                set missingIDs to {}
-                repeat with oneID in trackIDs
-                    set theID to contents of oneID
-                    if (count of (every track of thePlaylist whose persistent ID is theID)) is 0 then
-                        set end of missingIDs to theID
-                    else
-                        delete (every track of thePlaylist whose persistent ID is theID)
-                        set end of takenOutIDs to theID
-                    end if
-                end repeat
-                return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist, takenOutIDs, missingIDs}
-            end tell
-        end removetracks
-
-        on trackids(playlistID)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (count of tracks of thePlaylist) is 0 then return {(name of thePlaylist) as text, {}}
-                return {(name of thePlaylist) as text, (persistent ID of every track of thePlaylist) as list}
-            end tell
-        end trackids
-
-        on tracktitles(playlistID)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (count of tracks of thePlaylist) is 0 then return {(name of thePlaylist) as text, {}}
-                return {(name of thePlaylist) as text, (name of every track of thePlaylist) as list}
-            end tell
-        end tracktitles
-
-        on samelist(someIDs, otherIDs)
-            if (count of someIDs) is not (count of otherIDs) then return false
-            repeat with i from 1 to count of someIDs
-                if ((item i of someIDs) as text) is not ((item i of otherIDs) as text) then return false
-            end repeat
-            return true
-        end samelist
-
-        on requireorder(thePlaylist, expectedIDs)
-            -- Positions are only good for the order they were read from: refuse if the playlist changed since.
-            tell application id "com.apple.Music"
-                set currentIDs to persistent ID of every track of thePlaylist
-            end tell
-            if not my samelist(currentIDs, expectedIDs) then error "The playlist changed since it was read, so nothing was changed. Read it again and retry." number \(MusicPlaylistWrites.notEditableNumber)
-        end requireorder
-
-        on copiedpositions(currentIDs, countBefore, copiedIDs)
-            -- The positions past countBefore that hold copies, highest first. Another track there was added by
-            -- someone else, on another device for one, and stays.
-            copy copiedIDs to remainingIDs
-            set foundPositions to {}
-            repeat with p from (count of currentIDs) to (countBefore + 1) by -1
-                set theID to (item p of currentIDs) as text
-                repeat with i from (count of remainingIDs) to 1 by -1
-                    if ((item i of remainingIDs) as text) is theID then
-                        set item i of remainingIDs to ""
-                        set end of foundPositions to p
-                        exit repeat
-                    end if
-                end repeat
-            end repeat
-            return foundPositions
-        end copiedpositions
-
-        on rebuild(playlistID, fromPosition, positions, expectedIDs)
-            -- Replaces the tracks from fromPosition to the end with copies of the tracks at positions, in order.
-            -- A position left out is dropped, as a replaced track is.
-            tell application id "com.apple.Music"
-                with timeout of 900 seconds
-                    set thePlaylist to my findplaylist(playlistID)
-                    my requireplain(thePlaylist)
-                    my requireorder(thePlaylist, expectedIDs)
-                    set countBefore to count of expectedIDs
-                    set firstPosition to fromPosition as integer
-                    set replacedCount to countBefore - firstPosition + 1
-                    if firstPosition < 1 or replacedCount < 1 or (count of positions) > replacedCount then error "The positions don't match the playlist." number \(MusicPlaylistWrites.notEditableNumber)
-                    set copiedIDs to {}
-                    repeat with onePosition in positions
-                        set p to (contents of onePosition) as integer
-                        if p < firstPosition or p > countBefore then error "A position is outside the playlist." number \(MusicPlaylistWrites.notEditableNumber)
-                        set end of copiedIDs to (item p of expectedIDs) as text
-                    end repeat
-                    -- Copies go to the end, so the first countBefore positions keep their tracks while copying.
-                    repeat with onePosition in positions
-                        duplicate track ((contents of onePosition) as integer) of thePlaylist to thePlaylist
-                    end repeat
-                    set currentIDs to persistent ID of every track of thePlaylist
-                    if not my samelist(currentIDs, expectedIDs & copiedIDs) then
-                        -- Take back only the copies made here, never a track that arrived meanwhile.
-                        repeat with onePosition in my copiedpositions(currentIDs, countBefore, copiedIDs)
-                            set p to contents of onePosition
-                            if ((persistent ID of track p of thePlaylist) as text) is ((item p of currentIDs) as text) then delete track p of thePlaylist
-                        end repeat
-                        error "The playlist changed while its tracks were being copied, or Music didn't copy every track. The copies were taken back and the original tracks left in place. Read it again and retry." number \(MusicPlaylistWrites.notEditableNumber)
-                    end if
-                    repeat replacedCount times
-                        delete track firstPosition of thePlaylist
-                    end repeat
-                    return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist}
-                end timeout
-            end tell
-        end rebuild
-
-        on deletepositions(playlistID, positions, expectedIDs)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                my requireplain(thePlaylist)
-                my requireorder(thePlaylist, expectedIDs)
-                set countBefore to count of tracks of thePlaylist
-                -- Positions arrive highest first, so each delete leaves the others in place.
-                repeat with onePosition in positions
-                    delete track ((contents of onePosition) as integer) of thePlaylist
-                end repeat
-                return {(name of thePlaylist) as text, countBefore, count of tracks of thePlaylist}
-            end tell
-        end deletepositions
-
-        on updateplaylist(playlistID, newName, newDescription, setDescription)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (special kind of thePlaylist) is not folder then my requireplain(thePlaylist)
-                if newName is not "" then set name of thePlaylist to newName
-                if setDescription then set description of thePlaylist to newDescription
-                set folderFlag to ((special kind of thePlaylist) is folder)
-                set theCount to 0
-                if not folderFlag then set theCount to count of tracks of thePlaylist
-                set theText to description of thePlaylist
-                if theText is missing value then set theText to ""
-                return {(name of thePlaylist) as text, theText as text, theCount}
-            end tell
-        end updateplaylist
-
-        -- Makes a change that iCloud gets and takes it back, so that it is the one lost if the connection died.
-        on wakecloud(playlistID)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (special kind of thePlaylist) is folder then
-                    set theName to (name of thePlaylist) as text
-                    set name of thePlaylist to theName & " "
-                    delay 2
-                    set name of thePlaylist to theName
-                else if (class of thePlaylist) is user playlist and (special kind of thePlaylist) is none and not (smart of thePlaylist) then
-                    set theText to description of thePlaylist
-                    if theText is missing value then set theText to ""
-                    set description of thePlaylist to theText & " "
-                    delay 2
-                    set description of thePlaylist to theText
-                end if
-            end tell
-        end wakecloud
-
-        on moveintofolder(playlistID, folderID)
-            tell application id "com.apple.Music"
-                set thePlaylist to my findplaylist(playlistID)
-                if (special kind of thePlaylist) is not folder then
-                    -- A playlist someone else made, added to the library, is a subscription playlist.
-                    if ((class of thePlaylist) is not user playlist and (class of thePlaylist) is not subscription playlist) or (special kind of thePlaylist) is not none then
-                        error "Music manages that playlist itself, so it can't be moved." number \(MusicPlaylistWrites.notEditableNumber)
-                    end if
-                end if
-                set theFolder to my findplaylist(folderID)
-                my requirefolder(theFolder)
-                move thePlaylist to theFolder
-                return {(persistent ID of thePlaylist) as text, (name of thePlaylist) as text, (persistent ID of parent of thePlaylist) as text}
-            end tell
-        end moveintofolder
-
-        """
-
-    static func createPlaylist(name: String, description: String = "", folderID: String = "")
-        -> NSAppleScript.Subroutine
-    {
-        .init("createplaylist", [.string(name), .string(description), .string(folderID)])
-    }
-
-    static func addTracks(playlistID: String, trackIDs: [String], sourceIDs: [String]? = nil)
-        -> NSAppleScript.Subroutine
-    {
-        .init(
-            "addtracks",
-            [.string(playlistID), .strings(trackIDs), .strings(sourceIDs ?? trackIDs.map { _ in "" })]
-        )
-    }
-
-    static func removeTracks(playlistID: String, trackIDs: [String]) -> NSAppleScript.Subroutine {
-        .init("removetracks", [.string(playlistID), .strings(trackIDs)])
-    }
-
-    static func trackTitles(playlistID: String) -> NSAppleScript.Subroutine {
-        .init("tracktitles", [.string(playlistID)])
-    }
-
-    static func trackIDs(playlistID: String) -> NSAppleScript.Subroutine {
-        .init("trackids", [.string(playlistID)])
-    }
-
-    /// Replaces the tracks from `fromPosition` on with copies of the tracks at `positions`, in that order.
-    /// `expected` is the playlist's track IDs in the order the positions were read from; the script refuses
-    /// to change a playlist that no longer has them.
-    static func rebuild(playlistID: String, fromPosition: Int, positions: [Int], expected: [String])
-        -> NSAppleScript.Subroutine
-    {
-        .init(
-            "rebuild",
-            [
-                .string(playlistID), .string(String(fromPosition)), .strings(positions.map(String.init)),
-                .strings(expected),
-            ]
-        )
-    }
-
-    static func deletePositions(playlistID: String, positions: [Int], expected: [String]) -> NSAppleScript.Subroutine {
-        .init(
-            "deletepositions",
-            [.string(playlistID), .strings(positions.sorted(by: >).map(String.init)), .strings(expected)]
-        )
-    }
-
-    /// An empty name keeps the name; `description` nil keeps the description.
-    static func update(playlistID: String, name: String, description: String?) -> NSAppleScript.Subroutine {
-        .init(
-            "updateplaylist",
-            [.string(playlistID), .string(name), .string(description ?? ""), .boolean(description != nil)]
-        )
-    }
-
-    static func moveIntoFolder(playlistID: String, folderID: String) -> NSAppleScript.Subroutine {
-        .init("moveintofolder", [.string(playlistID), .string(folderID)])
-    }
-
-    static func wakeCloud(playlistID: String) -> NSAppleScript.Subroutine {
-        .init("wakecloud", [.string(playlistID)])
-    }
-
-    /// Whether a call changes anything, rather than only read a playlist.
-    static func changesMusic(_ call: NSAppleScript.Subroutine) -> Bool {
-        !["trackids", "tracktitles"].contains(call.name)
-    }
-
-    /// The playlist or folder to wake iCloud with before a call that changes it, or nil for a call that changes
-    /// nothing, or that has no playlist to begin with.
-    static func wakeTarget(of call: NSAppleScript.Subroutine) -> String? {
-        let changes = [
-            "addtracks", "removetracks", "rebuild", "deletepositions", "updateplaylist", "moveintofolder",
-        ]
-        guard changes.contains(call.name), case .string(let id)? = call.parameters.first else { return nil }
-        return id
-    }
-
-}
-
-/// Adding Apple Music catalog songs to a playlist or the library: the songs of one call and how far each has got.
-///
-/// Catalog songs go into a playlist through the Apple Music API's playlist endpoint, by their exact
-/// catalog ID, which leaves the library alone. Music shows a new playlist entry some seconds later, so
-/// a call waits for its songs together, and a large call does that as a job that the caller checks on.
-enum MusicCatalogAdd {
-    /// The most catalog songs a call handles before it answers; a larger call becomes a job.
-    static let inlineLimit = 8
-    /// How long a call that answers itself waits for Music to show its songs.
-    static let inlineWait: Duration = .seconds(30)
-    /// How long a job keeps looking for songs Music hasn't shown yet.
-    static let jobWait: Duration = .seconds(600)
-
-    struct Song: Equatable, Sendable {
-        let catalogID: String
-        var title = ""
-        var artistName = ""
-        /// The track's persistent ID once Music shows it.
-        var trackID: String?
-        /// The playlist entry's catalog ID when Music shows an equivalent version in place of the one asked for.
-        var shownCatalogID: String?
-        /// The entry was given to the song by its place, not by its catalog ID, so it may be another song.
-        var isMatchedByPlace = false
-        var inLibraryBefore: Bool?
-        var inLibrary: Bool?
-        var addedToPlaylist = false
-        var addedToLibrary = false
-        var alreadyInLibrary = false
-        /// The playlist had the song, and Music didn't add a second copy.
-        var alreadyInPlaylist = false
-        var error: String?
-
-        /// Whether the song still has to appear in Music.
-        var isAwaited: Bool { trackID == nil && error == nil && !alreadyInLibrary && !alreadyInPlaylist }
-
-        func value(finished: Bool) -> Value {
-            var object: [String: Value] = ["catalogID": .string(catalogID)]
-            if !title.isEmpty { object["title"] = .string(title) }
-            if !artistName.isEmpty { object["artistName"] = .string(artistName) }
-            if let trackID { object["trackID"] = .string(trackID) }
-            if let shownCatalogID {
-                object["shownCatalogID"] = .string(shownCatalogID)
-                object["note"] = "Music shows this entry under another catalog ID, an equivalent version of the song."
-            }
-            if isMatchedByPlace { object["matchedByPlace"] = true }
-            if let inLibrary { object["inLibrary"] = .bool(inLibrary) }
-            if let before = inLibraryBefore, let after = inLibrary, before != after {
-                object["libraryChanged"] = true
-                object["note"] =
-                    "Music added this song to the library along with the playlist. Turn off \"Add & Delete Playlist Songs\" in Music's settings to keep playlist adds out of the library."
-            }
-            if let error {
-                object["error"] = .string(error)
-                object["status"] = "failed"
-            } else if alreadyInLibrary {
-                object["status"] = "alreadyInLibrary"
-            } else if alreadyInPlaylist {
-                object["status"] = "alreadyInPlaylist"
-                object["note"] = "The playlist already has this song, and Music didn't add a second copy."
-            } else if isAwaited {
-                object["status"] = "pending"
-                object["pending"] = true
-                if finished {
-                    object["note"] = "Apple Music took the song, but Music hasn't shown it yet. Read again later."
+    /// The client that uses MusicKit, the library on this Mac, and the person's settings.
+    private var playlistClient: MusicPlaylistClient {
+        MusicPlaylistClient(
+            library: { try await MusicLibraryIndex.read() },
+            request: { path, body in
+                guard let url = URL(string: "https://api.music.apple.com" + path) else { throw URLError(.badURL) }
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                if let body {
+                    request.httpMethod = "POST"
+                    request.httpBody = body
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 }
-            } else {
-                object["status"] = "added"
+                let response = try await MusicDataRequest(urlRequest: request).response()
+                guard 200 ..< 300 ~= response.urlResponse.statusCode else { throw URLError(.badServerResponse) }
+                return response.data
+            },
+            areWritesEnabled: { self.areWritesEnabled() },
+            creations: .shared,
+            additions: .shared
+        )
+    }
+}
+
+// MARK: - Apple Music
+
+/// A page of resources from the Apple Music API, with what the playlist tools read from them.
+struct MusicCloudPage: Decodable {
+    struct Resource: Decodable {
+        struct Attributes: Decodable {
+            struct PlayParameters: Decodable { var globalId: String? }
+
+            var name: String?
+            var dateAdded: String?
+            var canEdit: Bool?
+            var playParams: PlayParameters?
+        }
+
+        var id: String
+        var type: String
+        var attributes: Attributes?
+
+        var canEdit: Bool { attributes?.canEdit ?? false }
+    }
+
+    var data: [Resource]
+    var next: String?
+}
+
+extension MusicLibrarySnapshot {
+    /// Picks the Apple Music playlist that is `playlist`:
+    /// by the global ID, then by a name that only one has, then by the closest date added within ten minutes.
+    ///
+    /// Apple Music can list a shared copy that can't be edited beside the user's own,
+    /// so one that can be edited comes first.
+    func match(_ playlist: Playlist, in candidates: [MusicCloudPage.Resource]) -> MusicCloudPage.Resource? {
+        if let globalID = playlist.globalID {
+            let same = candidates.filter { $0.attributes?.playParams?.globalId == globalID }
+            if let found = same.first(where: \.canEdit) ?? same.first { return found }
+        }
+        var named = candidates.filter { $0.attributes?.name == playlist.name }
+        if named.contains(where: \.canEdit) { named = named.filter(\.canEdit) }
+        // Apple Music may not list every playlist yet, so the name settles it only when it is also unique here.
+        if named.count == 1, playlists.count(where: { $0.name == playlist.name && $0.kind != "folder" }) == 1 {
+            return named[0]
+        }
+        guard let added = playlist.dateAdded else { return nil }
+        return
+            named
+            .compactMap { candidate -> (MusicCloudPage.Resource, TimeInterval)? in
+                guard let string = candidate.attributes?.dateAdded,
+                    let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string)
+                else { return nil }
+                return (candidate, abs(date.timeIntervalSince(added)))
             }
-            return .object(object)
-        }
+            .filter { $0.1 < 600 }
+            .min { $0.1 < $1.1 }?.0
     }
+}
 
-    /// The song that a one-song add reports, and the job still adding it, if any. A job's answer leaves out songs
-    /// on their way, so one that says nothing about the song means it is pending. A track that was only matched by its
-    /// place isn't known to be the song, so it never takes the old track's place.
-    static func replacement(_ catalogID: String, in answer: Value) throws -> (song: [String: Value], jobID: String?) {
-        let object = answer.objectValue ?? [:]
-        let song = object["catalog"]?.arrayValue?.compactMap(\.objectValue)
-            .first { $0["catalogID"]?.stringValue == catalogID }
-        let jobID = object["jobID"]?.stringValue ?? song?["jobID"]?.stringValue
-        if let problem = song?["error"]?.stringValue ?? object["error"]?.stringValue {
-            throw MusicPlaylistWriteError.failed(problem)
-        }
-        if song?["status"] == "alreadyInPlaylist" {
-            throw MusicPlaylistWriteError.failed(
-                "The playlist already has that song, and Music didn't add a second copy. Nothing was replaced."
-            )
-        }
-        if song?["matchedByPlace"] == true {
-            let shown = song?["shownCatalogID"]?.stringValue.map { "catalog ID \($0)" } ?? "no catalog ID"
-            throw MusicPlaylistWriteError.failed(
-                "A new track reached the end of the playlist with \(shown), not \(catalogID), so it may be another song. The old track was left in place. Read the playlist to see both."
-            )
-        }
-        if let song { return (song, jobID) }
-        guard jobID != nil else {
-            throw MusicPlaylistWriteError.failed(
-                "Music didn't say whether the new song was added. Nothing was replaced."
-            )
-        }
-        return (["catalogID": .string(catalogID), "status": "pending", "pending": true], jobID)
-    }
+// MARK: - Changes
 
-    /// The new entries of a playlist, in order: what `after` holds beyond `before`.
-    static func newEntries(before: [String], after: [String]) -> [String] {
-        if after.count >= before.count, Array(after.prefix(before.count)) == before {
-            return Array(after.dropFirst(before.count))
-        }
-        var left: [String: Int] = [:]
-        for id in before { left[id, default: 0] += 1 }
-        return after.filter { id in
-            if let count = left[id], count > 0 {
-                left[id] = count - 1
-                return false
-            }
-            return true
-        }
-    }
-
-    /// Matches new playlist entries to the songs sent, by exact catalog ID. With `final`, entries left over
-    /// go to songs still unmatched in order, as Music can show an equivalent version under another ID.
-    static func assign(
-        _ songs: inout [Song],
-        entries: [String],
-        catalogID: (String) -> String?,
-        final: Bool
-    ) {
-        var unused = entries.filter { entry in !songs.contains { $0.trackID == entry } }
-        for index in songs.indices where songs[index].isAwaited {
-            if let found = unused.firstIndex(where: { catalogID($0) == songs[index].catalogID }) {
-                songs[index].trackID = unused.remove(at: found)
-                songs[index].addedToPlaylist = true
-            }
-        }
-        guard final else { return }
-        for index in songs.indices where songs[index].isAwaited && !unused.isEmpty {
-            let entry = unused.removeFirst()
-            songs[index].trackID = entry
-            songs[index].shownCatalogID = catalogID(entry)
-            songs[index].isMatchedByPlace = true
-            songs[index].addedToPlaylist = true
-        }
-    }
-
-    /// One job: a large call's songs, kept while the app runs.
-    struct Job: Sendable {
-        let id: String
-        /// The playlist, or nil for songs added to the library.
-        let playlistID: String?
-        var songs: [Song]
-        var isFinished = false
-        var failure: String?
-        var trackCount: Int?
+/// The playlists that `music_playlist_create` made, or may have made, in the last ten minutes.
+///
+/// Music can take minutes to show a playlist that Apple Music made,
+/// and a client that sees nothing new asks again.
+/// While a record exists, a call with its name never makes another playlist,
+/// also when iMCP was restarted in between.
+actor MusicPlaylistCreations {
+    struct Record: Codable, Equatable {
+        let name: String
         let startedAt: Date
-        var finishedAt: Date?
-        var timing: [String: Double] = [:]
+        /// The playlists that had this name before, so none of them is the new one.
+        let earlierIDs: Set<String>
+        /// The playlist's ID in Apple Music, once Apple Music confirmed it.
+        var cloudID: String?
+        /// The playlist's ID in Music, once Music showed it.
+        var id: String?
 
-        func value(now: Date = Date()) -> Value {
-            let done = songs.filter {
-                $0.addedToPlaylist || $0.addedToLibrary || $0.alreadyInLibrary || $0.alreadyInPlaylist
+        /// The new playlist, or `nil` while the library doesn't show one that can only be it.
+        func find(in library: MusicLibrarySnapshot) -> MusicLibrarySnapshot.Playlist? {
+            let new = library.playlists.filter {
+                $0.name == name && $0.kind == "user" && $0.parentID == nil && !earlierIDs.contains($0.id)
+                    // One from an earlier creation that Music shows only now is at least ten minutes older.
+                    && ($0.dateAdded ?? startedAt).timeIntervalSince(startedAt) > -lifetime / 2
             }
-            .count
-            let failed = songs.filter { $0.error != nil }.count
-            var object: [String: Value] = [
-                "jobID": .string(id),
-                "status": .string(isFinished ? "finished" : "running"),
-                "total": .int(songs.count),
-                "failed": .int(failed),
-                "pending": .int(songs.count - done - failed),
-                "secondsElapsed": .double(((finishedAt ?? now).timeIntervalSince(startedAt) * 10).rounded() / 10),
-                "timing": .object(timing.mapValues { .double(($0 * 10).rounded() / 10) }),
-                // Only the songs that need attention get a line: the failed ones, the ones that changed the
-                // library when they shouldn't have, and at the end the ones Music never showed.
-                "catalog": .array(
-                    songs.filter {
-                        $0.error != nil || $0.shownCatalogID != nil || $0.alreadyInPlaylist
-                            || ($0.inLibraryBefore != nil && $0.inLibrary != nil && $0.inLibraryBefore != $0.inLibrary
-                                && playlistID != nil)
-                            || (isFinished && $0.isAwaited)
-                    }
-                    .map { $0.value(finished: isFinished) }
-                ),
-            ]
-            if let playlistID {
-                object["id"] = .string(playlistID)
-                object["addedToPlaylist"] = .int(songs.filter(\.addedToPlaylist).count)
-                object["alreadyInPlaylist"] = .int(songs.filter(\.alreadyInPlaylist).count)
+            return new.count == 1 ? new[0] : nil
+        }
+    }
+
+    static let shared = MusicPlaylistCreations()
+    static let lifetime: TimeInterval = 600
+    private static let defaultsKey = "musicPlaylistCreations"
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private var records: [Record] {
+        get {
+            defaults.data(forKey: Self.defaultsKey)
+                .flatMap { try? JSONDecoder().decode([Record].self, from: $0) } ?? []
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.defaultsKey) }
+    }
+
+    func record(for name: String, now: Date = Date()) -> Record? {
+        records.first { $0.name == name && now.timeIntervalSince($0.startedAt) < Self.lifetime }
+    }
+
+    /// Records a creation, unless there is a recent one with its name.
+    func begin(_ record: Record) -> Bool {
+        guard self.record(for: record.name, now: record.startedAt) == nil else { return false }
+        records =
+            records.filter { record.startedAt.timeIntervalSince($0.startedAt) < Self.lifetime } + [record]
+        return true
+    }
+
+    func update(_ name: String, _ change: (inout Record) -> Void) {
+        guard let index = records.firstIndex(where: { $0.name == name }) else { return }
+        change(&records[index])
+    }
+
+    func forget(_ record: Record) {
+        records.removeAll { $0 == record }
+    }
+
+    func cloudID(of id: String) -> String? {
+        records.first { $0.id == id }?.cloudID
+    }
+}
+
+/// The songs that `music_playlist_add_tracks` sent in the last ten minutes.
+///
+/// Apple Music takes a song at once, but Music can show it minutes later,
+/// so a client that adds it again in the meantime would add it twice.
+actor MusicPlaylistAdditions {
+    private struct Key: Hashable {
+        let playlistID: String
+        let catalogID: String
+    }
+
+    private struct Entry {
+        /// How often the playlist had the song before.
+        let countBefore: Int
+        let sentAt: Date
+        var shownAt: Date?
+    }
+
+    static let shared = MusicPlaylistAdditions()
+    static let lifetime: TimeInterval = 600
+
+    private var entries: [Key: Entry] = [:]
+
+    /// Records the songs that a call is about to send, and returns the ones that are already on their way.
+    ///
+    /// This checks and records in one step, so that two calls at the same time can't both send a song.
+    /// `counts` says how often the playlist had each song in a library read that began at `readAt`.
+    func claim(
+        _ catalogIDs: [String],
+        playlistID: String,
+        counts: [String: Int],
+        readAt: Date,
+        now: Date = Date()
+    ) -> Set<String> {
+        entries = entries.filter { now.timeIntervalSince($0.value.sentAt) < Self.lifetime }
+        var onTheirWay: Set<String> = []
+        for catalogID in catalogIDs {
+            let key = Key(playlistID: playlistID, catalogID: catalogID)
+            let count = counts[catalogID] ?? 0
+            // A read that began before Music showed the song can't tell that it arrived.
+            if let entry = entries[key], count <= entry.countBefore, entry.shownAt.map({ $0 >= readAt }) ?? true {
+                onTheirWay.insert(catalogID)
             } else {
-                object["addedToLibrary"] = .int(songs.filter(\.addedToLibrary).count)
-                object["alreadyInLibrary"] = .int(songs.filter(\.alreadyInLibrary).count)
+                entries[key] = Entry(countBefore: count, sentAt: now)
             }
-            if let trackCount { object["trackCount"] = .int(trackCount) }
-            if let failure { object["error"] = .string(failure) }
-            if !isFinished {
-                object["note"] =
-                    "Still working. Call the same tool again with only jobID to see how far it is."
-            } else if songs.contains(where: \.isAwaited) {
-                object["note"] =
-                    "Apple Music took the pending songs, but Music hasn't shown them yet. Read again later."
-            }
-            return .object(object)
         }
+        return onTheirWay
     }
 
-    /// Catalog songs sent to a playlist that Music hasn't shown yet. Apple Music takes a song at once, but Music
-    /// can show it minutes later, so a caller who adds it again on seeing `pending` would end up with two copies.
-    struct InFlight: Equatable, Sendable {
-        struct Entry: Equatable, Sendable {
-            let jobID: String
-            /// How many entries of the song the playlist had when it was sent.
-            let countBefore: Int
-            let sentAt: Date
-        }
-
-        /// How long a sent song is expected to arrive; after that a repeat add sends it again.
-        static let lifetime: TimeInterval = 600
-        private var entries: [String: Entry] = [:]
-
-        private static func key(_ playlistID: String, _ catalogID: String) -> String { "\(playlistID)/\(catalogID)" }
-
-        /// The earlier send of a song that still hasn't arrived, given how many entries of it the playlist
-        /// has now. A send that has arrived or expired is forgotten.
-        mutating func pending(playlistID: String, catalogID: String, countNow: Int, now: Date = Date()) -> Entry? {
-            let key = Self.key(playlistID, catalogID)
-            guard let entry = entries[key] else { return nil }
-            if countNow > entry.countBefore || now.timeIntervalSince(entry.sentAt) > Self.lifetime {
-                entries[key] = nil
-                return nil
-            }
-            return entry
-        }
-
-        mutating func sent(playlistID: String, catalogID: String, countBefore: Int, jobID: String, now: Date = Date()) {
-            entries[Self.key(playlistID, catalogID)] = Entry(jobID: jobID, countBefore: countBefore, sentAt: now)
-        }
-
-        mutating func arrived(playlistID: String, catalogID: String) {
-            entries[Self.key(playlistID, catalogID)] = nil
-        }
-
-        /// How many songs sent to a playlist are still expected, leaving out sends past their lifetime.
-        func pendingCount(playlistID: String, now: Date = Date()) -> Int {
-            entries.filter { key, entry in
-                key.hasPrefix(playlistID + "/") && now.timeIntervalSince(entry.sentAt) <= Self.lifetime
-            }.count
-        }
-
-        /// The value a call reports for a song it didn't send again.
-        static func value(catalogID: String, entry: Entry) -> Value {
-            [
-                "catalogID": .string(catalogID), "status": "pending", "pending": true, "notSentAgain": true,
-                "jobID": .string(entry.jobID),
-                "note":
-                    "This song was sent to the playlist moments ago and Music hasn't shown it yet, so it wasn't sent again. It will arrive on its own; check with music_playlist_tracks.",
-            ]
-        }
+    func shown(_ catalogID: String, playlistID: String, at date: Date = Date()) {
+        entries[Key(playlistID: playlistID, catalogID: catalogID)]?.shownAt = date
     }
 
-    actor InFlightSongs {
-        static let shared = InFlightSongs()
-        private var ledger = InFlight()
+    /// Forgets songs that weren't sent after all.
+    func release(_ catalogIDs: [String], playlistID: String) {
+        for catalogID in catalogIDs { entries[Key(playlistID: playlistID, catalogID: catalogID)] = nil }
+    }
+}
 
-        /// Splits catalog IDs into those to send and the earlier sends still on their way.
-        func split(_ catalogIDs: [String], playlistID: String, counts: [String: Int]) -> (
-            send: [String], waiting: [(String, InFlight.Entry)]
-        ) {
-            var send: [String] = []
-            var waiting: [(String, InFlight.Entry)] = []
-            for catalogID in catalogIDs {
-                if let entry = ledger.pending(
-                    playlistID: playlistID,
-                    catalogID: catalogID,
-                    countNow: counts[catalogID] ?? 0
-                ) {
-                    waiting.append((catalogID, entry))
-                } else {
-                    send.append(catalogID)
+/// The work of the playlist tools, with the steps that reach the library, Apple Music, or the settings
+/// as closures, so that tests can run a whole call without them.
+struct MusicPlaylistClient: Sendable {
+    /// Reads the library on this Mac.
+    var library: @Sendable () async throws -> MusicLibrarySnapshot
+    /// Sends a request to the Apple Music API, a `POST` when it has a body, and returns the response's data.
+    var request: @Sendable (_ path: String, _ body: Data?) async throws -> Data
+    /// Whether Music's "Allow tools that make changes" setting is on.
+    var areWritesEnabled: @Sendable () -> Bool
+    var creations: MusicPlaylistCreations
+    var additions: MusicPlaylistAdditions
+    /// How long a call waits for Music to show a change.
+    var patience: Duration = .seconds(20)
+    var interval: Duration = .seconds(2)
+
+    /// Sends a request that changes something.
+    ///
+    /// URLSession sends a `GET` again when its idle connection turns out to be dead, but not a `POST`, so a `GET` goes first.
+    /// Nothing waits between the last check of the setting and the request itself.
+    @discardableResult
+    private func change(_ path: String, _ body: [String: Any]) async throws -> Data {
+        let body = try JSONSerialization.data(withJSONObject: body)
+        _ = try? await request("/v1/me/storefront", nil)
+        guard !Task.isCancelled else { throw MusicPlaylistError.notSent("the call was cancelled") }
+        guard areWritesEnabled() else {
+            throw MusicPlaylistError.notSent(
+                "\"Allow tools that make changes\" was turned off for Music during the call"
+            )
+        }
+        return try await request(path, body)
+    }
+
+    /// Whether a change that failed may still have reached Apple Music, and why it failed.
+    private static func failure(_ error: any Error) -> (status: MusicPlaylistAddResult.Status, reason: String) {
+        if case MusicPlaylistError.notSent = error { return (.notSent, error.localizedDescription) }
+        let isRefusal = MusicService.libraryAddOutcome(error: error).0 == .failed
+        let answer = (error as? MusicDataRequest.Error).map { "Apple Music answered HTTP \($0.status): \($0.title)." }
+        return (isRefusal ? .failed : .unconfirmed, answer ?? error.localizedDescription)
+    }
+
+    /// Reads the library until `isShown` says that it has the change, or until the call has waited long enough.
+    private func watchLibrary(until isShown: (MusicLibrarySnapshot) async -> Bool) async {
+        let deadline = ContinuousClock.now + patience
+        repeat {
+            if let snapshot = try? await library(), await isShown(snapshot) { return }
+            try? await Task.sleep(for: interval)
+        } while !Task.isCancelled && ContinuousClock.now < deadline
+    }
+
+    // MARK: Creating
+
+    func create(name: String, description: String?) async throws -> [String: Value] {
+        // A playlist that was deleted or renamed since doesn't count as already created.
+        if let earlier = await creations.record(for: name), let id = earlier.id,
+            try await !library().playlists.contains(where: { $0.id == id && $0.name == name })
+        {
+            await creations.forget(earlier)
+        }
+        let earlierIDs = try await library().playlists.filter { $0.name == name }.map(\.id)
+        let record = MusicPlaylistCreations.Record(name: name, startedAt: Date(), earlierIDs: Set(earlierIDs))
+        let isNew = await creations.begin(record)
+
+        var note = "Music hasn't shown the playlist yet. It arrives while Music is open."
+        if isNew {
+            var attributes = ["name": name]
+            if let description, !description.isEmpty { attributes["description"] = description }
+            do {
+                let data = try await change("/v1/me/library/playlists", ["attributes": attributes])
+                let cloudID = try? JSONDecoder().decode(MusicCloudPage.self, from: data).data.first?.id
+                await creations.update(name) { $0.cloudID = cloudID }
+            } catch {
+                let (status, reason) = Self.failure(error)
+                guard status == .unconfirmed else {
+                    await creations.forget(record)
+                    throw MusicPlaylistError.refused("\(reason) No playlist was created.")
                 }
+                // Apple Music may have made it, so the record stays and the library decides.
+                note = "Apple Music didn't confirm the new playlist (\(reason)), and Music doesn't show it yet."
             }
-            return (send, waiting)
         }
 
-        func sent(_ catalogIDs: [String], playlistID: String, counts: [String: Int], jobID: String) {
-            for catalogID in catalogIDs {
-                ledger.sent(
-                    playlistID: playlistID,
-                    catalogID: catalogID,
-                    countBefore: counts[catalogID] ?? 0,
-                    jobID: jobID
+        var shown: MusicLibrarySnapshot.Playlist?
+        await watchLibrary { library in
+            // The record is gone when the call that made it was refused.
+            guard let current = await creations.record(for: name) else { return true }
+            shown = current.find(in: library)
+            return shown != nil
+        }
+        guard let shown else {
+            guard await creations.record(for: name) != nil else {
+                throw MusicPlaylistError.refused(
+                    "Another call with this name couldn't create the playlist. No playlist was created."
                 )
             }
+            return [
+                "name": .string(name), "status": "pending",
+                "note": .string(
+                    "\(note) Make the same call again in a minute for its ID; that doesn't make a second playlist."
+                ),
+            ]
         }
-
-        func arrived(_ catalogIDs: [String], playlistID: String) {
-            for catalogID in catalogIDs { ledger.arrived(playlistID: playlistID, catalogID: catalogID) }
-        }
-
-        func pendingCount(playlistID: String) -> Int { ledger.pendingCount(playlistID: playlistID) }
-    }
-
-    /// When iMCP last changed each playlist's tracks by script. Catalog songs sent through Apple Music to a
-    /// playlist changed a moment ago wait until iCloud has the change, or until `settle` has passed (#84).
-    actor PlaylistEdits {
-        static let shared = PlaylistEdits()
-        /// How long after a script edit an Apple Music add can still race it. Edits that had several minutes
-        /// to sync survived on 2026-12-13; one a minute old did not.
-        static let settle: TimeInterval = 240
-        private var edits: [String: Date] = [:]
-
-        func edited(_ playlistID: String, at date: Date = Date()) { edits[playlistID] = date }
-
-        /// Forgets an edit that iCloud has.
-        func synced(_ playlistID: String) { edits[playlistID] = nil }
-
-        /// The time of an edit still inside the settle window, or nil.
-        func recentEdit(_ playlistID: String, now: Date = Date()) -> Date? {
-            guard let date = edits[playlistID] else { return nil }
-            guard now.timeIntervalSince(date) < Self.settle else {
-                edits[playlistID] = nil
-                return nil
-            }
-            return date
-        }
-    }
-
-    /// The jobs of this run of the app. A job is gone when iMCP quits; its songs stay where they were added.
-    actor Jobs {
-        static let shared = Jobs()
-        private var jobs: [String: Job] = [:]
-        private var order: [String] = []
-        private let limit = 50
-
-        func start(playlistID: String?, songs: [Song]) -> Job {
-            let job = Job(
-                id: String(UUID().uuidString.prefix(8)).lowercased(),
-                playlistID: playlistID,
-                songs: songs,
-                startedAt: Date()
-            )
-            jobs[job.id] = job
-            order.append(job.id)
-            while order.count > limit { jobs[order.removeFirst()] = nil }
-            return job
-        }
-
-        func update(_ id: String, _ change: (inout Job) -> Void) {
-            guard var job = jobs[id] else { return }
-            change(&job)
-            jobs[id] = job
-        }
-
-        func job(_ id: String) -> Job? { jobs[id.lowercased()] }
-    }
-}
-
-/// What a script returns, as values.
-enum MusicPlaylistResults {
-    /// The strings of a list a script returned, in order, keeping empty ones.
-    static func strings(ofList descriptor: NSAppleEventDescriptor) -> [String] {
-        guard descriptor.descriptorType == typeAEList, descriptor.numberOfItems > 0 else { return [] }
-        return (1 ... descriptor.numberOfItems).map { descriptor.atIndex($0)?.stringValue ?? "" }
-    }
-
-    private static func strings(of descriptor: NSAppleEventDescriptor) -> [String] {
-        guard descriptor.descriptorType == typeAEList, descriptor.numberOfItems > 0 else { return [] }
-        return (1 ... descriptor.numberOfItems).compactMap { descriptor.atIndex($0)?.stringValue }
-    }
-
-    /// The answer of `addtracks` and `removetracks`: the playlist's name,
-    /// its track counts before and after, the IDs that were changed, and the IDs that weren't found.
-    static func changed(
-        from descriptor: NSAppleEventDescriptor,
-        playlistID: String,
-        changedKey: String
-    ) throws -> Value {
-        guard descriptor.numberOfItems >= 5,
-            let name = descriptor.atIndex(1)?.stringValue,
-            let descriptorBefore = descriptor.atIndex(2),
-            let descriptorAfter = descriptor.atIndex(3),
-            let changed = descriptor.atIndex(4),
-            let missing = descriptor.atIndex(5)
-        else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
-        let after = Int(descriptorAfter.int32Value)
+        await creations.update(name) { $0.id = shown.id }
         return [
-            "id": .string(playlistID),
-            "name": .string(name),
-            "trackCountBefore": .int(Int(descriptorBefore.int32Value)),
-            "trackCountAfter": .int(after),
-            "trackCount": .int(after),
-            changedKey: .array(strings(of: changed).map(Value.string)),
-            "notFound": .array(strings(of: missing).map(Value.string)),
+            "id": .string(shown.id), "name": .string(name), "status": "created", "alreadyCreated": .bool(!isNew),
         ]
     }
 
-    /// The name and track counts that `rebuild` and `deletepositions` return.
-    static func counts(from descriptor: NSAppleEventDescriptor) throws -> (name: String, before: Int, after: Int) {
-        guard descriptor.numberOfItems >= 3, let name = descriptor.atIndex(1)?.stringValue,
-            let before = descriptor.atIndex(2), let after = descriptor.atIndex(3)
-        else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
-        return (name, Int(before.int32Value), Int(after.int32Value))
+    // MARK: Adding
+
+    func add(trackIDs: [String], catalogIDs: [String], to playlistID: String) async throws -> MusicPlaylistAddAnswer {
+        let readAt = Date()
+        let library = try await library()
+        guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
+            throw MusicPlaylistError.refused(
+                "No playlist has the ID \(playlistID). Use music_playlists_list to find IDs."
+            )
+        }
+        guard playlist.kind == "user" else {
+            throw MusicPlaylistError.refused(
+                "\"\(playlist.name)\" is a smart playlist, a folder, or a playlist that Music manages, so songs can't be added to it."
+            )
+        }
+
+        var songs = trackIDs.map { id in
+            let track = library.tracks[id]
+            var song = MusicPlaylistAddResult(trackID: id, catalogID: track?.catalogID)
+            song.title = track?.name
+            song.artistName = track?.artist
+            if track == nil {
+                song.error = "Music has no track with this ID."
+            } else if track?.catalogID == nil {
+                song.error =
+                    "Only the library has this song, not the Apple Music catalog, so iMCP can't add it. Add it in the Music app."
+            }
+            return song
+        }
+        songs += catalogIDs.map { MusicPlaylistAddResult(catalogID: $0) }
+        func set(_ ids: some Collection<String>, _ change: (inout MusicPlaylistAddResult) -> Void) {
+            for index in songs.indices where songs[index].catalogID.map(ids.contains) ?? false { change(&songs[index]) }
+        }
+        var answer: MusicPlaylistAddAnswer {
+            .init(id: playlistID, name: playlist.name, trackCount: playlist.trackIDs.count, songs: songs)
+        }
+
+        var wanted: [String] = []
+        for case let id? in songs.map(\.catalogID) where !wanted.contains(id) { wanted.append(id) }
+        guard !wanted.isEmpty else { return answer }
+        let cloudID = try await cloudID(of: playlist, in: library)
+        let catalog = try await catalogSongs(wanted)
+        set(wanted) { song in
+            guard let entry = song.catalogID.flatMap({ catalog[$0] }) else {
+                song.error =
+                    "The Apple Music catalog for this account's country or region has no song with the ID \(song.catalogID ?? "")."
+                return
+            }
+            song.title = entry.title
+            song.artistName = entry.artistName
+        }
+        wanted.removeAll { catalog[$0] == nil }
+
+        func counts(_ library: MusicLibrarySnapshot, _ trackIDs: [String]) -> [String: Int] {
+            Dictionary(trackIDs.compactMap { library.tracks[$0]?.catalogID }.map { ($0, 1) }, uniquingKeysWith: +)
+        }
+        let before = counts(library, playlist.trackIDs)
+        let onTheirWay = await additions.claim(wanted, playlistID: playlistID, counts: before, readAt: readAt)
+        set(onTheirWay) {
+            $0.status = .pending
+            $0.note =
+                "This song was sent to the playlist in the last ten minutes, and Music hasn't shown it yet, so it wasn't sent again."
+        }
+        await send(wanted.filter { !onTheirWay.contains($0) }, to: playlistID, cloudID: cloudID, set)
+
+        var trackCount = playlist.trackIDs.count
+        if songs.contains(where: \.isAwaited) {
+            await watchLibrary { library in
+                guard let now = library.playlists.first(where: { $0.id == playlistID }) else { return false }
+                trackCount = now.trackIDs.count
+                let after = counts(library, now.trackIDs)
+                for index in songs.indices where songs[index].isAwaited {
+                    guard let id = songs[index].catalogID, after[id, default: 0] > before[id, default: 0] else {
+                        continue
+                    }
+                    songs[index].status = .added
+                    songs[index].playlistTrackID = now.trackIDs.last { library.tracks[$0]?.catalogID == id }
+                    songs[index].error = nil
+                    songs[index].note = nil
+                    await additions.shown(id, playlistID: playlistID)
+                }
+                return !songs.contains(where: \.isAwaited)
+            }
+        }
+        for index in songs.indices where songs[index].status == .pending {
+            if let id = songs[index].catalogID, before[id] != nil {
+                songs[index].note =
+                    "\(songs[index].note ?? "") The playlist already had this song, and Apple Music may not add a second copy."
+            }
+        }
+        var result = answer
+        result.trackCount = trackCount
+        return result
     }
 
-    /// The name and track IDs that `trackids` returns.
-    static func trackIDs(from descriptor: NSAppleEventDescriptor) throws -> (name: String, ids: [String]) {
-        guard descriptor.numberOfItems >= 2, let name = descriptor.atIndex(1)?.stringValue,
-            let list = descriptor.atIndex(2)
-        else { throw MusicPlaylistWriteError.scriptFailed("Music returned an unexpected answer") }
-        return (name, strings(ofList: list))
+    /// Sends songs in requests of up to 25, and sets each song's status by what happened to its own request.
+    /// After a request that fails, the songs that are left aren't sent.
+    private func send(
+        _ catalogIDs: [String],
+        to playlistID: String,
+        cloudID: String,
+        _ set: ([String], (inout MusicPlaylistAddResult) -> Void) -> Void
+    ) async {
+        for start in stride(from: 0, to: catalogIDs.count, by: 25) {
+            let batch = Array(catalogIDs[start...].prefix(25))
+            do {
+                try await change(
+                    "/v1/me/library/playlists/\(cloudID)/tracks",
+                    ["data": batch.map { ["id": $0, "type": "songs"] }]
+                )
+                set(batch) {
+                    $0.status = .pending
+                    $0.note =
+                        "Apple Music took the song, but Music hasn't shown it yet. It arrives while Music is open."
+                }
+            } catch {
+                let (status, reason) = Self.failure(error)
+                let rest = Array(catalogIDs[start...].dropFirst(25))
+                set(batch) {
+                    $0.status = status
+                    $0.error = reason
+                }
+                set(rest) {
+                    $0.status = .notSent
+                    $0.error = "Not sent, because an earlier request in this call stopped: \(reason)"
+                }
+                await additions.release((status == .unconfirmed ? [] : batch) + rest, playlistID: playlistID)
+                return
+            }
+        }
+    }
+
+    /// The titles and artists of the songs that the catalog has, by catalog ID.
+    private func catalogSongs(_ ids: [String]) async throws -> [String: MusicService.CatalogLookupEntry] {
+        let storefront = try JSONDecoder().decode(MusicCloudPage.self, from: await request("/v1/me/storefront", nil))
+        guard let country = storefront.data.first?.id else {
+            throw MusicPlaylistError.refused("Apple Music didn't say which country or region this account is in.")
+        }
+        let path = "/v1/catalog/\(country)/songs?ids=\(ids.joined(separator: ","))"
+        return try MusicService.catalogLookupEntries(from: await request(path, nil))
+    }
+
+    /// The playlist's ID in Apple Music.
+    private func cloudID(
+        of playlist: MusicLibrarySnapshot.Playlist,
+        in library: MusicLibrarySnapshot
+    ) async throws -> String {
+        if let id = await creations.cloudID(of: playlist.id) { return id }
+        guard let found = library.match(playlist, in: try await cloudPlaylists()) else {
+            throw MusicPlaylistError.refused(
+                "Apple Music doesn't list the playlist \"\(playlist.name)\" yet, so songs can't be added to it. Check that Sync Library is on, then try again in a minute."
+            )
+        }
+        guard found.canEdit else {
+            throw MusicPlaylistError.refused(
+                "Apple Music doesn't let iMCP add songs to \"\(playlist.name)\", because it is shared or someone else made it. Add them in the Music app."
+            )
+        }
+        return found.id
+    }
+
+    /// Every playlist in the cloud library.
+    ///
+    /// The list of playlists has only the ones at the top level, so this reads what is in each folder too.
+    private func cloudPlaylists() async throws -> [MusicCloudPage.Resource] {
+        func pages(from start: String) async throws -> [MusicCloudPage.Resource] {
+            var resources: [MusicCloudPage.Resource] = []
+            var path: String? = start
+            while let current = path {
+                let page = try JSONDecoder().decode(MusicCloudPage.self, from: await request(current, nil))
+                resources += page.data
+                path = page.next
+            }
+            return resources
+        }
+        var playlists = try await pages(from: "/v1/me/library/playlists?limit=100")
+        var folders = ["p.playlistsroot"]
+        var visited: Set<String> = []
+        while let folder = folders.popLast() {
+            guard visited.insert(folder).inserted,
+                let children = try? await pages(from: "/v1/me/library/playlist-folders/\(folder)/children?limit=100")
+            else { continue }
+            folders += children.filter { $0.type == "library-playlist-folders" }.map(\.id)
+            playlists += children.filter { child in !playlists.contains { $0.id == child.id } }
+        }
+        return playlists.filter { $0.type == "library-playlists" }
     }
 }

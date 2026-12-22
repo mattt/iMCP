@@ -74,7 +74,7 @@ final class ServiceWritesTests: XCTestCase {
     func testShippedServicesClassifyTheirWriteTools() {
         XCTAssertEqual(
             MusicService.shared.writeToolNames,
-            MusicPlaylistWrites.toolNames.union(["music_control", "music_library_add"])
+            ["music_control", "music_library_add", "music_playlist_create", "music_playlist_add_tracks"]
         )
         XCTAssertEqual(MailService.shared.writeToolNames, ["mail_compose"])
     }

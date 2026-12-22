@@ -42,7 +42,6 @@
 		B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13300000000000000000011 /* ../../App/Services/Music.swift */; };
 		B13A00000000000000000011 /* MusicPlaylistWritesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000010 /* MusicPlaylistWritesTests.swift */; };
 		B13A00000000000000000021 /* ../../App/Services/MusicPlaylistWrites.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000020 /* ../../App/Services/MusicPlaylistWrites.swift */; };
-		B13A00000000000000000061 /* ../../App/Services/MusicLibraryTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000060 /* ../../App/Services/MusicLibraryTools.swift */; };
 		B13A00000000000000000051 /* MusicLibraryReadsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000050 /* MusicLibraryReadsTests.swift */; };
 		B13A00000000000000000031 /* ../../App/Services/MusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */; };
 		B13A00000000000000000041 /* ../../App/Services/MusicLibraryReads.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */; };
@@ -217,7 +216,6 @@
 		B13300000000000000000011 /* ../../App/Services/Music.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Music.swift; sourceTree = "<group>"; };
 		B13A00000000000000000010 /* MusicPlaylistWritesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlaylistWritesTests.swift; sourceTree = "<group>"; };
 		B13A00000000000000000020 /* ../../App/Services/MusicPlaylistWrites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicPlaylistWrites.swift; sourceTree = "<group>"; };
-		B13A00000000000000000060 /* ../../App/Services/MusicLibraryTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicLibraryTools.swift; sourceTree = "<group>"; };
 		B13A00000000000000000050 /* MusicLibraryReadsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibraryReadsTests.swift; sourceTree = "<group>"; };
 		B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicLibrary.swift; sourceTree = "<group>"; };
 		B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MusicLibraryReads.swift; sourceTree = "<group>"; };
@@ -468,7 +466,6 @@
 				B13300000000000000000011 /* ../../App/Services/Music.swift */,
 				B13A00000000000000000010 /* MusicPlaylistWritesTests.swift */,
 				B13A00000000000000000020 /* ../../App/Services/MusicPlaylistWrites.swift */,
-				B13A00000000000000000060 /* ../../App/Services/MusicLibraryTools.swift */,
 				B13A00000000000000000050 /* MusicLibraryReadsTests.swift */,
 				B13A00000000000000000030 /* ../../App/Services/MusicLibrary.swift */,
 				B13A00000000000000000040 /* ../../App/Services/MusicLibraryReads.swift */,
@@ -885,7 +882,6 @@
 				B13300000000000000000021 /* ../../App/Services/Music.swift in Sources */,
 				B13A00000000000000000011 /* MusicPlaylistWritesTests.swift in Sources */,
 				B13A00000000000000000021 /* ../../App/Services/MusicPlaylistWrites.swift in Sources */,
-				B13A00000000000000000061 /* ../../App/Services/MusicLibraryTools.swift in Sources */,
 				B13A00000000000000000051 /* MusicLibraryReadsTests.swift in Sources */,
 				B13A00000000000000000031 /* ../../App/Services/MusicLibrary.swift in Sources */,
 				B13A00000000000000000041 /* ../../App/Services/MusicLibraryReads.swift in Sources */,
