@@ -150,7 +150,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         Tool(
             name: "messages_chats",
             description:
-                "List conversations from the Messages app, newest activity first. Each has its @id (the chatId for messages_fetch), its name if it has one, its participants, and the date of its last message (lastMessageDate).",
+                "List conversations from the Messages app, newest activity first. Each has its @id (the chatId for messages_fetch), its name if it has one, its participants, and the date of its last message (lastMessageDate) if it has messages.",
             inputSchema: .object(
                 properties: [
                     "query": .string(
