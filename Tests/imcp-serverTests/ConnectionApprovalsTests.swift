@@ -50,6 +50,51 @@ final class ConnectionApprovalsTests: XCTestCase {
 
     // MARK: - Dialogs
 
+    func testCredentialHoldsBothQueuedAndIncomingRequests() {
+        var queue = Queue()
+        XCTAssertEqual(enqueue(&queue, key: "a", waiter: 1), .show(deadline: start + .seconds(120)))
+        XCTAssertEqual(enqueue(&queue, key: "b", waiter: 2), .queued(deadline: start + .seconds(120)))
+
+        let result = queue.resolve(key: "a", approved: true, now: start, holdForCredential: true)
+        XCTAssertTrue(result.promoted.isEmpty)
+        XCTAssertEqual(enqueue(&queue, key: "c", waiter: 3), .queued(deadline: start + .seconds(120)))
+        XCTAssertEqual(enqueue(&queue, key: "b", waiter: 4), .coalesced)
+        XCTAssertEqual(queue.shownCount, 0)
+        XCTAssertEqual(queue.waitingCount, 3)
+
+        let next = queue.resumeAfterCredential(now: start + .seconds(1))
+        XCTAssertEqual(next.promoted.map(\.key), ["b"])
+        XCTAssertEqual(next.promoted.first?.waiters.map(\.waiter), [2, 4])
+        XCTAssertEqual(queue.resolve(key: "b", approved: false, now: start + .seconds(2)).promoted.map(\.key), ["c"])
+    }
+
+    func testClosingCredentialSkipsDisconnectedAndOverdueRequests() {
+        var queue = Queue()
+        _ = enqueue(&queue, key: "a", waiter: 1)
+        _ = queue.resolve(key: "a", approved: true, now: start, holdForCredential: true)
+        _ = enqueue(&queue, key: "b", waiter: 2)
+        _ = enqueue(&queue, key: "c", waiter: 3, after: .seconds(1))
+        _ = enqueue(&queue, key: "d", waiter: 4, after: .seconds(2))
+        _ = enqueue(&queue, key: "e", waiter: 5, after: .seconds(3))
+        XCTAssertTrue(queue.cancel(id: 3).resolution.promoted.isEmpty)
+        let expired = queue.expire(now: start + .seconds(120))
+        XCTAssertEqual(expired.removed.map(\.key), ["b"])
+        XCTAssertTrue(expired.promoted.isEmpty)
+
+        let next = queue.resumeAfterCredential(now: start + .seconds(122))
+        XCTAssertEqual(next.removed.map(\.key), ["d"])
+        XCTAssertEqual(next.promoted.map(\.key), ["e"])
+        XCTAssertEqual(queue.waitingCount, 1)
+    }
+
+    func testStaleApprovalCannotHoldTheNextDialog() {
+        var queue = Queue()
+        _ = enqueue(&queue, key: "a", waiter: 1)
+        _ = queue.cancel(id: 1)
+        _ = queue.resolve(key: "a", approved: true, now: start, holdForCredential: true)
+        XCTAssertEqual(enqueue(&queue, key: "b", waiter: 2), .show(deadline: start + .seconds(120)))
+    }
+
     func testQueuesRequestsBeyondOpenDialogLimit() {
         var queue = Queue(policy: policy)
         XCTAssertEqual(enqueue(&queue, key: "a", waiter: 1), .show(deadline: start + .seconds(120)))
@@ -162,6 +207,25 @@ final class ConnectionApprovalsTests: XCTestCase {
     }
 
     // MARK: - Expiry
+
+    func testLateClickCannotGrantTrustBeforeTheExpiryTaskRuns() {
+        for delay in [120, 121] {
+            var queue = Queue()
+            _ = enqueue(&queue, key: "a", waiter: 1)
+            _ = enqueue(&queue, key: "a", waiter: 2)
+            _ = enqueue(&queue, key: "b", waiter: 3, after: .seconds(5))
+            let now = start + Duration.seconds(delay)
+            let click = queue.resolve(key: "a", approved: true, now: now, holdForCredential: true)
+            XCTAssertTrue(click.removed.isEmpty)
+            XCTAssertTrue(click.promoted.isEmpty)
+
+            let expired = queue.expire(now: now)
+            XCTAssertEqual(expired.removed.first?.waiters.map(\.waiter), [1, 2])
+            XCTAssertEqual(expired.promoted.map(\.key), ["b"])
+            XCTAssertTrue(queue.expire(now: now).removed.isEmpty)
+            XCTAssertEqual(enqueue(&queue, key: "a", waiter: 4, after: .seconds(122)), .rejected(.coolingDown))
+        }
+    }
 
     func testExpiryDeniesOpenAndQueuedRequests() {
         var queue = Queue(policy: ApprovalPolicy(maximumOpenDialogs: 1, expiry: .seconds(120)))

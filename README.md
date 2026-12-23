@@ -281,13 +281,16 @@ Click "Allow" to connect, or "Don't Allow" to refuse.
 and pressing Return doesn't click it,
 so that a click or a key press meant for another window
 doesn't approve a client as the dialog opens.
-If you don't answer within two minutes, iMCP denies the connection.
+iMCP shows one connection request at a time.
+If iMCP gives you a credential, the next request waits
+until you copy the value or dismiss the dialog.
+If you don't answer within two minutes, including time in the queue,
+iMCP denies the connection.
 After you deny a client that presents a credential
 or that iMCP identifies by its code signature,
 iMCP denies connections from that client
 without asking for 30 seconds.
-iMCP shows up to three dialogs at once,
-and refuses connections while "Enable MCP Server" is off.
+iMCP refuses connections while "Enable MCP Server" is off.
 
 Any app can report any name,
 so iMCP doesn't trust a client by its name.
