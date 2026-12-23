@@ -72,6 +72,7 @@
 		544F4F000000000000000025 /* ContactsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000015 /* ContactsTests.swift */; };
 		A50000000000000000000020 /* MailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000010 /* MailTests.swift */; };
 		A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* ../../App/Services/Mail.swift */; };
+		A50100000000000000000021 /* ../../App/Services/MailAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100000000000000000011 /* ../../App/Services/MailAutomation.swift */; };
 		A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */; };
 		A50000000000000000000030 /* Envelope in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000040 /* Envelope */; };
 		4D5347000000000000000023 /* MessagesFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5347000000000000000013 /* MessagesFetchTests.swift */; };
@@ -244,6 +245,7 @@
 		544F4F000000000000000015 /* ContactsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsTests.swift; sourceTree = "<group>"; };
 		A50000000000000000000010 /* MailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailTests.swift; sourceTree = "<group>"; };
 		A50000000000000000000011 /* ../../App/Services/Mail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Mail.swift; sourceTree = "<group>"; };
+		A50100000000000000000011 /* ../../App/Services/MailAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/MailAutomation.swift; sourceTree = "<group>"; };
 		A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Foundation+Extensions.swift"; sourceTree = "<group>"; };
 		4D5347000000000000000013 /* MessagesFetchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesFetchTests.swift; sourceTree = "<group>"; };
 		4D5347000000000000000011 /* ../../App/Services/Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Messages.swift; sourceTree = "<group>"; };
@@ -492,6 +494,7 @@
 				544F4F000000000000000015 /* ContactsTests.swift */,
 				A50000000000000000000010 /* MailTests.swift */,
 				A50000000000000000000011 /* ../../App/Services/Mail.swift */,
+				A50100000000000000000011 /* ../../App/Services/MailAutomation.swift */,
 				D2E000000000000000000010 /* NotesInlineTests.swift */,
 				D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */,
 				D1E000000000000000000010 /* NotesTests.swift */,
@@ -906,6 +909,7 @@
 				544F4F000000000000000025 /* ContactsTests.swift in Sources */,
 				A50000000000000000000020 /* MailTests.swift in Sources */,
 				A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */,
+				A50100000000000000000021 /* ../../App/Services/MailAutomation.swift in Sources */,
 				D2E000000000000000000020 /* NotesInlineTests.swift in Sources */,
 				D2E000000000000000000021 /* ../../App/Services/NotesInline.swift in Sources */,
 				D1E000000000000000000020 /* NotesTests.swift in Sources */,
