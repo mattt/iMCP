@@ -46,13 +46,14 @@ public struct Tool: Sendable {
 }
 
 extension Tool {
-    /// The tool as `tools/list` returns it to clients.
-    func listing() throws -> MCP.Tool {
+    /// The tool as `tools/list` returns it to clients, with `meta` as its `_meta`.
+    func listing(meta: [String: Value] = [:]) throws -> MCP.Tool {
         MCP.Tool(
             name: name,
             description: description,
             inputSchema: try Value(inputSchema),
-            annotations: annotations
+            annotations: annotations,
+            _meta: meta.isEmpty ? nil : Metadata(additionalFields: meta)
         )
     }
 
@@ -99,6 +100,7 @@ extension CallTool.Result {
         connectionID: UUID,
         clientLabel: String = "(not verified)",
         clientName: String = "",
+        resultMeta: (() -> Metadata?)? = nil,
         operation: () async throws -> Value?
     ) async throws -> CallTool.Result? {
         do {
@@ -127,7 +129,11 @@ extension CallTool.Result {
                 encoder.userInfo[JSONLD.omitsNestedTypesKey] = true
                 encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
                 let text = String(decoding: try encoder.encode(value), as: UTF8.self)
-                return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+                return CallTool.Result(
+                    content: [.text(text: text, annotations: nil, _meta: nil)],
+                    isError: false,
+                    _meta: resultMeta?()
+                )
             }
         } catch {
             let result: CallTool.Result
@@ -167,6 +173,19 @@ public enum ToolCallContext {
     /// and `false` when the client reported it, or when there's no name.
     /// A window that shows the name can say whether the client chose it.
     @TaskLocal public static var clientNameIsVerified = false
+
+    /// Where a tool puts data that only the view of its result reads, such as calendar colors.
+    @TaskLocal static var viewData: ToolViewDataBox?
+}
+
+/// Data for the view of a tool's result, kept out of the text that the model reads.
+final class ToolViewDataBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String: Value] = [:]
+
+    var data: [String: Value] { lock.withLock { stored } }
+
+    func set(_ key: String, _ value: Value) { lock.withLock { stored[key] = value } }
 }
 
 /// A JSON-LD document that lists values in `@graph` under one `@context`.
