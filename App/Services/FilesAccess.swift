@@ -10,7 +10,7 @@ struct FilesRoot: Sendable, Equatable {
 }
 
 /// Why a Files tool refused or couldn't finish, in words that a client can act on.
-enum FilesError: Error, LocalizedError, Equatable {
+enum FilesError: ClientReadableError, Equatable {
     case noFolders
     case unknownFolder(String, available: [String])
     case invalidPath(String)

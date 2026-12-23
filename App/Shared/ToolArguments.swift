@@ -2,9 +2,9 @@ import Foundation
 
 /// An argument of a tool call that the tool can't use.
 ///
-/// The server reports a tool's error by interpolating it,
-/// so the error describes itself with its readable message.
-enum ArgumentError: LocalizedError, CustomStringConvertible {
+/// The server reports a tool's error by its `errorDescription`,
+/// and the error describes itself with the same message.
+enum ArgumentError: ClientReadableError, CustomStringConvertible {
     case invalid(String)
 
     var errorDescription: String? {

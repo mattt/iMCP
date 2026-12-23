@@ -24,7 +24,7 @@ import dnssd
 /// The shared service, which asks in a window, is declared in `HomeService+Shared.swift`.
 actor HomeService: Service, HomeBackend {
     /// Thrown when iMCP isn't paired with the helper, or the helper rejects iMCP's key or code.
-    enum PairingError: LocalizedError {
+    enum PairingError: ClientReadableError {
         /// iMCP has no key.
         case missing
         /// The helper rejected iMCP's key, or it shows a code because it isn't paired.

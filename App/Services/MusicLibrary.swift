@@ -57,7 +57,7 @@ struct MusicLibrarySnapshot: Sendable {
 }
 
 /// Why a library read failed.
-enum MusicLibraryError: LocalizedError, CustomStringConvertible, Equatable {
+enum MusicLibraryError: ClientReadableError, CustomStringConvertible, Equatable {
     case invalid(String)
     /// The user denied iMCP access to the Music library, or a policy restricts it.
     case denied

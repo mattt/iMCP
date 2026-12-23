@@ -543,7 +543,7 @@ struct SnapshotNoteSource: NoteSearchSource {
 }
 
 /// A tag filter was requested, but the database can't supply tag records.
-struct NoteTagsUnavailableError: LocalizedError {
+struct NoteTagsUnavailableError: ClientReadableError {
     var errorDescription: String? {
         "This Notes database can't supply tags, so the tag filter can't be applied. Remove the tag filter and try again."
     }

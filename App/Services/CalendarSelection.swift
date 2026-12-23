@@ -215,7 +215,7 @@ struct CalendarSelection: Codable, Equatable {
     }
 }
 
-enum CalendarSelectionError: LocalizedError, Equatable, CustomStringConvertible {
+enum CalendarSelectionError: ClientReadableError, Equatable, CustomStringConvertible {
     case noCalendar
     case unknown(String)
     case ambiguous(String)

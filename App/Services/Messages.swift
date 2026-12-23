@@ -730,7 +730,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         return try operation()
     }
 
-    private enum AttachmentError: LocalizedError {
+    private enum AttachmentError: ClientReadableError {
         case missingID
         case notFound(String)
         case noFile(String)
@@ -926,7 +926,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         return FileManager.default.isReadableFile(atPath: messagesDatabasePath)
     }
 
-    private enum DatabaseAccessError: LocalizedError {
+    private enum DatabaseAccessError: ClientReadableError {
         case noBookmarkFound
         case securityScopeAccessFailed
         case invalidParticipants
