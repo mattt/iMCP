@@ -129,6 +129,28 @@ final class MessagesFetchTests: XCTestCase {
         XCTAssertEqual(try chats(["query": "nobody"], adding: group), [])
     }
 
+    func testConversationQueryMatchesEveryMemberOfALargeGroup() throws {
+        let largeGroup = """
+            INSERT INTO chat VALUES (5, 'iMessage;+;large', 'Neighborhood', 'iMessage');
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 101)
+            INSERT INTO handle SELECT 100 + i, printf('member%03d@example.org', i), NULL, 'iMessage' FROM n;
+            INSERT INTO chat_handle_join SELECT 5, ROWID FROM handle WHERE ROWID > 100 ORDER BY ROWID;
+            """
+        // Madrid leaves the last member out of the conversation that it loads.
+        let id = Chat.ID(rawValue: "iMessage;+;large")
+        let chat = try XCTUnwrap(
+            makeDatabase(adding: largeGroup).fetch(FetchRequest<Chat>(predicate: .id(id))).first
+        )
+        XCTAssertEqual(chat.participants.count, 100)
+        XCTAssertFalse(chat.participants.contains("member101@example.org"))
+
+        for query: Value in ["member001", "member100", "MEMBER101", "neighborhood"] {
+            XCTAssertEqual(try chats(["query": query], adding: largeGroup), [id.rawValue], "\(query)")
+        }
+        XCTAssertEqual(try chats(["query": "member102"], adding: largeGroup), [])
+        XCTAssertEqual(try chats(["participants": ["member101@example.org"]], adding: largeGroup), [id.rawValue])
+    }
+
     func testConversationsIncludeEveryParticipant() throws {
         XCTAssertEqual(try chats(["participants": [.string(alice), .string(bob)]], adding: group), [groupChat])
         XCTAssertEqual(try chats(["participants": [.string(stranger)]], adding: group), [])

@@ -15,6 +15,9 @@ private let maxChatLimit = 200
 /// Madrid can't filter conversations by name, so a query reads this many of the latest ones.
 private let maxScannedChats = 2000
 
+/// Madrid loads at most this many participants with each conversation.
+private let maxLoadedParticipants = 100
+
 /// Each participant that `messages_chats` filters by costs a database lookup.
 private let maxChatParticipants = 100
 private let defaultAttachmentMaxBytes = 25 * 1024 * 1024
@@ -455,10 +458,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         } else {
             // The extra conversation tells whether any are left out.
             let scanned = try db.fetch(FetchRequest<Chat>(predicate: predicate, limit: maxScannedChats + 1))
-            chats = scanned.prefix(maxScannedChats).filter { chat in
-                ([chat.displayName ?? ""] + chat.participants.map(\.rawValue))
-                    .contains { $0.localizedCaseInsensitiveContains(query) }
-            }
+            chats = try scanned.prefix(maxScannedChats).filter { try matches($0, query: query, in: db) }
             truncated = scanned.count > maxScannedChats && chats.count < limit
             chats = Array(chats.prefix(limit))
         }
@@ -486,6 +486,19 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             result["truncated"] = true
         }
         return result
+    }
+
+    /// Whether the text is in the conversation's name or in the handle of any of its participants.
+    private static func matches(_ chat: Chat, query: String, in db: iMessage.Database) throws -> Bool {
+        if ([chat.displayName ?? ""] + chat.participants.map(\.rawValue))
+            .contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        {
+            return true
+        }
+        // A conversation with this many participants can have more that weren't loaded.
+        guard chat.participants.count >= maxLoadedParticipants else { return false }
+        return try db.fetchParticipants(for: chat.id, limit: Int(Int32.max))
+            .contains { $0.rawValue.localizedCaseInsensitiveContains(query) }
     }
 
     /// The attachments of the given messages (by guid), keyed by message guid, in chat.db
