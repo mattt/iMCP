@@ -150,6 +150,58 @@ final class MessagesFetchTests: XCTestCase {
         )
     }
 
+    func testConversationParticipantsOverTheMaximumAreRejectedBeforeALookup() throws {
+        let tool = try XCTUnwrap(MessageService.shared.tools.first { $0.name == "messages_chats" })
+        let schema = try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(tool.inputSchema))
+        let participants = schema.objectValue?["properties"]?.objectValue?["participants"]?.objectValue
+        XCTAssertEqual(participants?["maxItems"], 100)
+
+        let database = try makeDatabase(adding: group)
+        let lookups = HandleLookups(in: database)
+        XCTAssertThrowsError(
+            try MessageService.conversations(
+                from: ["participants": .array(Array(repeating: .string(alice), count: 101))],
+                in: database
+            )
+        ) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Invalid argument: participants must have at most 100 values"
+            )
+        }
+        XCTAssertEqual(lookups.count, 0)
+    }
+
+    func testRepeatedConversationParticipantsAreLookedUpOnce() throws {
+        let database = try makeDatabase(adding: group)
+        let lookups = HandleLookups(in: database)
+        let result = try MessageService.conversations(
+            from: ["participants": .array(Array(repeating: [.string(alice), .string(bob)], count: 50).flatMap { $0 })],
+            in: database
+        )
+        let graph = try XCTUnwrap(result["@graph"]?.arrayValue)
+        XCTAssertEqual(graph.map { $0.objectValue?["@id"]?.stringValue }, [groupChat])
+        XCTAssertEqual(lookups.count, 2)
+    }
+
+    func testCancellationStopsConversationParticipantLookups() async throws {
+        let task = Task {
+            let database = try makeDatabase()
+            // The first lookup cancels the task, so the second must not start.
+            let lookups = HandleLookups(in: database) { withUnsafeCurrentTask { $0?.cancel() } }
+            XCTAssertThrowsError(
+                try MessageService.conversations(
+                    from: ["participants": [.string(alice), .string(bob), .string(stranger)]],
+                    in: database
+                )
+            ) { error in
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+            XCTAssertEqual(lookups.count, 1)
+        }
+        try await task.value
+    }
+
     func testConversationQuerySaysWhenItLeftSomeOut() throws {
         // With the four conversations that have messages, one more than a query reads.
         let many = """
@@ -304,6 +356,37 @@ final class MessagesFetchTests: XCTestCase {
     private func chats(_ arguments: [String: Value], adding sql: String = "") throws -> [String] {
         let graph = try XCTUnwrap(conversations(arguments, adding: sql)["@graph"]?.arrayValue)
         return graph.compactMap { $0.objectValue?["@id"]?.stringValue }
+    }
+
+    /// Counts the queries that look up the handles of a requested participant.
+    private final class HandleLookups {
+        private(set) var count = 0
+        private let database: Database
+        private let onLookup: () -> Void
+
+        init(in database: Database, onLookup: @escaping () -> Void = {}) {
+            self.database = database
+            self.onLookup = onLookup
+            sqlite3_trace_v2(
+                database.db,
+                UInt32(SQLITE_TRACE_STMT),
+                { _, context, _, sql in
+                    guard let context, let sql else { return 0 }
+                    let query = String(cString: sql.assumingMemoryBound(to: CChar.self))
+                    if query.contains("SELECT DISTINCT h.id") {
+                        let lookups = Unmanaged<HandleLookups>.fromOpaque(context).takeUnretainedValue()
+                        lookups.count += 1
+                        lookups.onLookup()
+                    }
+                    return 0
+                },
+                Unmanaged.passUnretained(self).toOpaque()
+            )
+        }
+
+        deinit {
+            sqlite3_trace_v2(database.db, 0, nil, nil)
+        }
     }
 
     /// An in-memory database with one conversation each for Alice and Bob,

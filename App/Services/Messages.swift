@@ -14,6 +14,9 @@ private let maxChatLimit = 200
 
 /// Madrid can't filter conversations by name, so a query reads this many of the latest ones.
 private let maxScannedChats = 2000
+
+/// Each participant that `messages_chats` filters by costs a database lookup.
+private let maxChatParticipants = 100
 private let defaultAttachmentMaxBytes = 25 * 1024 * 1024
 
 /// Files are served base64-encoded, so one read allocates several times the
@@ -153,8 +156,9 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                     ),
                     "participants": .array(
                         description:
-                            "Participant handles (phone or email). Lists only conversations that include every one of them. Phone numbers should use E.164 format",
-                        items: .string()
+                            "Participant handles (phone or email), up to \(maxChatParticipants). Lists only conversations that include every one of them. Phone numbers should use E.164 format",
+                        items: .string(),
+                        maxItems: maxChatParticipants
                     ),
                     "limit": .integer(
                         description: "Maximum conversations to return",
@@ -428,7 +432,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         in db: iMessage.Database
     ) throws -> [String: Value] {
         let query = try arguments.string("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let participants = try participants(from: arguments["participants"])
+        let participants = try participants(from: arguments["participants"], maximum: maxChatParticipants)
         let limit = try arguments.integer("limit") ?? defaultLimit
         guard (1 ... maxChatLimit).contains(limit) else {
             throw ArgumentError.invalid("limit must be from 1 to \(maxChatLimit)")
@@ -437,8 +441,9 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         // One person can have several handles, so each person is a filter of their own.
         // A person without a handle is an empty filter, which matches no conversation.
         let predicate = ChatPredicate.and(
-            try participants.map { participant in
-                .participantHandles(Set(try db.fetchParticipant(matching: [participant])), match: .any)
+            try Set(participants).map { participant in
+                try Task.checkCancellation()
+                return .participantHandles(Set(try db.fetchParticipant(matching: [participant])), match: .any)
             }
         )
 
@@ -837,10 +842,14 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     /// The participants to filter by, or an empty array when the caller gave none.
-    static func participants(from value: Value?) throws -> [String] {
+    /// More values than `maximum`, repeats included, are an error.
+    static func participants(from value: Value?, maximum: Int? = nil) throws -> [String] {
         guard let value, !value.isNull else { return [] }
         guard let values = value.arrayValue else {
             throw ArgumentError.invalid("participants must be an array of strings")
+        }
+        if let maximum, values.count > maximum {
+            throw ArgumentError.invalid("participants must have at most \(maximum) values")
         }
         return try values.map { value in
             guard let participant = value.stringValue else {
