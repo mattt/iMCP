@@ -75,7 +75,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/music.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Music</strong></td>
-    <td>See what's playing in the Music app, control playback, list your playlists, folders, and their tracks, list and filter the songs in your library, search the Apple Music catalog, and add songs, albums, playlists, and music videos from the catalog to your library. Playback and playlist tools need Automation permission for Music; the catalog tools and the library's song and folder lists need Apple Music access, and adding to your library needs an Apple Music subscription with Sync Library on.</td>
+    <td>See what's playing in the Music app, control playback, list your playlists, folders, and their tracks, list and filter the songs in your library, search the Apple Music catalog, add songs, albums, playlists, and music videos from the catalog to your library, and create playlists and add songs to them. Playback and reading a playlist's tracks need Automation permission for Music; the catalog tools, the library's song and folder lists, creating playlists, and adding songs to them need Apple Music access, and adding to your library, creating a playlist, or adding songs to one needs an Apple Music subscription with Sync Library on. Songs added to a playlist stay out of your library, unless Music is set to add playlist songs to it.</td>
   </tr>
   <tr>
     <th width="48">
@@ -234,11 +234,13 @@ While the switch is off, their rows are dimmed and show no switch.
 While it is on, a tool's own switch still turns that one tool off.
 
 Services that already had tools that make changes
-(Calendar, Contacts, Home, Mail, Music, Phone, Reminders and Shortcuts)
+(Calendar, Contacts, Home, Mail, Phone, Reminders and Shortcuts)
 start with **Allow tools that make changes** on,
 so an update changes nothing for them.
 A service that gets such tools later
 can start with the switch off until you turn it on.
+Music starts with it off since it got tools that change playlists,
+except where Music was already on.
 
 Sending something to another person needs one more step.
 Even with **Allow tools that make changes** on,

@@ -9,16 +9,19 @@ let defaultPlaylistTrackLimit = 100
 let maximumPlaylistTrackLimit = 500
 
 /// Reads and controls the Music app, searches the Apple Music catalog,
-/// and (when the person allows it) adds catalog items to the Music library.
+/// and (when the person allows it) adds catalog items to the Music library and to playlists.
 ///
-/// The tools that change things, `music_control` and `music_library_add`,
+/// The tools that change things, `music_control`, `music_library_add`, and the ones in `MusicPlaylistWrites.swift`,
 /// follow the service's "Allow tools that make changes" setting.
-/// It starts on, because `music_control` came before the setting existed.
 /// `music_library_add` only adds to the library;
 /// it uses the Apple Music API through MusicKit,
 /// because `MusicLibrary.add(_:)` is unavailable on macOS.
 final class MusicService: Service {
     static let shared = MusicService()
+
+    /// Changing playlists is new, so changes stay off until the person turns them on.
+    /// `ServiceWrites.keepEarlierDefault` keeps them on where Music was already in use.
+    var writesEnabledByDefault: Bool { false }
 
     var isActivated: Bool {
         get async {
@@ -28,7 +31,8 @@ final class MusicService: Service {
 
     /// Asks for Apple Music access when someone turns on the service.
     ///
-    /// Only the catalog tools, `music_catalog_search` and `music_library_add`, use MusicKit.
+    /// Only the catalog tools, `music_catalog_search` and `music_library_add`,
+    /// and the tools that change playlists use MusicKit.
     /// The playback tools send Apple events to Music,
     /// and macOS asks for Automation permission the first time they do.
     /// A MusicKit denial therefore leaves the service on with the playback tools working,
@@ -215,6 +219,8 @@ final class MusicService: Service {
             try await self.requireLibraryAddAccount()
             return await Self.addToLibrary(requests, using: self.libraryAddClient)
         }
+
+        musicPlaylistWriteTools
     }
 }
 
@@ -406,7 +412,7 @@ extension MusicService {
     ///
     /// This asks the user only when they haven't yet decided,
     /// so later calls don't show a prompt.
-    private func authorizeCatalogAccess() async throws {
+    func authorizeCatalogAccess() async throws {
         var status = MusicAuthorization.currentStatus
         if status == .notDetermined {
             status = await MusicAuthorization.request()
@@ -1329,7 +1335,8 @@ extension MusicService {
     /// and Sync Library, which keeps the library in iCloud.
     static func libraryAddAccountError(
         canPlayCatalogContent: Bool,
-        hasCloudLibraryEnabled: Bool
+        hasCloudLibraryEnabled: Bool,
+        action: String = "Adding Apple Music catalog items to the library"
     ) -> NSError? {
         if !canPlayCatalogContent {
             return NSError(
@@ -1337,7 +1344,7 @@ extension MusicService {
                 code: 17,
                 userInfo: [
                     NSLocalizedDescriptionKey:
-                        "Adding Apple Music catalog items to the library needs an Apple Music subscription, and this account doesn't have one. Nothing was added."
+                        "\(action) needs an Apple Music subscription, and this account doesn't have one. Nothing was added."
                 ]
             )
         }
@@ -1347,7 +1354,7 @@ extension MusicService {
                 code: 18,
                 userInfo: [
                     NSLocalizedDescriptionKey:
-                        "Adding Apple Music catalog items to the library needs Sync Library, which is off. Turn it on in Music > Settings > General. Nothing was added."
+                        "\(action) needs Sync Library, which is off. Turn it on in Music > Settings > General. Nothing was added."
                 ]
             )
         }
@@ -1449,12 +1456,13 @@ extension MusicService {
         )
     }
 
-    /// Throws when the Apple Music account can't add catalog items to its library.
-    private func requireLibraryAddAccount() async throws {
+    /// Throws when the Apple Music account can't change its library in iCloud.
+    func requireLibraryAddAccount(for action: String = "Adding Apple Music catalog items to the library") async throws {
         let subscription = try await MusicSubscription.current
         if let error = Self.libraryAddAccountError(
             canPlayCatalogContent: subscription.canPlayCatalogContent,
-            hasCloudLibraryEnabled: subscription.hasCloudLibraryEnabled
+            hasCloudLibraryEnabled: subscription.hasCloudLibraryEnabled,
+            action: action
         ) {
             throw error
         }
