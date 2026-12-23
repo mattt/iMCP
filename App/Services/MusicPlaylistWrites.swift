@@ -83,7 +83,8 @@ extension MusicService {
                 For 10 minutes, and after that until a call has returned the ID, \
                 a call with the same name returns the first playlist, with alreadyCreated, \
                 or pending while Music doesn't show it, and never makes a second one. \
-                If Apple Music didn't confirm the playlist, which the note says, this ends after 10 minutes. \
+                If Apple Music didn't confirm the playlist, which the note says, this ends after 10 minutes, \
+                and the result stays pending; look for the playlist with music_playlists_list. \
                 Music allows several playlists with one name, so check music_playlists_list first. \
                 Needs an Apple Music subscription with Sync Library on. \
                 Allowed only while "Allow tools that make changes" is on in iMCP's Music settings.
@@ -268,38 +269,38 @@ struct MusicCloudPage: Decodable {
 }
 
 extension MusicLibrarySnapshot {
-    /// Picks the Apple Music playlist that is `playlist`:
-    /// by the global ID, then by a name that only one has, then by a date added within ten minutes that only one has.
-    /// Returns `nil` when it could be more than one, because a song in the wrong playlist can't be taken out again.
+    /// Returns the Apple Music playlist that is certain to be `playlist`:
+    /// the only one with its global ID, or the only one with its name that was added within ten minutes of it.
+    /// Returns `nil` when none is certain, because a song in the wrong playlist can't be taken out again.
     ///
-    /// Apple Music can list a shared copy that can't be edited beside the user's own,
-    /// so one that can be edited comes first.
+    /// A name alone is never enough, because either side can lack a playlist that hasn't synced yet.
+    /// `candidates` must be every playlist that Apple Music has.
     func match(_ playlist: Playlist, in candidates: [MusicCloudPage.Resource]) -> MusicCloudPage.Resource? {
         if let globalID = playlist.globalID {
             let same = candidates.filter { $0.attributes?.playParams?.globalId == globalID }
-            if let found = same.first(where: \.canEdit) ?? same.first { return found }
-        }
-        var named = candidates.filter { $0.attributes?.name == playlist.name }
-        if named.contains(where: \.canEdit) { named = named.filter(\.canEdit) }
-        // Apple Music may not list every playlist yet, so the name settles it only when it is also unique here.
-        if named.count == 1, playlists.count(where: { $0.name == playlist.name && $0.kind != "folder" }) == 1 {
-            return named[0]
+            // Apple Music can list a shared copy that can't be edited beside the user's own.
+            let editable = same.filter(\.canEdit)
+            let best = editable.isEmpty ? same : editable
+            if !best.isEmpty { return best.count == 1 ? best[0] : nil }
         }
         guard let added = playlist.dateAdded else { return nil }
         func isClose(_ date: Date, to other: Date) -> Bool { abs(date.timeIntervalSince(other)) < 600 }
-        let close = named.compactMap { candidate -> (resource: MusicCloudPage.Resource, date: Date)? in
-            guard let string = candidate.attributes?.dateAdded,
-                let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string), isClose(date, to: added)
-            else { return nil }
-            return (candidate, date)
+        // One without a date can't be ruled out, but it can't be verified either.
+        let possible = candidates.compactMap { candidate -> (resource: MusicCloudPage.Resource, date: Date?)? in
+            guard let attributes = candidate.attributes, attributes.name == playlist.name else { return nil }
+            if let globalID = playlist.globalID, let other = attributes.playParams?.globalId, other != globalID {
+                return nil
+            }
+            let date = attributes.dateAdded.flatMap { ISO8601DateFormatter.lenientDate(fromISO8601String: $0) }
+            return date.map { isClose($0, to: added) } ?? true ? (candidate, date) : nil
         }
-        guard close.count == 1 else { return nil }
+        guard possible.count == 1, let date = possible[0].date else { return nil }
         // Another playlist here with the name can be the one that Apple Music lists, unless its date rules it out.
         let isAmbiguous = playlists.contains {
             $0.id != playlist.id && $0.name == playlist.name && $0.kind != "folder"
-                && isClose($0.dateAdded ?? close[0].date, to: close[0].date)
+                && isClose($0.dateAdded ?? date, to: date)
         }
-        return isAmbiguous ? nil : close[0].resource
+        return isAmbiguous ? nil : possible[0].resource
     }
 }
 
@@ -320,22 +321,23 @@ actor MusicPlaylistCreations {
         let earlierIDs: Set<String>
         /// The playlist's ID in Apple Music, once Apple Music confirmed it.
         var cloudID: String?
-        /// The playlist's ID in Music, once Music showed it.
+        /// The playlist's ID in Music, once Music showed it and it was checked against `cloudID`.
         var id: String?
 
         func isCurrent(at now: Date) -> Bool {
             now.timeIntervalSince(startedAt) < lifetime || (cloudID != nil && id == nil)
         }
 
-        /// The new playlist, or `nil` while the library doesn't show one that can only be it.
-        func find(in library: MusicLibrarySnapshot) -> MusicLibrarySnapshot.Playlist? {
-            if let id { return library.playlists.first { $0.id == id } }
-            let new = library.playlists.filter {
+        /// The playlists that Music shows since the creation and that can be the new one.
+        ///
+        /// Another device can make a playlist with the same name, and Music can show that one first,
+        /// so even a single one still has to be checked against `cloudID`.
+        func candidates(in library: MusicLibrarySnapshot) -> [MusicLibrarySnapshot.Playlist] {
+            library.playlists.filter {
                 $0.name == name && $0.kind == "user" && $0.parentID == nil && !earlierIDs.contains($0.id)
                     // One from an earlier creation that Music shows only now is at least ten minutes older.
                     && ($0.dateAdded ?? startedAt).timeIntervalSince(startedAt) > -lifetime / 2
             }
-            return new.count == 1 ? new[0] : nil
         }
     }
 
@@ -535,7 +537,7 @@ struct MusicPlaylistClient: Sendable {
                     throw MusicPlaylistError.refused("\(reason) No playlist was created.")
                 }
                 // Apple Music may have made it, so the record stays and the library decides.
-                note = "Apple Music didn't confirm the new playlist (\(reason)), and Music doesn't show it yet."
+                note = "Apple Music didn't confirm the new playlist (\(reason)), so iMCP can't tell which one it is."
             }
         }
 
@@ -543,7 +545,7 @@ struct MusicPlaylistClient: Sendable {
         await watchLibrary { library in
             // The record is gone when the call that made it was refused.
             guard let current = await creations.awaitedRecord(for: name) else { return true }
-            shown = current.find(in: library)
+            shown = await verified(current, in: library)
             return shown != nil
         }
         guard let shown else {
@@ -554,14 +556,27 @@ struct MusicPlaylistClient: Sendable {
             }
             let pending =
                 current.cloudID == nil
-                ? "\(note ?? "Apple Music hasn't confirmed the new playlist, and Music doesn't show it yet.") Make the same call again in a minute for its ID; for ten minutes after the first call, that doesn't make a second playlist."
-                : "Music hasn't shown the playlist yet, or shows more than one new playlist with this name. It arrives while Music is open. Make the same call again in a minute for its ID; that doesn't make a second playlist."
+                ? "\(note ?? "Apple Music hasn't confirmed the new playlist, so iMCP can't tell which one it is.") Look for it with music_playlists_list in a minute. For ten minutes after the first call, the same call doesn't make a second playlist."
+                : "Apple Music made the playlist, but Music hasn't shown it yet, or shows one that iMCP can't verify as the new one. It arrives while Music is open. Make the same call again in a minute for its ID; that doesn't make a second playlist."
             return ["name": .string(name), "status": "pending", "note": .string(pending)]
         }
         await creations.update(name) { $0.id = shown.id }
         return [
             "id": .string(shown.id), "name": .string(name), "status": "created", "alreadyCreated": .bool(!isNew),
         ]
+    }
+
+    /// The playlist in Music that is certain to be the one that `record` made, or `nil` while there is none.
+    private func verified(
+        _ record: MusicPlaylistCreations.Record,
+        in library: MusicLibrarySnapshot
+    ) async -> MusicLibrarySnapshot.Playlist? {
+        if let id = record.id { return library.playlists.first { $0.id == id } }
+        let candidates = record.candidates(in: library)
+        guard !candidates.isEmpty, let cloudID = record.cloudID,
+            let cloud = try? await cloudPlaylists(including: cloudID, library: library)
+        else { return nil }
+        return candidates.first { library.match($0, in: cloud)?.id == cloudID }
     }
 
     /// Whether the playlist of an earlier creation was deleted or renamed since, so it doesn't count as already created.
@@ -757,8 +772,16 @@ struct MusicPlaylistClient: Sendable {
         of playlist: MusicLibrarySnapshot.Playlist,
         in library: MusicLibrarySnapshot
     ) async throws -> String {
-        if let id = await creations.cloudID(of: playlist.id) { return id }
-        guard let found = library.match(playlist, in: try await cloudPlaylists()) else {
+        let created = await creations.cloudID(of: playlist.id)
+        let candidates: [MusicCloudPage.Resource]
+        do {
+            candidates = try await cloudPlaylists(including: created, library: library)
+        } catch {
+            throw MusicPlaylistError.refused(
+                "iMCP couldn't read every playlist and folder from Apple Music, so it can't tell which one is \"\(playlist.name)\", and no songs were added. Try again in a minute. (\(error.localizedDescription))"
+            )
+        }
+        guard let found = library.match(playlist, in: candidates), created == nil || created == found.id else {
             throw MusicPlaylistError.refused(
                 "iMCP can't tell which Apple Music playlist is \"\(playlist.name)\", so no songs were added. If another playlist has the same name, rename one of them in Music. Otherwise, check that Sync Library is on, then try again in a minute."
             )
@@ -771,10 +794,14 @@ struct MusicPlaylistClient: Sendable {
         return found.id
     }
 
-    /// Every playlist in the cloud library.
+    /// Every playlist in the cloud library, and the one with the ID `created`, which the list can lack at first.
     ///
     /// The list of playlists has only the ones at the top level, so this reads what is in each folder too.
-    private func cloudPlaylists() async throws -> [MusicCloudPage.Resource] {
+    /// Throws when any part can't be read, because a missing playlist could make another one look like the only match.
+    private func cloudPlaylists(
+        including created: String?,
+        library: MusicLibrarySnapshot
+    ) async throws -> [MusicCloudPage.Resource] {
         func pages(from start: String) async throws -> [MusicCloudPage.Resource] {
             var resources: [MusicCloudPage.Resource] = []
             var path: String? = start
@@ -786,14 +813,26 @@ struct MusicPlaylistClient: Sendable {
             return resources
         }
         var playlists = try await pages(from: "/v1/me/library/playlists?limit=100")
-        var folders = ["p.playlistsroot"]
+        let root = "p.playlistsroot"
+        var folders = [root]
         var visited: Set<String> = []
         while let folder = folders.popLast() {
-            guard visited.insert(folder).inserted,
-                let children = try? await pages(from: "/v1/me/library/playlist-folders/\(folder)/children?limit=100")
-            else { continue }
+            guard visited.insert(folder).inserted else { continue }
+            let children: [MusicCloudPage.Resource]
+            do {
+                children = try await pages(from: "/v1/me/library/playlist-folders/\(folder)/children?limit=100")
+            } catch let error as MusicDataRequest.Error
+                where error.status == 404 && folder == root
+                && !library.playlists.contains(where: { $0.kind == "folder" })
+            {
+                // There is no root folder, and this Mac has no folders either.
+                break
+            }
             folders += children.filter { $0.type == "library-playlist-folders" }.map(\.id)
             playlists += children.filter { child in !playlists.contains { $0.id == child.id } }
+        }
+        if let created, !playlists.contains(where: { $0.id == created }) {
+            playlists += try await pages(from: "/v1/me/library/playlists/\(created)")
         }
         return playlists.filter { $0.type == "library-playlists" }
     }

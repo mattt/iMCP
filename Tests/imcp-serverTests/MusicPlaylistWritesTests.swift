@@ -29,6 +29,7 @@ final class MusicPlaylistWritesTests: XCTestCase {
         let second = try await client().create(name: "Road trip", description: "Songs")
         XCTAssertEqual(second["status"], "pending")
 
+        world.cloudIDs["00000000000000AA"] = "p.new"
         world.playlists.append(playlist("00000000000000AA", "Road trip"))
         let third = try await client().create(name: "Road trip", description: "Songs")
         XCTAssertEqual(third["id"], "00000000000000AA")
@@ -61,7 +62,41 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNil(result["id"])
     }
 
+    func testAPlaylistFromAnotherDeviceThatArrivesFirstIsNotTheNewOne() async throws {
+        // Music shows another device's new playlist with the same name before it shows this one.
+        world.cloudNames["p.new"] = "Road trip"
+        world.onPost = { $0.playlists = [playlist("00000000000000BB", "Road trip")] }
+        let first = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(first["status"], "pending")
+        XCTAssertNil(first["id"])
+
+        // Now both are here, with dates that tell them apart.
+        world.cloudIDs["00000000000000AA"] = "p.new"
+        world.playlists[0].dateAdded = addedDate.addingTimeInterval(-900)
+        world.playlists.append(playlist("00000000000000AA", "Road trip"))
+        let second = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(second["id"], "00000000000000AA")
+
+        _ = try await client().add(trackIDs: [], catalogIDs: ["1"], to: "00000000000000AA")
+        _ = try await client().add(trackIDs: [], catalogIDs: ["1"], to: "00000000000000BB")
+        XCTAssertEqual(
+            world.postPaths.suffix(2),
+            ["/v1/me/library/playlists/p.new/tracks", "/v1/me/library/playlists/p.00000000000000BB/tracks"]
+        )
+    }
+
+    func testAnUnconfirmedCreateNeverTakesAPlaylistThatMusicShows() async throws {
+        world.postErrors = [URLError(.timedOut)]
+        world.playlists = []
+        _ = try await client().create(name: "Road trip", description: nil)
+        world.playlists = [playlist("00000000000000BB", "Road trip")]
+        let second = try await client().create(name: "Road trip", description: nil)
+        XCTAssertEqual(second["status"], "pending")
+        XCTAssertNil(second["id"])
+    }
+
     func testADeletedPlaylistCanBeMadeAgain() async throws {
+        world.cloudIDs = ["00000000000000AA": "p.new", "00000000000000BB": "p.new"]
         world.onPost = { $0.playlists = [playlist("00000000000000AA", "Road trip")] }
         let first = try await client().create(name: "Road trip", description: nil)
         XCTAssertEqual(first["status"], "created")
@@ -73,6 +108,7 @@ final class MusicPlaylistWritesTests: XCTestCase {
     }
 
     func testARepeatedCreateReturnsTheFirstPlaylistBesideANewerOne() async throws {
+        world.cloudIDs["00000000000000AA"] = "p.new"
         world.onPost = { $0.playlists = [playlist("00000000000000AA", "Road trip")] }
         _ = try await client().create(name: "Road trip", description: nil)
         world.playlists.append(playlist("00000000000000BB", "Road trip"))
@@ -102,6 +138,28 @@ final class MusicPlaylistWritesTests: XCTestCase {
     }
 
     // MARK: - Adding songs
+
+    func testAFolderThatCannotBeReadStopsTheAdd() async throws {
+        world.playlists = [playlist("00000000000000AA", "Mix")]
+        world.folderError = URLError(.timedOut)
+        do {
+            _ = try await client().add(trackIDs: [], catalogIDs: ["1"], to: "00000000000000AA")
+            XCTFail("An incomplete search must not pick a playlist.")
+        } catch {}
+        XCTAssertEqual(world.posts.count, 0)
+    }
+
+    func testACreatedPlaylistThatCannotBeEditedIsRefused() async throws {
+        world.cloudIDs["00000000000000AA"] = "p.new"
+        world.onPost = { $0.playlists = [playlist("00000000000000AA", "Road trip")] }
+        _ = try await client().create(name: "Road trip", description: nil)
+        world.canEdit = false
+        do {
+            _ = try await client().add(trackIDs: [], catalogIDs: ["1"], to: "00000000000000AA")
+            XCTFail("A playlist that can't be edited must be refused.")
+        } catch {}
+        XCTAssertEqual(world.posts.count, 1)
+    }
 
     func testTurningWritesOffDuringTheLastWaitStopsTheRequest() async throws {
         world.playlists = [playlist("00000000000000AA", "Mix")]
@@ -192,35 +250,48 @@ final class MusicPlaylistWritesTests: XCTestCase {
         XCTAssertNotNil(answer.songs[1].note)
     }
 
-    func testAPlaylistInTheCloudIsMatchedByGlobalIDThenNameThenDate() throws {
-        let cloud = try JSONDecoder().decode(
-            MusicCloudPage.self,
-            from: Data(
-                """
-                {"data": [
-                    {"id": "p.shared", "type": "library-playlists", "attributes": {"name": "Mix", "canEdit": false}},
-                    {"id": "p.old", "type": "library-playlists",
-                     "attributes": {"name": "Mix", "canEdit": true, "dateAdded": "2026-01-01T10:00:00Z"}},
-                    {"id": "p.new", "type": "library-playlists",
-                     "attributes": {"name": "Mix", "canEdit": true, "dateAdded": "2026-03-01T10:00:00Z"}},
-                    {"id": "p.global", "type": "library-playlists",
-                     "attributes": {"name": "Renamed", "canEdit": true, "playParams": {"globalId": "pl.u-1"}}}
-                ]}
-                """.utf8
+    func testAPlaylistInTheCloudIsMatchedOnlyWhenItIsVerified() throws {
+        func cloud(_ id: String, _ added: String?, canEdit: Bool = true, globalID: String? = nil)
+            -> MusicCloudPage.Resource
+        {
+            .init(
+                id: id,
+                type: "library-playlists",
+                attributes: .init(
+                    name: "Mix",
+                    dateAdded: added,
+                    canEdit: canEdit,
+                    playParams: .init(globalId: globalID)
+                )
             )
-        ).data
+        }
         var mix = playlist("00000000000000AA", "Mix")
-        var library = MusicLibrarySnapshot(tracks: [:], playlists: [mix])
-        XCTAssertEqual(library.match(mix, in: Array(cloud[...1]))?.id, "p.old")
-        // Another playlist here has the name too, so the one that Apple Music lists may be either.
-        var other = playlist("00000000000000BB", "Mix")
-        other.dateAdded = ISO8601DateFormatter().date(from: "2026-01-01T10:01:00Z")
-        library = MusicLibrarySnapshot(tracks: [:], playlists: [mix, other])
-        XCTAssertNil(library.match(mix, in: Array(cloud[...1])))
         mix.dateAdded = ISO8601DateFormatter().date(from: "2026-03-01T10:01:00Z")
-        XCTAssertEqual(library.match(mix, in: cloud)?.id, "p.new")
+        func match(_ candidates: MusicCloudPage.Resource...) -> String? {
+            MusicLibrarySnapshot(tracks: [:], playlists: [mix]).match(mix, in: candidates)?.id
+        }
+        let near = "2026-03-01T10:00:00Z"
+        let far = "2026-01-01T10:00:00Z"
+        XCTAssertEqual(match(cloud("p.far", far), cloud("p.near", near)), "p.near")
+        // The name is unique on both sides, but it is another playlist, or may be.
+        XCTAssertNil(match(cloud("p.far", far)))
+        XCTAssertNil(match(cloud("p.undated", nil)))
+        XCTAssertNil(match(cloud("p.near", near), cloud("p.undated", nil)))
+        // Being editable doesn't make one the right one.
+        XCTAssertNil(match(cloud("p.shared", near, canEdit: false), cloud("p.own", near)))
+
         mix.globalID = "pl.u-1"
-        XCTAssertEqual(library.match(mix, in: cloud)?.id, "p.global")
+        XCTAssertEqual(match(cloud("p.near", near), cloud("p.global", far, globalID: "pl.u-1")), "p.global")
+        XCTAssertNil(match(cloud("p.other", near, globalID: "pl.u-2")))
+        XCTAssertNil(match(cloud("p.1", near, globalID: "pl.u-1"), cloud("p.2", near, globalID: "pl.u-1")))
+        XCTAssertEqual(
+            match(cloud("p.1", near, canEdit: false, globalID: "pl.u-1"), cloud("p.2", near, globalID: "pl.u-1")),
+            "p.2"
+        )
+
+        mix.globalID = nil
+        mix.dateAdded = nil
+        XCTAssertNil(match(cloud("p.near", near)))
     }
 
     func testPlaylistsWithOneNameAndCloseDatesAreNotGuessed() throws {
@@ -268,8 +339,11 @@ final class MusicPlaylistWritesTests: XCTestCase {
     }
 }
 
+/// When the pretend playlists were added, in whole seconds, as Apple Music gives dates.
+private let addedDate = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
+
 private func playlist(_ id: String, _ name: String, trackIDs: [String] = []) -> MusicLibrarySnapshot.Playlist {
-    .init(id: id, name: name, kind: "user", parentID: nil, trackIDs: trackIDs)
+    .init(id: id, name: name, kind: "user", parentID: nil, trackIDs: trackIDs, dateAdded: addedDate)
 }
 
 private func track(_ id: String, catalogID: String?) -> MusicLibrarySnapshot.Track {
@@ -295,10 +369,16 @@ private final class World: @unchecked Sendable {
     var areWritesEnabled = true
     var storefronts = 0
     var posts: [Data] = []
+    var postPaths: [String] = []
     /// What each `POST` in turn throws. A `POST` after the last one succeeds.
     var postErrors: [(any Error)?] = []
     /// The names that Apple Music gives for single playlists, by their IDs there.
     var cloudNames: [String: String] = [:]
+    /// The Apple Music IDs of playlists here, by their IDs here. The others get one made from their ID.
+    var cloudIDs: [String: String] = [:]
+    var canEdit = true
+    /// What reading the playlist folders throws.
+    var folderError: (any Error)?
     var onStorefront: (World) -> Void = { _ in }
     var onPost: (World) -> Void = { _ in }
 
@@ -332,6 +412,7 @@ private final class World: @unchecked Sendable {
         return try lock.withLock {
             if let body {
                 posts.append(body)
+                postPaths.append(path)
                 if !postErrors.isEmpty, let error = postErrors.removeFirst() { throw error }
                 onPost(self)
                 return Data(#"{"data": [{"id": "p.new", "type": "library-playlists"}]}"#.utf8)
@@ -347,18 +428,22 @@ private final class World: @unchecked Sendable {
                 }
                 return Data(#"{"data": [\#(songs.joined(separator: ","))]}"#.utf8)
             }
+            if path.hasPrefix("/v1/me/library/playlist-folders"), let folderError { throw folderError }
             if let (id, name) = cloudNames.first(where: { path == "/v1/me/library/playlists/\($0.key)" }) {
                 return Data(
-                    #"{"data": [{"id": "\#(id)", "type": "library-playlists", "attributes": {"name": "\#(name)"}}]}"#
+                    #"{"data": [{"id": "\#(id)", "type": "library-playlists", "attributes": {"name": "\#(name)", "canEdit": true, "dateAdded": "\#(addedDate.ISO8601Format())"}}]}"#
                         .utf8
                 )
             }
-            let cloud = path.hasPrefix("/v1/me/library/playlists") ? playlists : []
+            let cloud = path.hasPrefix("/v1/me/library/playlists?") ? playlists : []
             return try JSONSerialization.data(withJSONObject: [
                 "data": cloud.map {
                     [
-                        "id": "p.\($0.id)", "type": "library-playlists",
-                        "attributes": ["name": $0.name, "canEdit": true],
+                        "id": cloudIDs[$0.id] ?? "p.\($0.id)", "type": "library-playlists",
+                        "attributes": [
+                            "name": $0.name, "canEdit": canEdit,
+                            "dateAdded": ($0.dateAdded ?? addedDate).ISO8601Format(),
+                        ],
                     ] as [String: Any]
                 }
             ])

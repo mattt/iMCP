@@ -75,7 +75,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/music.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Music</strong></td>
-    <td>See what's playing in the Music app, control playback, list your playlists, folders, and their tracks, list and filter the songs in your library, search the Apple Music catalog, add songs, albums, playlists, and music videos from the catalog to your library, and create playlists and add songs to them. Playback and reading a playlist's tracks need Automation permission for Music; the catalog tools, the library's song and folder lists, creating playlists, and adding songs to them need Apple Music access, and adding to your library or a playlist needs an Apple Music subscription with Sync Library on.</td>
+    <td>See what's playing in the Music app, control playback, list your playlists, folders, and their tracks, list and filter the songs in your library, search the Apple Music catalog, add songs, albums, playlists, and music videos from the catalog to your library, and create playlists and add songs to them. Playback and reading a playlist's tracks need Automation permission for Music; the catalog tools, the library's song and folder lists, creating playlists, and adding songs to them need Apple Music access, and adding to your library, creating a playlist, or adding songs to one needs an Apple Music subscription with Sync Library on. Songs added to a playlist stay out of your library, unless Music is set to add playlist songs to it.</td>
   </tr>
   <tr>
     <th width="48">
