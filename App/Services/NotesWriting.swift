@@ -16,7 +16,7 @@ enum NotesContentFormat: String, CaseIterable, Sendable {
 }
 
 /// A request that the Notes service refuses, and the reason.
-enum NotesWriteError: LocalizedError, CustomStringConvertible, Equatable {
+enum NotesWriteError: ClientReadableError, CustomStringConvertible, Equatable {
     case invalid(String)
     case automationDenied
     case scriptFailed(String)

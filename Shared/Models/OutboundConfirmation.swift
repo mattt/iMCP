@@ -123,7 +123,7 @@ extension OutboundConfirming {
 }
 
 /// An outbound action that the person didn't approve. Nothing was done.
-enum OutboundConfirmationError: LocalizedError, CustomStringConvertible, Equatable {
+enum OutboundConfirmationError: ClientReadableError, CustomStringConvertible, Equatable {
     case declined(action: String)
     case dismissed(action: String)
     case timedOut(action: String)

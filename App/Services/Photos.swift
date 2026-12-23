@@ -2858,7 +2858,7 @@ final class PhotosService: Service {
 
     // The server reports a tool's error by its `errorDescription`,
     // and each error describes itself with the same message.
-    enum PhotosError: LocalizedError, CustomStringConvertible {
+    enum PhotosError: ClientReadableError, CustomStringConvertible {
         case accessDenied
         case invalidArgument(String)
         case queryNeedsMacOS27

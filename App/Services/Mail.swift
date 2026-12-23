@@ -432,7 +432,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     }
 }
 
-enum MailError: LocalizedError, CustomStringConvertible, Equatable {
+enum MailError: ClientReadableError, CustomStringConvertible, Equatable {
     case invalidArgument(String)
     case accessExpired
     case folderNotReadable
@@ -455,7 +455,7 @@ enum MailError: LocalizedError, CustomStringConvertible, Equatable {
     }
 }
 
-struct MailToolError: LocalizedError, CustomStringConvertible {
+struct MailToolError: ClientReadableError, CustomStringConvertible {
     let underlying: any Swift.Error
 
     var description: String { localizedDescription }

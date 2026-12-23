@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The server reports a tool's error by its `errorDescription`,
 /// and the error describes itself with the same message.
-enum ArgumentError: LocalizedError, CustomStringConvertible {
+enum ArgumentError: ClientReadableError, CustomStringConvertible {
     case invalid(String)
 
     var errorDescription: String? {

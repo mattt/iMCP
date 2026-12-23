@@ -67,6 +67,12 @@ extension Tool {
     }
 }
 
+/// An error whose description, failure reason, and recovery suggestion a client may read.
+///
+/// Conform only an error type of iMCP's own, after checking that its text is meant for clients.
+/// For any other error, the client gets only the domain and code.
+protocol ClientReadableError: LocalizedError {}
+
 extension CallTool.Result {
     /// Creates the result that reports a tool's error to the client,
     /// or throws a `CancellationError` again if the call was cancelled.
@@ -85,25 +91,24 @@ extension CallTool.Result {
 
     /// Returns the text that tells the client what went wrong.
     ///
-    /// The message written for an error comes first,
-    /// because Swift describes most errors by the name of their type or case.
-    /// Its reason and suggestion follow, when it has them.
-    /// A system error also keeps its domain and code, and those of the error that caused it,
-    /// which identify it in a bug report.
-    /// The rest of its `userInfo` is left out, because it can hold file paths.
-    /// Any other error is described as Swift describes it.
+    /// A ``ClientReadableError``, or an `NSError` in one of iMCP's own domains,
+    /// is described by its message, then its reason and suggestion, when it has them.
+    /// Any other error is described by its domain and code only,
+    /// because its text can hold file paths or other private data.
+    /// The domain and code of an error, and those of the error that caused it, identify it in a bug report.
     private static func message(for error: any Error) -> String {
-        if let error = error as? any LocalizedError, let message = error.errorDescription, !message.isEmpty {
+        if let error = error as? any ClientReadableError, let message = error.errorDescription, !message.isEmpty {
             return message.adding(error.failureReason).adding(error.recoverySuggestion)
         }
-        // A cast to `NSError` succeeds for every Swift error, so check the error's own type.
-        guard type(of: error) is NSError.Type else { return "\(error)" }
         let systemError = error as NSError
-        var message = systemError.localizedDescription
-            .adding(systemError.localizedFailureReason)
-            .adding(systemError.localizedRecoverySuggestion)
-        // Foundation's description of an error without one ends with the second form.
         let (domain, code) = (systemError.domain, systemError.code)
+        var message = "The operation failed"
+        if clientReadableDomains.contains(domain) {
+            message = systemError.localizedDescription
+                .adding(systemError.localizedFailureReason)
+                .adding(systemError.localizedRecoverySuggestion)
+        }
+        // Foundation's description of an error without one ends with the second form.
         if !message.contains("(\(domain) \(code))"), !message.contains("(\(domain) error \(code).)") {
             message += " (\(domain) \(code))"
         }
@@ -112,6 +117,22 @@ extension CallTool.Result {
         }
         return message
     }
+
+    /// The domains of the `NSError`s that iMCP's services create, whose messages iMCP writes.
+    ///
+    /// The client gets only the domain and code of an error in a domain that isn't listed.
+    private static let clientReadableDomains: Set<String> = [
+        "CalendarError",
+        "CaptureServiceError",
+        "ContactsService",
+        "LocationServiceError",
+        "MapsServiceError",
+        "MusicServiceError",
+        "RemindersError",
+        "ShortcutsError",
+        "SoundError",
+        "WeatherServiceError",
+    ]
 
     /// Runs a tool call from a client connection and returns the result that iMCP's server sends:
     /// audio or image content for audio or image data, JSON text for any other value,
