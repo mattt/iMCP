@@ -9,7 +9,7 @@ import Foundation
 
 /// A validation failure with a stable machine-readable code and a message
 /// for the caller.
-struct RemindersInputError: Error, LocalizedError, Equatable {
+struct RemindersInputError: ClientReadableError, Equatable {
     var code: String
     var message: String
 

@@ -209,8 +209,8 @@ final class ConnectionApprovalGateTests: XCTestCase {
 /// Tests that a tool error becomes an error result,
 /// and that a call the client cancelled gets no response.
 final class ToolErrorResultTests: XCTestCase {
-    private struct Refused: Error, CustomStringConvertible {
-        var description: String { "refused" }
+    private struct Refused: ClientReadableError {
+        var errorDescription: String? { "refused" }
     }
 
     func testAnErrorBecomesAnErrorResult() throws {
@@ -272,6 +272,139 @@ final class ToolErrorResultTests: XCTestCase {
         }
         XCTAssertEqual(result?.isError, true)
         XCTAssertEqual(result?.content, [.text(text: "Error: refused", annotations: nil, _meta: nil)])
+    }
+
+    /// The text of the result that a client gets for a tool that throws `error`.
+    private func text(for error: any Error) async throws -> String {
+        let result = try await CallTool.Result.forToolCall(named: "probe", connectionID: UUID()) { throw error }
+        XCTAssertEqual(result?.isError, true)
+        guard case .text(let text, _, _)? = result?.content.first else {
+            XCTFail("The result has no text")
+            return ""
+        }
+        return text
+    }
+
+    func testAClientGetsTheMessageWrittenForAnError() async throws {
+        enum Failure: ClientReadableError {
+            case tooLarge(Int)
+            var errorDescription: String? {
+                switch self {
+                case .tooLarge(let size): "The file is \(size) bytes, which is too large."
+                }
+            }
+        }
+        let tooLarge = try await text(for: Failure.tooLarge(12))
+        XCTAssertEqual(tooLarge, "Error: The file is 12 bytes, which is too large.")
+
+        struct Denied: ClientReadableError {
+            var errorDescription: String? { "Permission denied" }
+            var recoverySuggestion: String? { "Allow access in Settings." }
+        }
+        let denied = try await text(for: Denied())
+        XCTAssertEqual(denied, "Error: Permission denied. Allow access in Settings.")
+
+        let query = try await text(for: RemindersInputError(code: "invalid_query", message: "query is required."))
+        XCTAssertEqual(query, "Error: query is required. (invalid_query)")
+    }
+
+    func testAnErrorInADomainOfIMCPKeepsItsMessageDomainAndCodeButNotItsUserInfo() async throws {
+        let error = NSError(
+            domain: "CalendarError",
+            code: 7,
+            userInfo: [
+                NSLocalizedDescriptionKey: "Access is off.",
+                NSLocalizedFailureReasonErrorKey: "A profile blocks it.",
+                NSLocalizedRecoverySuggestionErrorKey: "Turn it on in Settings.",
+                NSFilePathErrorKey: "/Users/example/private.txt",
+                NSUnderlyingErrorKey: NSError(domain: "CauseError", code: 3),
+            ]
+        )
+        let described = try await text(for: error)
+        XCTAssertEqual(
+            described,
+            "Error: Access is off. A profile blocks it. Turn it on in Settings. (CalendarError 7) (caused by CauseError 3)"
+        )
+
+        // Foundation's description of an error without one already names the domain and code.
+        let bare = NSError(domain: "CalendarError", code: 7)
+        let generated = try await text(for: bare)
+        XCTAssertEqual(generated, "Error: \(bare.localizedDescription)")
+    }
+
+    /// The message can quote what the client sent, which can hold the domain and the digits of the code.
+    func testAMessageThatHoldsTheDomainAndCodeApartStillGetsBoth() async throws {
+        let error = NSError(
+            domain: "CalendarError",
+            code: 3,
+            userInfo: [NSLocalizedDescriptionKey: "No event found with identifier CalendarError30"]
+        )
+        let described = try await text(for: error)
+        XCTAssertEqual(described, "Error: No event found with identifier CalendarError30 (CalendarError 3)")
+    }
+
+    /// The text of an error that iMCP didn't write can hold private data in any of its fields.
+    func testASystemErrorIsDescribedByItsDomainAndCodeOnly() async throws {
+        let path = "/Users/example/private.txt"
+        for key in [
+            NSLocalizedDescriptionKey, NSLocalizedFailureReasonErrorKey, NSLocalizedRecoverySuggestionErrorKey,
+        ] {
+            let error = NSError(
+                domain: "ExampleError",
+                code: 7,
+                userInfo: [
+                    key: "Look at \(path).",
+                    NSUnderlyingErrorKey: NSError(
+                        domain: "CauseError",
+                        code: 3,
+                        userInfo: [key: "Look at \(path)."]
+                    ),
+                ]
+            )
+            let described = try await text(for: error)
+            XCTAssertEqual(described, "Error: The operation failed (ExampleError 7) (caused by CauseError 3)", key)
+        }
+
+        // Foundation's Swift error types print their `userInfo` when interpolated.
+        let missing = try await text(for: CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path]))
+        XCTAssertEqual(missing, "Error: The operation failed (NSCocoaErrorDomain 4)")
+    }
+
+    func testALocalizedErrorThatIsNotReviewedIsDescribedByItsDomainAndCodeOnly() async throws {
+        struct Unreviewed: LocalizedError, CustomNSError {
+            static let errorDomain = "ExampleError"
+            let errorCode = 7
+            var errorDescription: String?
+            var failureReason: String?
+            var recoverySuggestion: String?
+        }
+        let path = "/Users/example/private.txt"
+        for error in [
+            Unreviewed(errorDescription: "Can't open \(path)."),
+            Unreviewed(errorDescription: "Can't open it.", failureReason: "\(path) is locked."),
+            Unreviewed(errorDescription: "Can't open it.", recoverySuggestion: "Unlock \(path)."),
+        ] {
+            let described = try await text(for: error)
+            XCTAssertEqual(described, "Error: The operation failed (ExampleError 7)")
+        }
+    }
+
+    func testAnErrorWithoutAMessageIsDescribedByItsDomainAndCode() async throws {
+        enum Plain: Error, CustomNSError {
+            case failed(String)
+            static let errorDomain = "PlainError"
+            var errorCode: Int { 3 }
+        }
+        let plain = try await text(for: Plain.failed("/Users/example/private.txt"))
+        XCTAssertEqual(plain, "Error: The operation failed (PlainError 3)")
+
+        struct Empty: ClientReadableError, CustomNSError {
+            static let errorDomain = "EmptyError"
+            let errorCode = 4
+            var errorDescription: String? { "" }
+        }
+        let empty = try await text(for: Empty())
+        XCTAssertEqual(empty, "Error: The operation failed (EmptyError 4)")
     }
 
     /// The SDK sends nothing for a call that the client cancelled,

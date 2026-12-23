@@ -67,6 +67,12 @@ extension Tool {
     }
 }
 
+/// An error whose description, failure reason, and recovery suggestion a client may read.
+///
+/// Conform only an error type of iMCP's own, after checking that its text is meant for clients.
+/// For any other error, the client gets only the domain and code.
+protocol ClientReadableError: LocalizedError {}
+
 extension CallTool.Result {
     /// Creates the result that reports a tool's error to the client,
     /// or throws a `CancellationError` again if the call was cancelled.
@@ -79,8 +85,54 @@ extension CallTool.Result {
         if error is CancellationError, Task.isCancelled {
             throw error
         }
-        self.init(content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)], isError: true)
+        let message = Self.message(for: error)
+        self.init(content: [.text(text: "Error: \(message)", annotations: nil, _meta: nil)], isError: true)
     }
+
+    /// Returns the text that tells the client what went wrong.
+    ///
+    /// A ``ClientReadableError``, or an `NSError` in one of iMCP's own domains,
+    /// is described by its message, then its reason and suggestion, when it has them.
+    /// Any other error is described by its domain and code only,
+    /// because its text can hold file paths or other private data.
+    /// The domain and code of an error, and those of the error that caused it, identify it in a bug report.
+    private static func message(for error: any Error) -> String {
+        if let error = error as? any ClientReadableError, let message = error.errorDescription, !message.isEmpty {
+            return message.adding(error.failureReason).adding(error.recoverySuggestion)
+        }
+        let systemError = error as NSError
+        let (domain, code) = (systemError.domain, systemError.code)
+        var message = "The operation failed"
+        if clientReadableDomains.contains(domain) {
+            message = systemError.localizedDescription
+                .adding(systemError.localizedFailureReason)
+                .adding(systemError.localizedRecoverySuggestion)
+        }
+        // Foundation's description of an error without one ends with the second form.
+        if !message.contains("(\(domain) \(code))"), !message.contains("(\(domain) error \(code).)") {
+            message += " (\(domain) \(code))"
+        }
+        if let cause = systemError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            message += " (caused by \(cause.domain) \(cause.code))"
+        }
+        return message
+    }
+
+    /// The domains of the `NSError`s that iMCP's services create, whose messages iMCP writes.
+    ///
+    /// The client gets only the domain and code of an error in a domain that isn't listed.
+    private static let clientReadableDomains: Set<String> = [
+        "CalendarError",
+        "CaptureServiceError",
+        "ContactsService",
+        "LocationServiceError",
+        "MapsServiceError",
+        "MusicServiceError",
+        "RemindersError",
+        "ShortcutsError",
+        "SoundError",
+        "WeatherServiceError",
+    ]
 
     /// Runs a tool call from a client connection and returns the result that iMCP's server sends:
     /// audio or image content for audio or image data, JSON text for any other value,
@@ -204,5 +256,14 @@ public struct JSONLDGraph<Element: Encodable>: Encodable {
         for (key, value) in properties {
             try container.encode(value, forKey: Key(key))
         }
+    }
+}
+
+extension String {
+    /// Returns this message with another sentence after it, unless there is none or the message already has it.
+    fileprivate func adding(_ sentence: String?) -> String {
+        guard let sentence, !sentence.isEmpty, !contains(sentence) else { return self }
+        let end = last.map { ".!?:".contains($0) } == true ? "" : "."
+        return "\(self)\(end) \(sentence)"
     }
 }

@@ -80,6 +80,20 @@ final class ServiceWritesTests: XCTestCase {
         )
     }
 
+    /// The camera, microphone, and screen tools need "Allow tools that make changes", like any write.
+    func testCaptureToolsAreWrites() {
+        let annotations = CaptureConfirmation.annotations(title: "Take Picture")
+        XCTAssertEqual(annotations.readOnlyHint, false)
+        XCTAssertEqual(annotations.destructiveHint, false)
+        let tool = Tool(
+            name: "capture_take_picture",
+            description: "Takes a picture.",
+            inputSchema: .object(properties: [:], additionalProperties: false),
+            annotations: annotations
+        ) { _ in "captured" }
+        XCTAssertTrue(tool.isWrite)
+    }
+
     // MARK: - Defaults
 
     func testServicesThatAlreadyHadWritesStartWithThemOn() {
@@ -286,6 +300,204 @@ final class ServiceWritesTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - Capture confirmations
+
+    func testCaptureConfirmationsNameWhatWillBeCaptured() {
+        let picture = CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 2.5, clientName: "Claude")
+        XCTAssertEqual(picture.action, "Take Picture")
+        XCTAssertEqual(picture.clientName, "Claude")
+        XCTAssertEqual(picture.details.map(\.label), ["Camera", "Delay"])
+        XCTAssertEqual(picture.details.map(\.value), ["FaceTime HD Camera", "2.5 seconds"])
+
+        let audio = CaptureConfirmation.audio(
+            currentInput: "Studio Display Microphone",
+            duration: 300,
+            clientName: nil
+        )
+        XCTAssertEqual(audio.action, "Record Audio")
+        XCTAssertNil(audio.clientName)
+        XCTAssertEqual(
+            audio.details.map(\.value),
+            ["The system input when recording starts, now \"Studio Display Microphone\"", "300 seconds"]
+        )
+        let noInput = CaptureConfirmation.audio(currentInput: nil, duration: 10, clientName: nil)
+        XCTAssertEqual(noInput.details.first?.value, "The system input when recording starts")
+
+        XCTAssertEqual(CaptureConfirmation.seconds(1), "1 second")
+        XCTAssertEqual(CaptureConfirmation.seconds(0), "0 seconds")
+        XCTAssertEqual(CaptureConfirmation.seconds(0.25), "0.3 seconds")
+    }
+
+    func testScreenshotConfirmationsNameTheAppBeforeTheTitle() {
+        let display = CaptureConfirmation.screenshot(.display(id: 1), clientName: nil)
+        XCTAssertEqual(display.action, "Take Screenshot")
+        XCTAssertEqual(display.details.map(\.value), ["The whole screen of display 1"])
+
+        let title = String(repeating: "A long title ", count: 100)
+        let window = CaptureConfirmation.screenshot(.window(id: 42, app: "Mail", title: title), clientName: nil)
+        XCTAssertEqual(window.details.map(\.label), ["Captures", "App", "Window ID", "Title"])
+        XCTAssertEqual(window.details.prefix(3).map(\.value), ["One window", "Mail", "42"])
+        XCTAssertTrue(window.details[3].value.hasSuffix("…"))
+
+        let untitled = CaptureConfirmation.screenshot(.window(id: 7, app: nil, title: ""), clientName: nil)
+        XCTAssertEqual(untitled.details.map(\.value), ["One window", "An unknown app", "7"])
+
+        let app = CaptureConfirmation.screenshot(
+            .application(name: "Mail", bundleID: "com.apple.mail", displayID: 2),
+            clientName: nil
+        )
+        XCTAssertEqual(app.details.map(\.label), ["Captures", "App", "Bundle ID"])
+        XCTAssertEqual(
+            app.details.map(\.value),
+            ["The app's on-screen windows on display 2", "Mail", "com.apple.mail"]
+        )
+
+    }
+
+    /// Approves after turning the setting off, as if the person turned it off while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testACaptureStopsWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        do {
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+                tool: "capture_take_picture",
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            )
+            XCTFail("An approved capture went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "capture_take_picture"))
+        }
+    }
+
+    func testACaptureGoesAheadWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        try await CaptureConfirmation.approve(
+            CaptureConfirmation.picture(camera: "FaceTime HD Camera", delay: 0, clientName: nil),
+            tool: "capture_take_picture",
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        )
+    }
+
+    func testAHomeChangeStopsWhenWritesAreTurnedOffWhileTheWindowIsOpen() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        do {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter { writes.isOn = false },
+                connect: {},
+                areWritesEnabled: { writes.isOn },
+                send: { sent.increment() }
+            )
+            XCTFail("An approved Home change went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "scenes_execute"))
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    /// The setting is read after the connection is back, immediately before the change is sent.
+    func testAHomeChangeStopsWhenWritesAreTurnedOffWhileReconnecting() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        do {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter {},
+                connect: { writes.isOn = false },
+                areWritesEnabled: { writes.isOn },
+                send: { sent.increment() }
+            )
+            XCTFail("An approved Home change went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "scenes_execute"))
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    /// A reconnect can finish after the caller cancels, and the change must not go out then.
+    func testAHomeChangeStopsWhenCancelledWhileReconnecting() async throws {
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        let change = Task {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter {},
+                connect: { withUnsafeCurrentTask { $0?.cancel() } },
+                areWritesEnabled: { true },
+                send: { sent.increment() }
+            )
+        }
+        do {
+            try await change.value
+            XCTFail("An approved Home change went ahead after the call was cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    func testAHomeChangeGoesAheadOnceWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        try await HomeConfirmation.approve(
+            request,
+            tool: "scenes_execute",
+            confirmer: ApproveAfter {},
+            connect: {},
+            areWritesEnabled: { writes.isOn },
+            send: { sent.increment() }
+        )
+        XCTAssertEqual(sent.value, 1)
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
 

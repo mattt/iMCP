@@ -2,9 +2,9 @@ import Foundation
 
 /// An argument of a tool call that the tool can't use.
 ///
-/// The server reports a tool's error by interpolating it,
-/// so the error describes itself with its readable message.
-enum ArgumentError: LocalizedError, CustomStringConvertible {
+/// The server reports a tool's error by its `errorDescription`,
+/// and the error describes itself with the same message.
+enum ArgumentError: ClientReadableError, CustomStringConvertible {
     case invalid(String)
 
     var errorDescription: String? {
@@ -36,6 +36,17 @@ extension [String: Value] {
         try argument(name) { $0.intValue ?? $0.doubleValue.flatMap(Int.init(exactly:)) }
     }
 
+    /// A number. JSON doesn't tell `44` from `44.0`, so a whole number arrives as an integer.
+    func number(_ name: String, in range: ClosedRange<Double>? = nil) throws -> Double? {
+        let number = try argument(name) { $0.doubleValue ?? $0.intValue.map(Double.init) }
+        if let number, let range, !range.contains(number) {
+            throw ArgumentError.invalid(
+                "\(name) must be from \(range.lowerBound.argumentText) to \(range.upperBound.argumentText)"
+            )
+        }
+        return number
+    }
+
     func strings(_ name: String) throws -> [String]? {
         guard let value = self[name], !value.isNull else { return nil }
         let strings = value.arrayValue?.map(\.stringValue)
@@ -59,5 +70,12 @@ extension [String: Value] {
             throw ArgumentError.invalid("\(name) has the wrong type")
         }
         return result
+    }
+}
+
+extension Double {
+    /// The number as an error gives it, which is the same in every locale.
+    var argumentText: String {
+        formatted(.number.locale(Locale(identifier: "en_US_POSIX")))
     }
 }

@@ -492,7 +492,7 @@ final class ServerController: ObservableObject {
                 newCredential = trust.credential
                 // Removing the trusted client closes the connections that it was trusted for.
                 for case let (connectionID as UUID, _) in entry.waiters {
-                    credentialSessions.add(connectionID, credentialID: trust.record.id)
+                    credentialSessions.approve(connectionID, recordID: trust.record.id)
                 }
             } catch {
                 log.error("Failed to trust client: \(String(describing: error), privacy: .public)")
@@ -541,6 +541,19 @@ final class ServerController: ObservableObject {
         resolution.promoted.forEach(presentApproval)
     }
 
+    /// Records that a trusted client connected or ran a tool.
+    private func recordTrustedClientUse(id: String) {
+        if credentials.recordUse(id: id) {
+            objectWillChange.send()
+        }
+    }
+
+    /// Records activity for the trusted client behind a connection, if any.
+    private func recordTrustedClientUse(for connectionID: UUID) {
+        guard let recordID = credentialSessions.approvedRecordID(for: connectionID) else { return }
+        recordTrustedClientUse(id: recordID)
+    }
+
     /// Releases what the app holds for a connection that closed.
     private func connectionClosed(_ connectionID: UUID) {
         credentialSessions.remove(connectionID)
@@ -582,6 +595,9 @@ final class ServerController: ObservableObject {
             // immediately because the handler is still nil.
             await networkManager.setConnectionClosedHandler { [weak self] connectionID in
                 await self?.connectionClosed(connectionID)
+            }
+            await networkManager.setConnectionUsedHandler { [weak self] connectionID in
+                await self?.recordTrustedClientUse(for: connectionID)
             }
             await networkManager.setConnectionApprovalHandler {
                 [weak self] connectionID, clientInfo, credential, verification in
@@ -685,7 +701,8 @@ final class ServerController: ObservableObject {
             log.notice(
                 "Client \(record.displayName) presented a trusted \(record.signature == nil ? "credential" : "signature"), auto-approving"
             )
-            credentialSessions.add(connectionID, credentialID: record.id)
+            credentialSessions.approve(connectionID, recordID: record.id)
+            recordTrustedClientUse(id: record.id)
             approve(record.admission)
 
             // Notify the user on auto-approved connections.
@@ -1015,6 +1032,10 @@ actor ServerNetworkManager {
     typealias ConnectionClosedHandler = @Sendable (UUID) async -> Void
     private var connectionClosedHandler: ConnectionClosedHandler?
 
+    /// Called when a connection invokes a tool, to update the client's last-used time.
+    typealias ConnectionUsedHandler = @Sendable (UUID) async -> Void
+    private var connectionUsedHandler: ConnectionUsedHandler?
+
     private let services = ServiceRegistry.services
     private var serviceBindings: [String: Binding<Bool>] = [:]
     private var disabledTools: Set<String> = []
@@ -1026,6 +1047,10 @@ actor ServerNetworkManager {
 
     func setConnectionClosedHandler(_ handler: @escaping ConnectionClosedHandler) {
         self.connectionClosedHandler = handler
+    }
+
+    func setConnectionUsedHandler(_ handler: @escaping ConnectionUsedHandler) {
+        self.connectionUsedHandler = handler
     }
 
     func setConnectionApprovalHandler(_ handler: @escaping ConnectionApprovalHandler) {
@@ -1405,6 +1430,8 @@ actor ServerNetworkManager {
                     isError: true
                 )
             }
+
+            await self.connectionUsedHandler?(connectionID)
 
             let toolName = loggableToolNames.label(for: params.name)
             log.notice(

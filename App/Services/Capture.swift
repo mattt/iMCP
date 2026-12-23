@@ -16,8 +16,11 @@ final class CaptureService: NSObject, Service {
     private var audioRecorder: AVAudioRecorder?
     private var photoOutput: AVCapturePhotoOutput?
     private var currentPhotoDelegate: PhotoCaptureDelegate?
+    /// Asks the person before each capture.
+    private let confirmer: any OutboundConfirming
 
-    override init() {
+    init(confirmer: any OutboundConfirming = MacOutboundConfirmer()) {
+        self.confirmer = confirmer
         super.init()
         log.debug("Initializing capture service")
     }
@@ -27,6 +30,10 @@ final class CaptureService: NSObject, Service {
         captureSession?.stopRunning()
         audioRecorder?.stop()
     }
+
+    /// The capture tools were read-only until they asked before each capture,
+    /// so they stay available after an update.
+    var writesEnabledByDefault: Bool { true }
 
     var isActivated: Bool {
         get async {
@@ -150,11 +157,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Take Picture",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Take Picture")
         ) { arguments in
             try await self.requestPermission(for: .video)
 
@@ -163,7 +166,7 @@ final class CaptureService: NSObject, Service {
                     rawValue: arguments["format"]?.stringValue ?? ImageFormat.default.rawValue
                 )
                 ?? .jpeg
-            let quality = arguments["quality"]?.doubleValue ?? 0.8
+            let quality = try arguments.number("quality", in: 0 ... 1) ?? 0.8
             let preset =
                 SessionPreset(
                     rawValue: arguments["preset"]?.stringValue ?? SessionPreset.default.rawValue
@@ -185,7 +188,7 @@ final class CaptureService: NSObject, Service {
             let autoExposure = arguments["autoExposure"]?.boolValue ?? true
             let autoFocus = arguments["autoFocus"]?.boolValue ?? true
             let autoWhiteBalance = arguments["autoWhiteBalance"]?.boolValue ?? true
-            let delay = arguments["delay"]?.doubleValue ?? 1.0
+            let delay = try arguments.number("delay", in: 0 ... 60) ?? 1.0
 
             let captureSession = AVCaptureSession()
             captureSession.sessionPreset = preset.avPreset
@@ -203,6 +206,17 @@ final class CaptureService: NSObject, Service {
                     userInfo: [NSLocalizedDescriptionKey: "No camera device found"]
                 )
             }
+
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.picture(
+                    camera: camera.localizedName,
+                    delay: delay,
+                    clientName: ToolCallContext.clientName
+                ),
+                tool: "capture_take_picture",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             try camera.lockForConfiguration()
             defer { camera.unlockForConfiguration() }
@@ -239,50 +253,14 @@ final class CaptureService: NSObject, Service {
             }
             captureSession.addOutput(photoOutput)
 
-            return try await withCheckedThrowingContinuation { continuation in
-                let resumeGate = ResumeGate()
-                let resumeOnce: (Result<Value, Error>, (() async -> Void)?) async -> Void = {
-                    result,
-                    cleanup in
-                    guard await resumeGate.shouldResume() else { return }
-                    if let cleanup = cleanup {
-                        await cleanup()
-                    }
-                    continuation.resume(with: result)
-                }
-
-                let timeoutTask = Task {
-                    try await Task.sleep(for: .seconds(10))
-                    await resumeOnce(
-                        .failure(
-                            NSError(
-                                domain: "CaptureServiceError",
-                                code: 9,
-                                userInfo: [NSLocalizedDescriptionKey: "Camera capture timeout"]
-                            )
-                        ),
-                        {
-                            await MainActor.run {
-                                captureSession.stopRunning()
-                                self.currentPhotoDelegate = nil
-                            }
-                        }
-                    )
-                }
-
-                captureSession.startRunning()
-
-                Task { @MainActor in
-                    do {
-                        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-                    } catch {
-                        timeoutTask.cancel()
-                        captureSession.stopRunning()
-                        self.currentPhotoDelegate = nil
-                        await resumeOnce(.failure(error), nil)
-                        return
-                    }
-
+            return try await PhotoRequest(clock: ContinuousClock()).photo(
+                after: .seconds(delay),
+                start: { captureSession.startRunning() },
+                stop: {
+                    captureSession.stopRunning()
+                    self.currentPhotoDelegate = nil
+                },
+                shutter: { complete in
                     let settings = AVCapturePhotoSettings()
                     if photoOutput.supportedFlashModes.contains(flash.avFlashMode) {
                         settings.flashMode = flash.avFlashMode
@@ -291,20 +269,12 @@ final class CaptureService: NSObject, Service {
                     let delegate = PhotoCaptureDelegate(
                         format: format,
                         quality: quality,
-                        completion: { [weak self = self] result in
-                            Task { @MainActor in
-                                timeoutTask.cancel()
-                                captureSession.stopRunning()
-                                self?.currentPhotoDelegate = nil
-                                await resumeOnce(result, nil)
-                            }
-                        }
+                        completion: complete
                     )
-
                     self.currentPhotoDelegate = delegate
                     photoOutput.capturePhoto(with: settings, delegate: delegate)
                 }
-            }
+            )
         }
 
         Tool(
@@ -330,11 +300,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Record Audio",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Record Audio")
         ) { arguments in
             try await self.requestPermission(for: .audio)
 
@@ -345,6 +311,19 @@ final class CaptureService: NSObject, Service {
                 ?? .mp4
             let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
             let quality = arguments["quality"]?.stringValue ?? "medium"
+
+            // `AVAudioRecorder` records from the system's input when it starts,
+            // so the window names the current input only as the current one.
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.audio(
+                    currentInput: AVCaptureDevice.default(for: .audio)?.localizedName,
+                    duration: duration,
+                    clientName: ToolCallContext.clientName
+                ),
+                tool: "capture_record_audio",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
                 .appendingPathComponent(UUID().uuidString)
@@ -433,11 +412,7 @@ final class CaptureService: NSObject, Service {
                 ],
                 additionalProperties: false
             ),
-            annotations: .init(
-                title: "Take Screenshot",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
+            annotations: CaptureConfirmation.annotations(title: "Take Screenshot")
         ) { arguments in
             try await self.requestScreenRecordingPermission()
 
@@ -466,6 +441,7 @@ final class CaptureService: NSObject, Service {
 
             // Create content filter based on content type
             let contentFilter: SCContentFilter
+            let target: CaptureConfirmation.ScreenshotTarget
             switch contentType {
             case .display:
                 let display: SCDisplay
@@ -493,6 +469,7 @@ final class CaptureService: NSObject, Service {
                     display = mainDisplay
                 }
                 contentFilter = SCContentFilter(display: display, excludingWindows: [])
+                target = .display(id: display.displayID)
 
             case .window:
                 guard let windowId = windowId else {
@@ -514,6 +491,11 @@ final class CaptureService: NSObject, Service {
                     )
                 }
                 contentFilter = SCContentFilter(desktopIndependentWindow: window)
+                target = .window(
+                    id: window.windowID,
+                    app: window.owningApplication?.applicationName,
+                    title: window.title
+                )
 
             case .application:
                 guard let bundleId = bundleId else {
@@ -539,6 +521,15 @@ final class CaptureService: NSObject, Service {
                 let appWindows = availableContent.windows.filter {
                     $0.owningApplication == application
                 }
+                guard !appWindows.isEmpty else {
+                    throw NSError(
+                        domain: "CaptureServiceError",
+                        code: 30,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: "The application has no windows on screen"
+                        ]
+                    )
+                }
                 guard let firstDisplay = availableContent.displays.first else {
                     throw NSError(
                         domain: "CaptureServiceError",
@@ -553,7 +544,19 @@ final class CaptureService: NSObject, Service {
                     display: firstDisplay,
                     including: appWindows
                 )
+                target = .application(
+                    name: application.applicationName,
+                    bundleID: bundleId,
+                    displayID: firstDisplay.displayID
+                )
             }
+
+            try await CaptureConfirmation.approve(
+                CaptureConfirmation.screenshot(target, clientName: ToolCallContext.clientName),
+                tool: "capture_take_screenshot",
+                confirmer: self.confirmer,
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             // Create stream configuration
             let streamConfiguration = SCStreamConfiguration()

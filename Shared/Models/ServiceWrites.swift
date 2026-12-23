@@ -136,7 +136,7 @@ struct ToolSwitchState: Equatable {
 }
 
 /// A write tool was called while its service's "Allow tools that make changes" setting is off.
-struct WritesDisabledError: LocalizedError, CustomStringConvertible, Equatable {
+struct WritesDisabledError: ClientReadableError, CustomStringConvertible, Equatable {
     let tool: String
 
     var description: String {

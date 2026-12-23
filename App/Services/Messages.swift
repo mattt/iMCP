@@ -10,6 +10,16 @@ private let messagesDatabasePath = messagesDirectoryPath + "/chat.db"
 private let messagesDatabaseBookmarkKey: String = "me.mattt.iMCP.messagesDatabaseBookmark"
 private let messagesAttachmentsBookmarkKey: String = "me.mattt.iMCP.messagesAttachmentsBookmark"
 private let defaultLimit = 30
+private let maxChatLimit = 200
+
+/// Madrid can't filter conversations by name, so a query reads this many of the latest ones.
+private let maxScannedChats = 2000
+
+/// Madrid loads at most this many participants with each conversation.
+private let maxLoadedParticipants = 100
+
+/// Each participant that `messages_chats` filters by costs a database lookup.
+private let maxChatParticipants = 100
 private let defaultAttachmentMaxBytes = 25 * 1024 * 1024
 
 /// Files are served base64-encoded, so one read allocates several times the
@@ -138,6 +148,45 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     var tools: [Tool] {
         Tool(
+            name: "messages_chats",
+            description:
+                "List conversations from the Messages app, newest activity first. Each has its @id (the chatId for messages_fetch), its name if it has one, its participants, and the date of its last message (lastMessageDate) if it has messages.",
+            inputSchema: .object(
+                properties: [
+                    "query": .string(
+                        description:
+                            "Text in the conversation's name or in a participant's phone number or email. Searches the \(maxScannedChats) conversations with the latest activity; truncated is true if there are more and the limit wasn't reached"
+                    ),
+                    "participants": .array(
+                        description:
+                            "Participant handles (phone or email), up to \(maxChatParticipants). Lists only conversations that include every one of them. Phone numbers should use E.164 format",
+                        items: .string(),
+                        maxItems: maxChatParticipants
+                    ),
+                    "limit": .integer(
+                        description: "Maximum conversations to return",
+                        default: .int(defaultLimit),
+                        minimum: 1,
+                        maximum: maxChatLimit
+                    ),
+                ],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "List Conversations",
+                readOnlyHint: true,
+                openWorldHint: false
+            )
+        ) { arguments in
+            try await self.activate(offeringUpgrade: false)
+
+            // The grant must stay open until the last read: SQLite opens the write-ahead log lazily.
+            let access = try self.openDatabase()
+            defer { access.stop() }
+            return try Self.conversations(from: arguments, in: access.database)
+        }
+
+        Tool(
             name: "messages_fetch",
             description:
                 "Fetch messages from the Messages app. Each message names the conversation it belongs to (isPartOf). The first message from each conversation includes its name and participants; later messages give only its @id.",
@@ -150,7 +199,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                     ),
                     "chatId": .string(
                         description:
-                            "Conversation @id, as reported in a message's isPartOf. Fetches only messages in that conversation"
+                            "Conversation @id, from messages_chats or a message's isPartOf. Fetches only messages in that conversation"
                     ),
                     "start": .string(
                         description:
@@ -378,6 +427,78 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             }
             return try self.readAttachment(id: id, maxBytes: maxBytes)
         }
+    }
+
+    /// The answer of `messages_chats`.
+    static func conversations(
+        from arguments: [String: Value],
+        in db: iMessage.Database
+    ) throws -> [String: Value] {
+        let query = try arguments.string("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let participants = try participants(from: arguments["participants"], maximum: maxChatParticipants)
+        let limit = try arguments.integer("limit") ?? defaultLimit
+        guard (1 ... maxChatLimit).contains(limit) else {
+            throw ArgumentError.invalid("limit must be from 1 to \(maxChatLimit)")
+        }
+
+        // One person can have several handles, so each person is a filter of their own.
+        // A person without a handle is an empty filter, which matches no conversation.
+        let predicate = ChatPredicate.and(
+            try Set(participants).map { participant in
+                try Task.checkCancellation()
+                return .participantHandles(Set(try db.fetchParticipant(matching: [participant])), match: .any)
+            }
+        )
+
+        try Task.checkCancellation()
+        var chats: [Chat]
+        var truncated = false
+        if query.isEmpty {
+            chats = try db.fetch(FetchRequest<Chat>(predicate: predicate, limit: limit))
+        } else {
+            // The extra conversation tells whether any are left out.
+            let scanned = try db.fetch(FetchRequest<Chat>(predicate: predicate, limit: maxScannedChats + 1))
+            chats = try scanned.prefix(maxScannedChats).filter { try matches($0, query: query, in: db) }
+            truncated = scanned.count > maxScannedChats && chats.count < limit
+            chats = Array(chats.prefix(limit))
+        }
+
+        log.debug("Listed \(chats.count) conversations")
+        var result: [String: Value] = [
+            "@context": "https://schema.org",
+            "@graph": .array(
+                chats.map { chat in
+                    var conversation: [String: Value] = [
+                        "@id": .string(chat.id.rawValue),
+                        "participant": .array(chat.participants.map { ["@id": .string($0.rawValue)] }),
+                    ]
+                    if let name = chat.displayName, !name.isEmpty {
+                        conversation["name"] = .string(name)
+                    }
+                    if let date = chat.lastMessageDate {
+                        conversation["lastMessageDate"] = .string(date.formatted(.iso8601))
+                    }
+                    return .object(conversation)
+                }
+            ),
+        ]
+        if truncated {
+            result["truncated"] = true
+        }
+        return result
+    }
+
+    /// Whether the text is in the conversation's name or in the handle of any of its participants.
+    private static func matches(_ chat: Chat, query: String, in db: iMessage.Database) throws -> Bool {
+        if ([chat.displayName ?? ""] + chat.participants.map(\.rawValue))
+            .contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        {
+            return true
+        }
+        // A conversation with this many participants can have more that weren't loaded.
+        guard chat.participants.count >= maxLoadedParticipants else { return false }
+        return try db.fetchParticipants(for: chat.id, limit: Int(Int32.max))
+            .contains { $0.rawValue.localizedCaseInsensitiveContains(query) }
     }
 
     /// The attachments of the given messages (by guid), keyed by message guid, in chat.db
@@ -609,7 +730,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         return try operation()
     }
 
-    private enum AttachmentError: LocalizedError {
+    private enum AttachmentError: ClientReadableError {
         case missingID
         case notFound(String)
         case noFile(String)
@@ -734,10 +855,14 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     /// The participants to filter by, or an empty array when the caller gave none.
-    static func participants(from value: Value?) throws -> [String] {
+    /// More values than `maximum`, repeats included, are an error.
+    static func participants(from value: Value?, maximum: Int? = nil) throws -> [String] {
         guard let value, !value.isNull else { return [] }
         guard let values = value.arrayValue else {
             throw ArgumentError.invalid("participants must be an array of strings")
+        }
+        if let maximum, values.count > maximum {
+            throw ArgumentError.invalid("participants must have at most \(maximum) values")
         }
         return try values.map { value in
             guard let participant = value.stringValue else {
@@ -801,7 +926,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         return FileManager.default.isReadableFile(atPath: messagesDatabasePath)
     }
 
-    private enum DatabaseAccessError: LocalizedError {
+    private enum DatabaseAccessError: ClientReadableError {
         case noBookmarkFound
         case securityScopeAccessFailed
         case invalidParticipants

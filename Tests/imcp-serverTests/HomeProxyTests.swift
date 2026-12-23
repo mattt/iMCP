@@ -51,6 +51,84 @@ final class HomeProxyTests: XCTestCase {
         let reactivated = await backend.isActivated
         XCTAssertTrue(reactivated)
     }
+
+    /// A service that can't ask the person refuses every change without reaching the helper.
+    func testRefusesChangesWithoutAConfirmer() async throws {
+        let service = HomeService(keyStore: MemoryKeyStore(), pendingKeyStore: MemoryKeyStore())
+        let calls: [(String, [String: Value])] = [
+            ("characteristics_write", ["characteristic": "id", "value": true]),
+            ("scenes_execute", ["scene": "id"]),
+            ("not_a_home_tool", [:]),
+        ]
+        for (tool, input) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch let error as HomeError {
+                XCTAssertTrue(error.message.contains("nothing was changed"), tool)
+            }
+        }
+        let active = await service.isActivated
+        XCTAssertFalse(active)
+    }
+
+    /// A change that the helper would refuse stops before iMCP connects to look anything up, or asks.
+    /// The key store throws, so a call that gets as far as connecting can't launch a helper.
+    func testRefusesInvalidChangesBeforeConnecting() async throws {
+        let keyStore = UnreadableKeyStore()
+        let confirmer = ConfirmationRecorder()
+        let service = HomeService(keyStore: keyStore, pendingKeyStore: keyStore, confirmer: confirmer)
+        let extraKeys = Dictionary(uniqueKeysWithValues: (0 ..< 10_000).map { ("key\($0)", Value.array([])) })
+        let calls: [(String, [String: Value], String)] = [
+            ("rooms_create", ["name": "Den", "surprise": []], "Unknown argument"),
+            (
+                "scenes_create", ["name": "Night", "actions": [["surprise": [], "characteristic": "id", "value": 1]]],
+                "Unknown argument"
+            ),
+            ("rooms_create", extraKeys.merging(["name": "Den"]) { $1 }, "too many parts"),
+            ("not_a_home_tool", [:], "Unknown Home tool"),
+        ]
+        for (tool, input, message) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(message), "\(tool): \(error)")
+            }
+        }
+        XCTAssertEqual(keyStore.reads.value, 0)
+
+        // A valid change gets as far as connecting.
+        do {
+            _ = try await service.call("rooms_create", ["name": "Den"])
+            XCTFail("The change must stop when iMCP can't connect.")
+        } catch {
+            XCTAssertTrue(error is UnreadableKeyStore.ReadError, "\(error)")
+        }
+        XCTAssertEqual(keyStore.reads.value, 1)
+        XCTAssertEqual(confirmer.requests.value, 0)
+    }
+}
+
+/// A key store that can't be read, which stops a connection before it launches a helper.
+private final class UnreadableKeyStore: HomeHelperKeyStore {
+    struct ReadError: Error {}
+    let reads = OSAllocatedCounter()
+    func read() throws -> SymmetricKey? {
+        reads.increment()
+        throw ReadError()
+    }
+    func save(_ key: SymmetricKey) throws {}
+    func delete() throws {}
+}
+
+/// Counts what it is asked and approves nothing.
+private struct ConfirmationRecorder: OutboundConfirming {
+    let requests = OSAllocatedCounter()
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+        requests.increment()
+        return .declined
+    }
 }
 
 final class HomeHelperPairingTests: XCTestCase {
