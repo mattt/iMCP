@@ -68,6 +68,17 @@ final class MailTests: XCTestCase {
         XCTAssertTrue(localIndex?["description"]?.stringValue?.contains("before search filters") ?? false)
     }
 
+    func testMailMessageURL() throws {
+        let link = try XCTUnwrap(mailMessageURL(for: "<Ab+/%?#@example.com>"))
+        XCTAssertEqual(link, "message://%3CAb%2B%2F%25%3F%23%40example.com%3E")
+        XCTAssertEqual(URL(string: link)?.absoluteString, link)
+        XCTAssertEqual(mailMessageURL(for: "Ab+/%?#@example.com"), link)
+        XCTAssertNil(mailMessageURL(for: nil))
+        for id in ["1234", "@example.com", "a@", "a@b@c", "a b@c", "a..b@c", "<a@b", "a@b\nBcc:x"] {
+            XCTAssertNil(mailMessageURL(for: id), id)
+        }
+    }
+
     func testCompositionEncodingAndFailure() throws {
         let composition = MailComposition(
             to: "a@example.com,b@example.com",
@@ -132,6 +143,7 @@ final class MailIndexTests: XCTestCase {
         let newest = try XCTUnwrap(result.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
         XCTAssertEqual(newest["@id"], "V10:1:3")
         XCTAssertEqual(newest["mailbox"], "V10:1")
+        XCTAssertEqual(newest["messageURL"], "message://%3Cmessage-3%40example.com%3E")
         XCTAssertEqual(newest["subject"], "Budget follow-up")
         XCTAssertEqual(newest["sender"]?.objectValue?["email"], "alice@example.com")
         // The index stores seconds since 1970, so another epoch would shift this date by years.
@@ -261,6 +273,7 @@ final class MailIndexTests: XCTestCase {
         let result = try await call("mail_messages_read", ["id": .string(id)])
         let content = try XCTUnwrap(result.objectValue)
         XCTAssertEqual(content["@id"], "V10:1:1")
+        XCTAssertEqual(content["messageURL"], "message://%3Cmessage-1%40example.com%3E")
         XCTAssertEqual(content["text"], "The draft budget is attached.")
         XCTAssertEqual(content["encodingFormat"], "text/plain")
         XCTAssertEqual(
@@ -269,6 +282,28 @@ final class MailIndexTests: XCTestCase {
         )
         let headers = try XCTUnwrap(content["headers"]?.arrayValue)
         XCTAssertTrue(headers.contains(["name": "Subject", "value": "Quarterly budget"]))
+    }
+
+    func testReadLinksOnlyOneWellFormedMessageIDWithANumericIndexKey() async throws {
+        try fixture.execute("UPDATE messages SET message_id = '1234' WHERE ROWID = 1")
+        let page = try await call("mail_messages_search", ["subject": "Quarterly budget"])
+        let item = try XCTUnwrap(page.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
+        XCTAssertEqual(item["messageURL"], .null)
+        XCTAssertEqual(item["@id"], "V10:1:1")
+
+        for fields in [
+            "Subject: No ID", "Message-ID: <a@b", "Message-ID: a@b>", "Message-ID: <<a@b>>",
+            "Message-ID: <a@b>\nMessage-Id: <second@b>",
+        ] {
+            try fixture.writeMessage(rowID: 1, mime: fields + "\n\nBody")
+            let value = try await call("mail_messages_read", ["id": "V10:1:1"])
+            XCTAssertEqual(value.objectValue?["messageURL"], .null, fields)
+            XCTAssertEqual(value.objectValue?["@id"], "V10:1:1")
+        }
+
+        try fixture.writeMessage(rowID: 1, mime: "Message-Id: <ok@example.com>\n\nBody")
+        let value = try await call("mail_messages_read", ["id": "V10:1:1"])
+        XCTAssertEqual(value.objectValue?["messageURL"], "message://%3Cok%40example.com%3E")
     }
 
     func testReadReturnsTheTextOfAPartialMessage() async throws {
@@ -483,7 +518,7 @@ private final class MailFixture {
         try data.write(to: inbox.appendingPathComponent("Data/Messages/\(name)"))
     }
 
-    private func execute(_ sql: String) throws {
+    func execute(_ sql: String) throws {
         guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
             throw Failure(message: String(cString: sqlite3_errmsg(writer)))
         }

@@ -96,7 +96,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_messages_search",
             description:
-                "Search local sender and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
+                "Search local sender and subject metadata. messageURL links to Apple Mail when the index contains a usable Message-ID. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
             inputSchema: .object(
                 properties: [
                     "sender": .string(
@@ -182,7 +182,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_messages_read",
             description:
-                "Read local MIME content by a returned message identifier. HTML is returned as labeled data; remote content is never loaded. Attachments are listed without their content; isStoredSeparately marks parts that Mail keeps outside the message file.",
+                "Read local MIME content by a returned message identifier. messageURL links to Apple Mail when the message has a usable Message-ID. HTML is returned as labeled data; remote content is never loaded. Attachments are listed without their content; isStoredSeparately marks parts that Mail keeps outside the message file.",
             inputSchema: .object(
                 properties: [
                     "id": .string(
@@ -517,6 +517,28 @@ extension Envelope.Mailbox {
     }
 }
 
+/// Apple Mail expects the Message-ID in angle brackets as a single encoded URL component.
+/// Some versions of the Mail index store a numeric key instead of an Internet Message-ID.
+func mailMessageURL(for messageID: String?) -> String? {
+    guard var id = messageID else { return nil }
+    if id.hasPrefix("<"), id.hasSuffix(">") {
+        id = String(id.dropFirst().dropLast())
+    }
+    // Accept the common dot-atom form and leave unusual or malformed IDs unlinked.
+    let parts = id.split(separator: "@", omittingEmptySubsequences: false)
+    let atom = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "!#$%&'*+-/=?^_`{|}~"))
+    guard parts.count == 2,
+        parts.allSatisfy({ part in
+            part.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { word in
+                !word.isEmpty && word.unicodeScalars.allSatisfy { $0.isASCII && atom.contains($0) }
+            }
+        })
+    else { return nil }
+
+    let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+    return "<\(id)>".addingPercentEncoding(withAllowedCharacters: unreserved).map { "message://\($0)" }
+}
+
 extension Envelope.Message {
     /// The record as a JSON object for tool output.
     var value: Value {
@@ -524,6 +546,7 @@ extension Envelope.Message {
             "@id": .string(id.description),
             // The string form of the home mailbox's `Mailbox.ID`, `store:rowID`.
             "mailbox": .string("\(id.store):\(id.mailboxID)"),
+            "messageURL": mailMessageURL(for: messageID).map(Value.string) ?? .null,
             "subject": subject.map(Value.string) ?? .null,
             "sender": [
                 "email": sender.map(Value.string) ?? .null
@@ -537,10 +560,15 @@ extension Envelope.Message {
 extension Envelope.Content {
     /// The content as a JSON object for tool output.
     func value(for identifier: Envelope.Message.Identifier) -> Value {
-        [
+        // Envelope normalizes unmatched brackets and picks the first Message-ID.
+        // Only link a single header whose original brackets are well formed.
+        let ids = headers.filter { $0.name.lowercased() == "message-id" }
+        let link = ids.count == 1 ? mailMessageURL(for: ids[0].value) : nil
+        return [
             "@context": "https://schema.org",
             "@type": "EmailMessage",
             "@id": .string(identifier.description),
+            "messageURL": link.map(Value.string) ?? .null,
             "headers": .array(headers.map { ["name": .string($0.name), "value": .string($0.value)] }),
             "text": .string(body),
             "encodingFormat": .string(mediaType),
