@@ -332,6 +332,17 @@ final class ToolErrorResultTests: XCTestCase {
         XCTAssertEqual(generated, "Error: \(bare.localizedDescription)")
     }
 
+    /// The message can quote what the client sent, which can hold the domain and the digits of the code.
+    func testAMessageThatHoldsTheDomainAndCodeApartStillGetsBoth() async throws {
+        let error = NSError(
+            domain: "CalendarError",
+            code: 3,
+            userInfo: [NSLocalizedDescriptionKey: "No event found with identifier CalendarError30"]
+        )
+        let described = try await text(for: error)
+        XCTAssertEqual(described, "Error: No event found with identifier CalendarError30 (CalendarError 3)")
+    }
+
     func testAnErrorWithoutAMessageIsDescribedAsSwiftDescribesIt() async throws {
         enum Plain: Error { case failed(Int) }
         let plain = try await text(for: Plain.failed(3))

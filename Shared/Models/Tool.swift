@@ -102,9 +102,10 @@ extension CallTool.Result {
         var message = systemError.localizedDescription
             .adding(systemError.localizedFailureReason)
             .adding(systemError.localizedRecoverySuggestion)
-        // The description that Foundation makes for an error without one names both.
-        if !message.contains(systemError.domain) || !message.contains("\(systemError.code)") {
-            message += " (\(systemError.domain) \(systemError.code))"
+        // Foundation's description of an error without one ends with the second form.
+        let (domain, code) = (systemError.domain, systemError.code)
+        if !message.contains("(\(domain) \(code))"), !message.contains("(\(domain) error \(code).)") {
+            message += " (\(domain) \(code))"
         }
         if let cause = systemError.userInfo[NSUnderlyingErrorKey] as? NSError {
             message += " (caused by \(cause.domain) \(cause.code))"
