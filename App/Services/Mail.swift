@@ -482,8 +482,16 @@ struct MailToolError: ClientReadableError, CustomStringConvertible {
             return "Mail reading is busy. Try again later; iMCP does not wait for database locks."
         case Envelope.MailError.unsupportedMailbox:
             return "Unsupported mailbox storage mapping. Metadata search and composition remain available."
-        default:
+        case Envelope.MailError.notContained:
+            // Envelope's message holds the item's full path.
+            return "An item in the Mail store is outside the Mail folder, so iMCP didn't read it."
+        case is Envelope.MailError, is Envelope.EmlxError,
+            is Envelope.Message.FetchRequest.ValidationError, is any ClientReadableError:
             return underlying.localizedDescription
+        default:
+            // Another error's text can hold file paths, so give only its domain and code.
+            let error = underlying as NSError
+            return "iMCP couldn't read Mail (\(error.domain) \(error.code))."
         }
     }
 }
