@@ -96,11 +96,14 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
         Tool(
             name: "mail_messages_search",
             description:
-                "Search local sender and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
+                "Search local sender, recipient and subject metadata. Filters combine with AND; newest first. To get the next page, pass nextCursor as cursor with the same filters. Does not search bodies or download messages. Sync status is unknown; empty results do not prove the server mailbox is empty.",
             inputSchema: .object(
                 properties: [
                     "sender": .string(
                         description: "Sender address substring"
+                    ),
+                    "recipient": .string(
+                        description: "To or Cc address or display name substring"
                     ),
                     "subject": .string(
                         description: "Subject substring"
@@ -144,6 +147,7 @@ final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
 
             var request = Envelope.Message.FetchRequest()
             request.sender = try self.argument("sender", in: arguments, as: \.stringValue)
+            request.recipient = try self.argument("recipient", in: arguments, as: \.stringValue)
             request.subject = try self.argument("subject", in: arguments, as: \.stringValue)
             if let mailbox = arguments["mailbox"], !mailbox.isNull {
                 request.mailboxID = try self.mailboxID(from: mailbox)
@@ -480,6 +484,9 @@ struct MailToolError: ClientReadableError, CustomStringConvertible {
                 "Mail reading is unavailable because the index is not in WAL mode. iMCP will not change Mail's database settings."
         case Envelope.MailError.databaseBusy:
             return "Mail reading is busy. Try again later; iMCP does not wait for database locks."
+        case Envelope.MailError.unsupportedSchema:
+            return
+                "This Mail index does not support the requested operation. If filtering by recipient, try removing that filter."
         case Envelope.MailError.unsupportedMailbox:
             return "Unsupported mailbox storage mapping. Metadata search and composition remain available."
         case Envelope.MailError.notContained:
@@ -526,7 +533,8 @@ extension Envelope.Message {
             "mailbox": .string("\(id.store):\(id.mailboxID)"),
             "subject": subject.map(Value.string) ?? .null,
             "sender": [
-                "email": sender.map(Value.string) ?? .null
+                "email": sender.map(Value.string) ?? .null,
+                "name": senderName.map(Value.string) ?? .null,
             ],
             "dateReceived": .string(date.formatted(.iso8601)),
             "isRead": .bool(isRead),
