@@ -73,7 +73,11 @@ final class ServiceWritesTests: XCTestCase {
 
     func testShippedServicesClassifyTheirWriteTools() {
         XCTAssertEqual(MusicService.shared.writeToolNames, ["music_control", "music_library_add"])
-        XCTAssertEqual(MailService.shared.writeToolNames, ["mail_compose"])
+        XCTAssertEqual(MailService(automationEnabled: { false }).writeToolNames, ["mail_compose"])
+        XCTAssertEqual(
+            MailService(automationEnabled: { true }).writeToolNames,
+            ["mail_compose", "mail_messages_update", "mail_messages_move"]
+        )
     }
 
     /// The camera, microphone, and screen tools need "Allow tools that make changes", like any write.

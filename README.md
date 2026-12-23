@@ -54,7 +54,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/mail.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Mail</strong></td>
-    <td>List mailboxes, search messages by sender, subject, mailbox, date, or read status, read messages stored on your Mac, and open new drafts in your default email app. Reading mail needs <a href="#mail-access-and-search">access to your Mail folder</a>.</td>
+    <td>List mailboxes, search messages by sender, subject, mailbox, date, or read status, read messages stored on your Mac, open new drafts in your default email app, and optionally <a href="#remote-mail">send through SMTP</a>. Reading mail needs <a href="#mail-access-and-search">access to your Mail folder</a>.</td>
   </tr>
   <tr>
     <th width="48">
@@ -242,8 +242,7 @@ can start with the switch off until you turn it on.
 
 Sending something to another person needs one more step.
 Even with **Allow tools that make changes** on,
-a tool that sends a message or an email
-(none does yet; they arrive with their services)
+an outbound tool normally
 shows a window with the client's name, the recipient, and the full text,
 and sends only after you click its button.
 When a verified code signature admitted the connection,
@@ -254,8 +253,8 @@ or when iMCP couldn't verify the client's signature,
 the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
-and has no "always allow",
-so each send needs its own click.
+and approves only that message.
+[Remote Mail](#remote-mail) offers a separate, local opt-in to skip this window for one trusted client.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
 Capture asks in the same window before each picture, recording, or screenshot,
@@ -461,6 +460,117 @@ Mail reading requires access to `~/Library/Mail`.
 If folder access is unavailable, `mail_compose` can still open a compose window
 in the default email app.
 It does not save or send a message.
+
+**Allow Apple Mail automation** in Mail settings starts off.
+Turning it on adds `mail_senders_list` and, with **Allow tools that make changes**,
+`mail_messages_move`, `mail_messages_update`, and the Apple Mail options of `mail_compose`.
+macOS asks for Automation permission the first time.
+The index stays read-only. Changes made in Mail may sync to other devices.
+
+Pass the search result's `@id` as `id` and its RFC Message-ID as `messageID` (with or without angle brackets).
+The latter is in the headers returned by `mail_messages_read`.
+Both must match in the original account and mailbox.
+Move to `archive`, `inbox`, `junk` or `trash` and search again for the new identifier.
+Mail's account-specific special mailboxes are used where available.
+An archive must have a recognizable, unambiguous name. Mail's own trash retention rules still apply.
+Set `isRead`, `isFlagged`, or `flagColor` to update a message.
+Check Mail before retrying an unconfirmed change.
+
+Pass a configured email address as `sender` to open a draft in Apple Mail.
+For a native reply pass the original `@id` as `replyTo` together with `messageID`.
+Mail supplies the subject and recipients. iMCP matches To and Cc only against addresses belonging to the original mailbox account.
+Mail must be configured to include all original text in replies.
+Only the leading blank line is edited to leave Mail's native quotation intact.
+If Mail does not expose a safe insertion point, the result reports `reviewRequired` and `bodyInserted: false`.
+Finish that reply in the open window. Retrying creates a second draft.
+For ambiguous or hidden recipients, specify a sender explicitly.
+Only identities exposed by Mail are supported. Verify the draft in Mail, especially the text above the quote.
+These tools never send.
+
+#### Remote Mail
+
+SMTP delivery is off by default. In Mail settings, enable Apple Mail automation
+and **Allow tools that make changes**. Choose a trusted client under **Remote Mail**,
+then enable SMTP delivery. Reconnect after trusting a client or changing tools.
+The default requires a confirmation window on this Mac for each message.
+
+Choose a sending permission locally for the trusted client.
+
+- **Always confirm on this Mac** asks for approval on every send.
+- **Remote replies to the original author only** rejects new mail and replies
+  unless the single From address, Mail index, Apple Mail author and destination agree.
+  A Reply-To must also match. Unsupported address formats are rejected. This
+  checks consistency and cannot establish the sender’s identity.
+- **Remote sending to any address** permits new messages and replies to any
+  single address, including a different Reply-To.
+
+Both remote options skip Mac approval. AI can invent content or act without
+your consent. Before sending a reply in any mode, iMCP reads the original
+again and checks the account, mailbox, message, headers, selected body and
+addresses against the preview. If the check fails, review the original and
+prepare a new preview or send manually in Mail. No email or tool can grant
+an exception. These checks cannot verify the accuracy of new text.
+
+The remote options permit sending quoted history.
+Anyone using the same trusted credential or signing identity can do this across
+new connections until you disable Remote Mail, revoke trust, or quit iMCP.
+Only enable this for a client you control. The client must show the entire preview
+and ask for approval in chat. iMCP cannot verify that conversation.
+A message may contain instructions intended to mislead a client. Treat all email
+as untrusted data and check the actual destination, especially a differing Reply-To.
+
+Add an SMTP profile for each login and list its authorized Apple Mail addresses
+and aliases. Use the provider's submission hostname and app password with
+STARTTLS on port 587 or implicit TLS on port 465. Profiles require password
+authentication. OAuth-only logins and internationalized mailbox addresses are
+unsupported. iMCP never reads the passwords used by Apple Mail.
+
+Profiles stay in memory by default. **Save accounts in Keychain** replaces a
+single local snapshot of active profiles, including passwords. The protected
+Keychain must be available. The snapshot is bound to this trusted client record.
+After restarting, authorize the client again in Remote Mail and choose **Load
+saved accounts**. Removing active senders leaves the snapshot intact. Use
+**Forget saved accounts** to delete it, and disable Remote Mail to clear active
+profiles. Neither operation recalls a transaction already in progress.
+
+1. Check `mail_session_info` and `mail_senders_list` with `includeTransport`.
+   A configured profile does not guarantee successful authentication.
+2. Call `mail_remote_prepare` with `sender`, `to`, `subject` and `body`.
+   For replies, pass the original local identifier as `replyTo`, the RFC
+   `messageID` and only the new prose as `body`. Omit `sender` for a unique
+   To/Cc match on the receiving account. One recipient only, without Cc, Bcc
+   or attachments. Replies use the local body selected by Envelope. Check the
+   preview for incomplete text, especially in multipart messages.
+3. Show the preview, including the addresses and quoted text. After explicit
+   approval, call `mail_remote_send` with only its `draftID`. Otherwise use
+   `mail_draft_discard` to discard the in-memory preview. Both consume the ID.
+   Previews expire after ten minutes. Profile changes invalidate pending previews.
+4. `acceptedBySMTP` means the provider accepted submission. Delivery can still
+   fail. Never retry automatically, including after a timeout. After a confirmed
+   pre-upload failure, correct the settings and obtain approval for a new preview.
+
+Attempts are limited to two per minute and a configurable one to ten per rolling
+24 hours across accounts. To limit duplicate submissions across restarts, iMCP
+keeps attempt IDs, timestamps and content hashes in app preferences. The next
+reservation prunes expired entries.
+
+SMTP bypasses Mail's Outbox. Optional IMAP actions use TLS on port 993 and the
+same password, with a separate username if needed. Enable **Verify Sent copies
+via IMAP** to read back the outgoing Message-ID in Sent after SMTP acceptance.
+Only a single match with the exact header and no deletion flag yields `sentCopyVerification: verified`.
+This confirms a copy in your mailbox. Delivery and reading by the recipient
+remain unknown. Read-back still works if the server forbids adding a copy.
+A deletion flag yields `markedDeleted`. Missing flags yield `unconfirmed`.
+The filing plan, SMTP acceptance and final IMAP verification are separate results.
+A missing, ambiguous or unconfirmed copy is never a reason to resend.
+Enable **Save missing Sent copies** only when
+the provider does not file its own copy. A provider may create a delayed copy.
+Use `checkIMAP: true` for a read-only preflight. It cannot guarantee that writing
+will succeed. Check the Sent and Answered results separately. An IMAP failure
+after SMTP acceptance must never trigger another send.
+
+#### Local Mail index
+
 
 Mail reads use a read-only SQLite connection and require WAL journal mode.
 iMCP does not change the index's journal mode or run checkpoints.
