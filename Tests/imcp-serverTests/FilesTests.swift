@@ -1,6 +1,7 @@
 import Foundation
 import MCP
 import XCTest
+import os
 
 /// These tests use temporary folders only.
 final class FilesTests: XCTestCase {
@@ -622,6 +623,431 @@ final class FilesTests: XCTestCase {
             access.roots.map { FilesRootStatus(name: $0.name, path: $0.url.path, state: .available) }
         }
         func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T { try body(access) }
+    }
+
+    // MARK: - Finder tags
+
+    func testTagsAreSetWithThePersonsColorsAndReadBackByFinder() async throws {
+        let saved = FilesTools.tagCatalog
+        FilesTools.tagCatalog = { names in names.contains("Work") ? ["Work": 5] : [:] }
+        defer { FilesTools.tagCatalog = saved }
+        let file = shared.appendingPathComponent("report.pdf")
+        try Data("x".utf8).write(to: file)
+        try FileManager.default.createDirectory(
+            at: shared.appendingPathComponent("Folder"),
+            withIntermediateDirectories: true
+        )
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        func call(_ name: String, _ arguments: [String: Value]) async throws -> [String: Value] {
+            try await XCTUnwrap(tools.first { $0.name == name })(arguments).objectValue ?? [:]
+        }
+        func finderTags(_ url: URL) throws -> [String] {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        }
+        func label(_ url: URL) throws -> Int? {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.labelNumberKey]).labelNumber
+        }
+
+        // A named color wins; a tag without one takes the person's color for it, or none.
+        _ = try await call(
+            "files_set_tags",
+            ["path": "Shared/report.pdf", "tags": [["name": "Taxes", "color": "red"], "Work", "Plain"]]
+        )
+        XCTAssertEqual(try finderTags(file), ["Taxes", "Work", "Plain"])
+        XCTAssertEqual(try label(file), 6)
+        let read = try await call("files_tags", ["path": "Shared/report.pdf"])
+        XCTAssertEqual(
+            read["tags"],
+            [
+                ["name": "Taxes", "color": "red"], ["name": "Work", "color": "yellow"],
+                ["name": "Plain", "color": "none"],
+            ]
+        )
+        XCTAssertNotNil(read["colorLabels"]?.objectValue?["red"])
+        let stat = try await call("files_stat", ["path": "Shared/report.pdf"])
+        XCTAssertEqual(stat["tags"]?.arrayValue?.count, 3)
+
+        // Remove, then a batch over a file, a folder and a missing path.
+        let removed = try await call(
+            "files_set_tags",
+            ["path": "Shared/report.pdf", "tags": ["taxes"], "mode": "remove"]
+        )
+        XCTAssertEqual(removed["changed"], true)
+        XCTAssertEqual(try finderTags(file), ["Work", "Plain"])
+        XCTAssertEqual(try label(file), 5)
+        let batch = try await call(
+            "files_set_tags",
+            [
+                "paths": ["Shared/report.pdf", "Shared/Folder", "Shared/missing.txt"],
+                "tags": .string(#"[{"name":"Done","color":"green"}]"#),
+                "mode": "replace",
+            ]
+        )
+        XCTAssertEqual(batch["changed"], .int(2))
+        XCTAssertEqual(batch["failed"]?.arrayValue?.count, 1)
+        XCTAssertEqual(try finderTags(shared.appendingPathComponent("Folder")), ["Done"])
+        XCTAssertEqual(try label(file), 2)
+
+        // Clearing every tag removes the attributes, and an unknown color is refused.
+        _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [], "mode": "replace"])
+        XCTAssertEqual(try finderTags(file), [])
+        XCTAssertEqual(try label(file), 0)
+        do {
+            _ = try await call(
+                "files_set_tags",
+                ["path": "Shared/report.pdf", "tags": [["name": "A", "color": "pink"]]]
+            )
+            XCTFail("An unknown color must be refused")
+        } catch {}
+
+        // Tags can't be set while changes are off.
+        let off = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })
+        do {
+            _ = try await XCTUnwrap(off.first { $0.name == "files_set_tags" })(
+                ["path": "Shared/report.pdf", "tags": ["Work"]]
+            )
+            XCTFail("Tags must not change while changes are off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "files_set_tags"))
+        }
+        XCTAssertEqual(try finderTags(file), [])
+    }
+
+    /// Reading tags reports the stored colors, without the lookup that tags a scratch file.
+    func testReadingTagsLooksUpNoColors() async throws {
+        let saved = FilesTools.tagCatalog
+        FilesTools.tagCatalog = { _ in
+            XCTFail("Reading must not look up colors")
+            return ["Work": 5]
+        }
+        defer { FilesTools.tagCatalog = saved }
+        let file = shared.appendingPathComponent("a.txt")
+        try Data("x".utf8).write(to: file)
+        try setTagData(try FilesTags.encode([.init(name: "Work", color: 1)]), on: file)
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        let result = try await XCTUnwrap(tools.first { $0.name == "files_tags" })(["path": "Shared/a.txt"])
+        XCTAssertEqual(result.objectValue?["tags"], [["name": "Work", "color": "gray"]])
+    }
+
+    private func setTagData(_ data: Data, on url: URL) throws {
+        let result = data.withUnsafeBytes {
+            setxattr(url.path, FilesTags.tagsAttribute, $0.baseAddress, data.count, 0, 0)
+        }
+        XCTAssertEqual(result, 0)
+    }
+
+    private func setTags(
+        _ path: String,
+        _ names: [String],
+        color: Int = 0,
+        mode: FilesTags.Mode = .add,
+        checkAllowed: () throws -> Void = {}
+    ) throws -> Value {
+        try FilesTags.set(
+            try access.resolve(path),
+            requests: names.map { .init(name: $0, color: color) },
+            mode: mode,
+            catalog: [:],
+            labels: [],
+            checkAllowed: checkAllowed
+        )
+    }
+
+    /// Another link to the file can be outside the shared folders, and it has the same tags.
+    func testAFileWithAnotherHardLinkIsNotTagged() throws {
+        let outside = sibling.appendingPathComponent("outside.txt")
+        try Data("x".utf8).write(to: outside)
+        try FileManager.default.linkItem(at: outside, to: shared.appendingPathComponent("inside.txt"))
+        XCTAssertThrowsError(try setTags("Shared/inside.txt", ["Work"])) {
+            guard case FilesError.hardLinked = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertEqual(getxattr(outside.path, FilesTags.tagsAttribute, nil, 0, 0, 0), -1)
+    }
+
+    func testTagsThatCannotBeReadAreLeftAlone() throws {
+        let file = shared.appendingPathComponent("a.txt")
+        try Data("x".utf8).write(to: file)
+        let damaged = Data("not a property list".utf8)
+        try setTagData(damaged, on: file)
+        XCTAssertThrowsError(try FilesTags.read(try access.resolve("Shared/a.txt")))
+        XCTAssertThrowsError(try setTags("Shared/a.txt", ["Work"]))
+        var stored = Data(count: 100)
+        let size = stored.withUnsafeMutableBytes {
+            getxattr(file.path, FilesTags.tagsAttribute, $0.baseAddress, 100, 0, 0)
+        }
+        XCTAssertEqual(stored.prefix(max(size, 0)), damaged)
+    }
+
+    func testOverlappingChangesKeepEveryTag() async throws {
+        let file = shared.appendingPathComponent("a.txt")
+        try Data("x".utf8).write(to: file)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0 ..< 50 {
+                group.addTask { _ = try self.setTags("Shared/a.txt", ["Tag \(index)"]) }
+            }
+            try await group.waitForAll()
+        }
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")).count, 50)
+    }
+
+    private func label(of name: String) throws -> Int? {
+        // A new URL each time, because a URL keeps the values that it read.
+        try URL(fileURLWithPath: shared.appendingPathComponent(name).path)
+            .resourceValues(forKeys: [.labelNumberKey]).labelNumber
+    }
+
+    func testAFailedLabelIsReportedAndRepairedByARetry() async throws {
+        let savedWrite = FilesTags.writeAttribute
+        let savedCatalog = FilesTools.tagCatalog
+        defer {
+            FilesTags.writeAttribute = savedWrite
+            FilesTools.tagCatalog = savedCatalog
+        }
+        FilesTools.tagCatalog = { _ in [:] }
+        for name in ["a.txt", "b.txt"] { _ = try write("x", to: name) }
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let red: Value = [["name": "Work", "color": "red"]]
+        let single: [String: Value] = ["path": "Shared/a.txt", "tags": red]
+        let batch: [String: Value] = ["paths": ["Shared/a.txt", "Shared/b.txt"], "tags": red]
+        let failLabels: (String, Data?, Int32) -> Int32 = { name, data, descriptor in
+            name == FilesTags.finderInfoAttribute ? EIO : savedWrite(name, data, descriptor)
+        }
+
+        // The tags change and the label doesn't, and the result says so.
+        FilesTags.writeAttribute = failLabels
+        let partial = try await tool(single).objectValue
+        XCTAssertEqual(partial?["tags"], red)
+        XCTAssertEqual(partial?["changed"], true)
+        XCTAssertEqual(partial?["partial"], true)
+        XCTAssertNotNil(partial?["error"]?.stringValue)
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [.init(name: "Work", color: 6)])
+        XCTAssertEqual(try label(of: "a.txt"), 0)
+
+        // In a batch, an item whose tags changed is partial, and one that didn't change at all has failed.
+        let mixed = try await tool(batch).objectValue
+        XCTAssertEqual(mixed?["changed"], 1)
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.count, 1)
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.first?.objectValue?["path"], "Shared/b.txt")
+        XCTAssertEqual(mixed?["items"]?.arrayValue?.first?.objectValue?["partial"], true)
+        XCTAssertEqual(mixed?["failed"]?.arrayValue?.count, 1)
+        XCTAssertEqual(mixed?["failed"]?.arrayValue?.first?.objectValue?["path"], "Shared/a.txt")
+        XCTAssertEqual(try label(of: "b.txt"), 0)
+
+        // A retry updates the labels although the tags match, and another one has nothing to do.
+        FilesTags.writeAttribute = savedWrite
+        let repaired = try await tool(batch).objectValue
+        XCTAssertEqual(repaired?["changed"], 2)
+        XCTAssertEqual(repaired?["failed"], [])
+        XCTAssertNil(repaired?["items"]?.arrayValue?.first?.objectValue?["partial"])
+        XCTAssertEqual(try label(of: "a.txt"), 6)
+        XCTAssertEqual(try label(of: "b.txt"), 6)
+        let unchanged = try await tool(batch).objectValue
+        XCTAssertEqual(unchanged?["changed"], 0)
+
+        // The same holds when the last tag is taken off.
+        let removal: [String: Value] = ["path": "Shared/a.txt", "tags": ["Work"], "mode": "remove"]
+        FilesTags.writeAttribute = failLabels
+        let removed = try await tool(removal).objectValue
+        XCTAssertEqual(removed?["partial"], true)
+        XCTAssertEqual(try label(of: "a.txt"), 6)
+        FilesTags.writeAttribute = savedWrite
+        _ = try await tool(removal)
+        XCTAssertEqual(try label(of: "a.txt"), 0)
+    }
+
+    /// If the tags can't be written, the label is left as it was.
+    func testAFailedTagWriteChangesNothing() throws {
+        let saved = FilesTags.writeAttribute
+        defer { FilesTags.writeAttribute = saved }
+        _ = try write("x", to: "a.txt")
+        var written: [String] = []
+        FilesTags.writeAttribute = { name, _, _ in
+            written.append(name)
+            return EIO
+        }
+        XCTAssertThrowsError(try setTags("Shared/a.txt", ["Work"], color: 6))
+        XCTAssertEqual(written, [FilesTags.tagsAttribute])
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [])
+        XCTAssertEqual(try label(of: "a.txt"), 0)
+    }
+
+    func testABatchStopsWhenChangesAreTurnedOff() async throws {
+        for index in 0 ..< 4 { try Data("x".utf8).write(to: shared.appendingPathComponent("\(index).txt")) }
+        // On for the check at the start, the one before the batch, and the two checks of each of the first two items.
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        let tools = FilesTools.tools(
+            provider: FixedFolders(access: access),
+            isEnabled: {
+                checks.withLock {
+                    $0 += 1; return $0 <= 6
+                }
+            }
+        )
+        let paths = (0 ..< 4).map { Value.string("Shared/\($0).txt") }
+        let result = try await XCTUnwrap(tools.first { $0.name == "files_set_tags" })(
+            ["paths": .array(paths), "tags": [["name": "Work", "color": "red"]]]
+        ).objectValue
+        XCTAssertEqual(result?["changed"], 2)
+        XCTAssertEqual(result?["items"]?.arrayValue?.count, 2)
+        XCTAssertEqual(result?["notAttempted"], .array(Array(paths.suffix(2))))
+        XCTAssertNotNil(result?["stopped"]?.stringValue)
+        XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/2.txt")), [])
+    }
+
+    /// Tags three files, and makes the second one wait for the lock after it passed the check before its path.
+    /// `stop` runs during that wait. Returns the batch's result.
+    private func tagWhileTheSecondFileWaits(
+        stop: (_ call: Task<Value, any Error>, _ isEnabled: OSAllocatedUnfairLock<Bool>) -> Void
+    ) async throws -> [String: Value] {
+        for index in 0 ..< 3 { _ = try write("x", to: "\(index).txt") }
+        let first = try access.resolve("Shared/0.txt")
+        let isEnabled = OSAllocatedUnfairLock(initialState: true)
+        let isHeld = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        let waiting = expectation(description: "The second file's check passed")
+        let tools = FilesTools.tools(
+            provider: FixedFolders(access: access),
+            isEnabled: {
+                // The first check after the first file has its tags is the one before the second path.
+                let isSecond = isHeld.withLock { held in
+                    guard !held, let tags = try? FilesTags.tags(of: first), !tags.isEmpty else { return false }
+                    held = true
+                    return true
+                }
+                guard isSecond else { return isEnabled.withLock { $0 } }
+                let held = DispatchSemaphore(value: 0)
+                // A lock is unlocked on the thread that locked it, so one block does both.
+                DispatchQueue.global().async {
+                    FilesTags.changes.lock()
+                    held.signal()
+                    release.wait()
+                    FilesTags.changes.unlock()
+                }
+                held.wait()
+                waiting.fulfill()
+                return true
+            }
+        )
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let call = Task {
+            try await tool([
+                "paths": ["Shared/0.txt", "Shared/1.txt", "Shared/2.txt"],
+                "tags": [["name": "Work", "color": "red"]],
+            ])
+        }
+        await fulfillment(of: [waiting], timeout: 10)
+        stop(call, isEnabled)
+        release.signal()
+        let result = try await call.value
+        return try XCTUnwrap(result.objectValue)
+    }
+
+    private func assertOnlyTheFirstFileIsTagged(
+        _ result: [String: Value],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        XCTAssertEqual(result["changed"], 1, file: file, line: line)
+        XCTAssertEqual(result["items"]?.arrayValue?.count, 1, file: file, line: line)
+        XCTAssertEqual(result["failed"], [], file: file, line: line)
+        XCTAssertEqual(result["notAttempted"], ["Shared/1.txt", "Shared/2.txt"], file: file, line: line)
+        for name in ["1.txt", "2.txt"] {
+            XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/\(name)")), [], file: file, line: line)
+        }
+    }
+
+    func testAChangeThatWaitedStopsWhenChangesAreTurnedOff() async throws {
+        let result = try await tagWhileTheSecondFileWaits { _, isEnabled in isEnabled.withLock { $0 = false } }
+        XCTAssertEqual(
+            result["stopped"]?.stringValue,
+            WritesDisabledError(tool: "files_set_tags").localizedDescription
+        )
+        try assertOnlyTheFirstFileIsTagged(result)
+    }
+
+    func testAChangeThatWaitedStopsWhenTheCallIsCancelled() async throws {
+        let result = try await tagWhileTheSecondFileWaits { call, _ in call.cancel() }
+        XCTAssertEqual(result["stopped"], "The call was cancelled.")
+        try assertOnlyTheFirstFileIsTagged(result)
+    }
+
+    /// `checkAllowed` runs with the lock held, so a link made there is one that appeared during the wait.
+    func testAHardLinkMadeDuringTheWaitIsRefused() throws {
+        let inside = try write("x", to: "inside.txt")
+        let outside = sibling.appendingPathComponent("outside.txt")
+        var checks = 0
+        XCTAssertThrowsError(
+            try setTags("Shared/inside.txt", ["Work"]) {
+                checks += 1
+                XCTAssertFalse(FilesTags.changes.try(), "The check must run with the lock held")
+                try FileManager.default.linkItem(at: inside, to: outside)
+            }
+        ) {
+            guard case FilesError.hardLinked = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(getxattr(outside.path, FilesTags.tagsAttribute, nil, 0, 0, 0), -1)
+    }
+
+    func testTheNumberOfTagsIsLimited() async throws {
+        _ = try write("x", to: "a.txt")
+        let tools = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { true })
+        let tool = try XCTUnwrap(tools.first { $0.name == "files_set_tags" })
+        let schema = try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(tool.inputSchema))
+        let tagsSchema = schema.objectValue?["properties"]?.objectValue?["tags"]?.objectValue
+        XCTAssertEqual(tagsSchema?["maxItems"], .int(FilesTools.maximumTags))
+
+        // The color keeps the test from looking up the colors that the person gave tags.
+        func tags(_ count: Int) -> Value {
+            .array((0 ..< count).map { ["name": .string("Tag \($0)"), "color": "none"] })
+        }
+        func text(_ value: Value) throws -> Value {
+            .string(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+        }
+        let most = tags(FilesTools.maximumTags)
+        let tooMany = tags(FilesTools.maximumTags + 1)
+        for refused in [tooMany, try text(tooMany)] {
+            do {
+                _ = try await tool(["path": "Shared/a.txt", "tags": refused])
+                XCTFail("Too many tags must be refused")
+            } catch {
+                XCTAssertEqual(
+                    error as? FilesError,
+                    .invalidArgument("tags must have at most \(FilesTools.maximumTags) tags")
+                )
+            }
+            XCTAssertEqual(try FilesTags.tags(of: try access.resolve("Shared/a.txt")), [])
+        }
+        for allowed in [most, try text(most)] {
+            let result = try await tool(["path": "Shared/a.txt", "tags": allowed, "mode": "replace"])
+            XCTAssertEqual(result.objectValue?["tags"], most)
+        }
+
+        // The limit counts the tags as sent, before the ones with the same name are joined.
+        let repeated = Value.array(Array(repeating: "Work", count: FilesTools.maximumTags + 1))
+        XCTAssertThrowsError(try FilesTags.requests(in: ["tags": repeated], maximum: FilesTools.maximumTags))
+    }
+
+    func testTagsWithTheSameNameAreJoinedInOrder() throws {
+        let requests = try FilesTags.requests(
+            in: [
+                "tags": [
+                    "Work", ["name": "Straße", "color": "blue"], "\u{E9}t\u{E9}", ["name": "WORK", "color": "red"],
+                    "STRASSE", "E\u{301}TE\u{301}", "work", "\u{1FB3}", "\u{3B1}\u{3B9}",
+                ]
+            ],
+            maximum: 9
+        )
+        XCTAssertEqual(
+            requests,
+            [
+                .init(name: "Work", color: 6), .init(name: "Straße", color: 4),
+                .init(name: "\u{E9}t\u{E9}", color: nil),
+                // These two fold to the same text, but they aren't the same name.
+                .init(name: "\u{1FB3}", color: nil), .init(name: "\u{3B1}\u{3B9}", color: nil),
+            ]
+        )
     }
 
     func testWriteToolsAreTheOnesTheGateHides() throws {

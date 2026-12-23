@@ -48,12 +48,9 @@ final class MapsService: NSObject, Service {
                     "region": .object(
                         description: "Region to bias search results",
                         properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                            "radius": .number(
-                                description: "Search radius in meters",
-                                default: .double(defaultSearchRadius)
-                            ),
+                            "latitude": .latitude,
+                            "longitude": .longitude,
+                            "radius": .searchRadius(default: defaultSearchRadius),
                         ],
                         required: ["latitude", "longitude"],
                         additionalProperties: false
@@ -88,17 +85,10 @@ final class MapsService: NSObject, Service {
             searchRequest.naturalLanguageQuery = query
 
             // Configure region if provided
-            if let regionArg = arguments["region"]?.objectValue,
-                let lat = regionArg["latitude"]?.doubleValue,
-                let lon = regionArg["longitude"]?.doubleValue
-            {
-                let radius = regionArg["radius"]?.doubleValue ?? defaultSearchRadius
-                let center = CLLocationCoordinate2D(latitude: lat, longitude: lon)
-                let region = MKCoordinateRegion(
-                    center: center,
-                    latitudinalMeters: radius,
-                    longitudinalMeters: radius
-                )
+            if let region = try arguments.object(
+                "region",
+                { try $0.searchRegion(default: defaultSearchRadius) }
+            ) {
                 searchRequest.region = region
             }
 
@@ -144,27 +134,11 @@ final class MapsService: NSObject, Service {
                     "originAddress": .string(
                         description: "Origin address"
                     ),
-                    "originCoordinates": .object(
-                        description: "Origin coordinates",
-                        properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                        ],
-                        required: ["latitude", "longitude"],
-                        additionalProperties: false
-                    ),
+                    "originCoordinates": .coordinates(description: "Origin coordinates"),
                     "destinationAddress": .string(
                         description: "Destination address"
                     ),
-                    "destinationCoordinates": .object(
-                        description: "Destination coordinates",
-                        properties: [
-                            "latitude": .number(),
-                            "longitude": .number(),
-                        ],
-                        required: ["latitude", "longitude"],
-                        additionalProperties: false
-                    ),
+                    "destinationCoordinates": .coordinates(description: "Destination coordinates"),
                     "transportType": .string(
                         description: "Transport type for the route",
                         default: "automobile",
@@ -181,10 +155,11 @@ final class MapsService: NSObject, Service {
         ) { arguments in
             // Need either origin address or coordinates
             guard
-                arguments["originAddress"]?.stringValue != nil
-                    || (arguments["originCoordinates"]?.objectValue?["latitude"]?.doubleValue != nil
-                        && arguments["originCoordinates"]?.objectValue?["longitude"]?.doubleValue
-                            != nil)
+                let origin = try Self.endpoint(
+                    address: "originAddress",
+                    coordinates: "originCoordinates",
+                    in: arguments
+                )
             else {
                 throw NSError(
                     domain: "MapsServiceError",
@@ -195,11 +170,11 @@ final class MapsService: NSObject, Service {
 
             // Need either destination address or coordinates
             guard
-                arguments["destinationAddress"]?.stringValue != nil
-                    || (arguments["destinationCoordinates"]?.objectValue?["latitude"]?.doubleValue
-                        != nil
-                        && arguments["destinationCoordinates"]?.objectValue?["longitude"]?
-                            .doubleValue != nil)
+                let destination = try Self.endpoint(
+                    address: "destinationAddress",
+                    coordinates: "destinationCoordinates",
+                    in: arguments
+                )
             else {
                 throw NSError(
                     domain: "MapsServiceError",
@@ -230,15 +205,8 @@ final class MapsService: NSObject, Service {
             }
 
             // Get origin and destination
-            let originItem = try await self.getMapItem(
-                address: arguments["originAddress"]?.stringValue,
-                coordinates: arguments["originCoordinates"]?.objectValue
-            )
-
-            let destinationItem = try await self.getMapItem(
-                address: arguments["destinationAddress"]?.stringValue,
-                coordinates: arguments["destinationCoordinates"]?.objectValue
-            )
+            let originItem = try await self.getMapItem(for: origin)
+            let destinationItem = try await self.getMapItem(for: destination)
 
             // Set up directions request
             let directionsRequest = MKDirections.Request()
@@ -283,12 +251,9 @@ final class MapsService: NSObject, Service {
                         description: "POI category",
                         enum: MKPointOfInterestCategory.allCases.map { .string($0.stringValue) }
                     ),
-                    "latitude": .number(),
-                    "longitude": .number(),
-                    "radius": .number(
-                        description: "Search radius in meters",
-                        default: .double(defaultSearchRadius)
-                    ),
+                    "latitude": .latitude,
+                    "longitude": .longitude,
+                    "radius": .searchRadius(default: defaultSearchRadius),
                     "limit": .integer(
                         description: "Maximum results to return",
                         default: .int(defaultSearchLimit)
@@ -303,18 +268,16 @@ final class MapsService: NSObject, Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard let categoryString = arguments["category"]?.stringValue,
-                let latitude = arguments["latitude"]?.doubleValue,
-                let longitude = arguments["longitude"]?.doubleValue
-            else {
+            guard let categoryString = arguments["category"]?.stringValue else {
                 throw NSError(
                     domain: "MapsServiceError",
                     code: 6,
-                    userInfo: [NSLocalizedDescriptionKey: "Category and coordinates are required"]
+                    userInfo: [NSLocalizedDescriptionKey: "Category is required"]
                 )
             }
 
-            let radius = arguments["radius"]?.doubleValue ?? defaultSearchRadius
+            let center = try arguments.coordinate()
+            let radius = try arguments.radius(default: defaultSearchRadius)
             let limit = arguments["limit"]?.intValue ?? defaultSearchLimit
 
             guard let category = MKPointOfInterestCategory.from(string: categoryString) else {
@@ -327,7 +290,7 @@ final class MapsService: NSObject, Service {
 
             // Create search request
             let request = MKLocalPointsOfInterestRequest(
-                center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                center: center,
                 radius: radius
             )
             request.pointOfInterestFilter = MKPointOfInterestFilter(including: [category])
@@ -368,10 +331,10 @@ final class MapsService: NSObject, Service {
             description: "Calculate estimated travel time between two locations",
             inputSchema: .object(
                 properties: [
-                    "originLatitude": .number(),
-                    "originLongitude": .number(),
-                    "destinationLatitude": .number(),
-                    "destinationLongitude": .number(),
+                    "originLatitude": .latitude,
+                    "originLongitude": .longitude,
+                    "destinationLatitude": .latitude,
+                    "destinationLongitude": .longitude,
                     "transportType": .string(
                         description: "Transport type",
                         default: "automobile",
@@ -390,27 +353,15 @@ final class MapsService: NSObject, Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard let originLat = arguments["originLatitude"]?.doubleValue,
-                let originLng = arguments["originLongitude"]?.doubleValue,
-                let destLat = arguments["destinationLatitude"]?.doubleValue,
-                let destLng = arguments["destinationLongitude"]?.doubleValue
-            else {
-                throw NSError(
-                    domain: "MapsServiceError",
-                    code: 9,
-                    userInfo: [
-                        NSLocalizedDescriptionKey: "Origin and destination coordinates required"
-                    ]
-                )
-            }
+            let origin = try arguments.coordinate(latitude: "originLatitude", longitude: "originLongitude")
+            let destination = try arguments.coordinate(
+                latitude: "destinationLatitude",
+                longitude: "destinationLongitude"
+            )
 
             // Create origin and destination placemarks
-            let originPlacemark = MKPlacemark(
-                coordinate: CLLocationCoordinate2D(latitude: originLat, longitude: originLng)
-            )
-            let destPlacemark = MKPlacemark(
-                coordinate: CLLocationCoordinate2D(latitude: destLat, longitude: destLng)
-            )
+            let originPlacemark = MKPlacemark(coordinate: origin)
+            let destPlacemark = MKPlacemark(coordinate: destination)
 
             // Create map items from placemarks
             let originItem = MKMapItem(placemark: originPlacemark)
@@ -470,21 +421,25 @@ final class MapsService: NSObject, Service {
             description: "Generate a static map image for given coordinates and parameters",
             inputSchema: .object(
                 properties: [
-                    "latitude": .number(),
-                    "longitude": .number(),
-                    "latitudeDelta": .number(
+                    "latitude": .latitude,
+                    "longitude": .longitude,
+                    "latitudeDelta": .degrees(
+                        in: MapLimits.latitudeDelta,
                         description: "Latitude degrees visible on map"
                     ),
-                    "longitudeDelta": .number(
+                    "longitudeDelta": .degrees(
+                        in: MapLimits.longitudeDelta,
                         description: "Longitude degrees visible on map"
                     ),
                     "width": .integer(
                         description: "Image width in pixels",
-                        default: .int(Int(defaultMapImageSize.width))
+                        default: .int(Int(defaultMapImageSize.width)),
+                        minimum: 1
                     ),
                     "height": .integer(
                         description: "Image height in pixels",
-                        default: .int(Int(defaultMapImageSize.height))
+                        default: .int(Int(defaultMapImageSize.height)),
+                        minimum: 1
                     ),
                     "mapType": .string(
                         description: "Map type",
@@ -522,33 +477,13 @@ final class MapsService: NSObject, Service {
                 openWorldHint: true
             )
         ) { arguments in
-            guard let latitude = arguments["latitude"]?.doubleValue,
-                let longitude = arguments["longitude"]?.doubleValue,
-                let latitudeDelta = arguments["latitudeDelta"]?.doubleValue,
-                let longitudeDelta = arguments["longitudeDelta"]?.doubleValue
-            else {
-                throw NSError(
-                    domain: "MapsServiceError",
-                    code: 13,
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            "Latitude, longitude, latitudeDelta, and longitudeDelta are required"
-                    ]
-                )
-            }
-
-            let width = arguments["width"]?.intValue ?? Int(defaultMapImageSize.width)
-            let height = arguments["height"]?.intValue ?? Int(defaultMapImageSize.height)
+            let region = try arguments.mapRegion()
+            let size = try arguments.mapSize(default: defaultMapImageSize)
             let mapTypeString = arguments["mapType"]?.stringValue ?? "standard"
 
             let options = MKMapSnapshotter.Options()
 
-            let center = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-            let span = MKCoordinateSpan(
-                latitudeDelta: latitudeDelta,
-                longitudeDelta: longitudeDelta
-            )
-            options.region = MKCoordinateRegion(center: center, span: span)
+            options.region = region
 
             switch mapTypeString {
             case "satellite":
@@ -561,7 +496,7 @@ final class MapsService: NSObject, Service {
                 options.mapType = .standard
             }
 
-            options.size = CGSize(width: width, height: height)
+            options.size = size
 
             let filter: MKPointOfInterestFilter
             switch arguments["showPointsOfInterest"] {
@@ -646,10 +581,30 @@ final class MapsService: NSObject, Service {
 
     // MARK: - Helper methods
 
-    private func getMapItem(address: String?, coordinates: [String: Value]?) async throws
-        -> MKMapItem
-    {
-        if let address = address {
+    /// One end of a route.
+    enum Endpoint {
+        case address(String)
+        case coordinate(CLLocationCoordinate2D)
+    }
+
+    /// The end of a route that a tool call names, or `nil` when it names none.
+    ///
+    /// An address wins over coordinates, which then go unread,
+    /// so a mistake in them doesn't refuse a request that wouldn't use them.
+    static func endpoint(
+        address: String,
+        coordinates: String,
+        in arguments: [String: Value]
+    ) throws -> Endpoint? {
+        if let address = arguments[address]?.stringValue {
+            return .address(address)
+        }
+        return try arguments.coordinate(inObject: coordinates).map(Endpoint.coordinate)
+    }
+
+    private func getMapItem(for endpoint: Endpoint) async throws -> MKMapItem {
+        switch endpoint {
+        case .address(let address):
             // Use geocoding to get location from address
             let searchRequest = MKLocalSearch.Request()
             searchRequest.naturalLanguageQuery = address
@@ -668,24 +623,8 @@ final class MapsService: NSObject, Service {
             }
 
             return mapItem
-        } else if let coordinates = coordinates,
-            let lat = coordinates["latitude"]?.doubleValue,
-            let lng = coordinates["longitude"]?.doubleValue
-        {
-
-            // Create placemark and map item from coordinates
-            let placemark = MKPlacemark(
-                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            )
-            return MKMapItem(placemark: placemark)
-        } else {
-            throw NSError(
-                domain: "MapsServiceError",
-                code: 12,
-                userInfo: [
-                    NSLocalizedDescriptionKey: "Either address or coordinates must be provided"
-                ]
-            )
+        case .coordinate(let coordinate):
+            return MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         }
     }
 }

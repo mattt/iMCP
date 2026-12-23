@@ -355,14 +355,17 @@ struct ClientsSettingsView<Model: SettingsModel>: View {
                             }
                         } label: {
                             let since = client.issuedAt.formatted(date: .abbreviated, time: .omitted)
+                            let used =
+                                client.lastUsedAt.map { " · Used \($0.formatted(.relative(presentation: .named)))" }
+                                ?? ""
                             Text(client.displayName)
                             if let signature = client.signature {
                                 // The verified publisher, not the name that the client reported.
                                 Text(signature.publisher ?? "Team \(signature.team)")
                                     .help("Team \(signature.team)")
-                                Text("Trusted by signature since \(since)")
+                                Text("Trusted by signature since \(since)\(used)")
                             } else {
-                                Text("Trusted by credential since \(since)")
+                                Text("Trusted by credential since \(since)\(used)")
                             }
                         }
                     }

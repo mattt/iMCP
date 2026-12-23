@@ -18,9 +18,11 @@ import dnssd
 /// that uses the key that iMCP sent when it paired with the helper,
 /// and forwards each call as an MCP `tools/call` request.
 /// See `HomeHelperPairing` for how iMCP pairs with the helper.
+///
+/// The helper makes whatever change it receives,
+/// so iMCP asks the person to approve each change before it sends the call.
+/// The shared service, which asks in a window, is declared in `HomeService+Shared.swift`.
 actor HomeService: Service, HomeBackend {
-    static let shared = HomeService()
-
     /// Thrown when iMCP isn't paired with the helper, or the helper rejects iMCP's key or code.
     enum PairingError: LocalizedError {
         /// iMCP has no key.
@@ -65,6 +67,8 @@ actor HomeService: Service, HomeBackend {
     /// so a lost acknowledgment doesn't leave the apps with different keys.
     private let pendingKeyStore: any HomeHelperKeyStore
     private let isRunning: @MainActor @Sendable (pid_t) -> Bool
+    /// Asks the person to approve each change. Without one, every change is refused.
+    private let confirmer: (any OutboundConfirming)?
     private var client: MCP.Client?
     private var connection: NWConnection?
     private var connecting: Task<Void, Error>?
@@ -76,18 +80,21 @@ actor HomeService: Service, HomeBackend {
     /// Creates a service that uses `helperURL` instead of the helper that the user chose,
     /// and keeps its pairing keys in `keyStore` and `pendingKeyStore`.
     /// `isRunning` tells whether the helper process with a given ID still runs.
+    /// `confirmer` asks the person to approve each change; without one, changes are refused.
     init(
         helperURL: URL? = nil,
         keyStore: any HomeHelperKeyStore = HomeHelperPairing.Keychain.app,
         pendingKeyStore: any HomeHelperKeyStore = HomeHelperPairing.Keychain.appPending,
         isRunning: @escaping @MainActor @Sendable (pid_t) -> Bool = { pid in
             NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false
-        }
+        },
+        confirmer: (any OutboundConfirming)? = nil
     ) {
         self.helperURL = helperURL
         self.keyStore = keyStore
         self.pendingKeyStore = pendingKeyStore
         self.isRunning = isRunning
+        self.confirmer = confirmer
     }
 
     // MARK: - Service
@@ -184,8 +191,45 @@ actor HomeService: Service, HomeBackend {
 
     // MARK: - HomeBackend
 
+    /// Calls `tool` in the helper.
+    ///
+    /// A change needs the person's approval first.
+    /// A change with too many parts, or with arguments that the helper would refuse,
+    /// is refused before anything is looked up.
+    /// Then this connects before it asks, so that the person isn't asked about a change
+    /// that can't be sent, and so that the window can name what the change refers to.
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
+        guard !isRead(tool) else {
+            try await activate()
+            return try await send(tool, input)
+        }
+        guard let confirmer else {
+            throw HomeError("iMCP can't ask you to approve changes to your home, so nothing was changed.")
+        }
+        guard let definition = tools.first(where: { $0.name == tool }) else {
+            throw HomeError("Unknown Home tool: \(tool)")
+        }
+        try HomeConfirmation.checkItemCount(of: input)
+        try HomeInput.validate(input, schema: definition.inputSchema)
         try await activate()
+        let request = try HomeConfirmation.request(
+            tool: tool,
+            input: input,
+            names: try await HomeConfirmation.names(for: input) { try await call($0, $1) },
+            clientName: ToolCallContext.clientName
+        )
+        return try await HomeConfirmation.approve(
+            request,
+            tool: tool,
+            confirmer: confirmer,
+            connect: { try await activate() },
+            areWritesEnabled: { areWritesEnabled() },
+            send: { try await send(tool, input) }
+        )
+    }
+
+    /// Sends a call to the connected helper, and reconnects for a read whose connection was lost.
+    private func send(_ tool: String, _ input: [String: Value]) async throws -> Value {
         guard let active = client else { throw HomeError("iMCP Helper is not connected.") }
         do { return try await forward(active, tool, input) } catch let error as HomeError { throw error } catch {
             if client === active {
@@ -197,8 +241,7 @@ actor HomeService: Service, HomeBackend {
             }
             try await activate()
             // A lost response does not prove that a write failed. Never duplicate a write.
-            guard tools.first(where: { $0.name == tool })?.annotations.readOnlyHint == true
-            else {
+            guard isRead(tool) else {
                 throw HomeError(
                     "The iMCP Helper connection was lost. The write may have completed. Inspect the home before retrying."
                 )
@@ -206,6 +249,11 @@ actor HomeService: Service, HomeBackend {
             guard let client else { throw HomeError("iMCP Helper could not reconnect.") }
             return try await forward(client, tool, input)
         }
+    }
+
+    /// Whether `tool` only reads. An unknown tool counts as a change.
+    private func isRead(_ tool: String) -> Bool {
+        tools.first(where: { $0.name == tool })?.annotations.readOnlyHint == true
     }
 
     // MARK: - Connection
@@ -1074,5 +1122,271 @@ private struct PairingView: View {
         }
         .padding(20)
         .frame(width: 380)
+    }
+}
+
+/// What the person approves before iMCP sends a change to iMCP Helper:
+/// the change, and what it refers to, by name where the helper's export has one.
+enum HomeConfirmation {
+    /// The window's title and button for a Home tool, such as "Run Scene" for `scenes_execute`.
+    static func action(for tool: String) -> String {
+        switch tool {
+        case "accessories_identify": "Identify Accessory"
+        case "accessories_rename": "Rename Accessory"
+        case "services_rename": "Rename Service"
+        case "accessories_assign_room": "Move Accessories"
+        case "accessories_remove": "Remove Accessory"
+        case "rooms_create": "Create Room"
+        case "rooms_rename": "Rename Room"
+        case "rooms_remove": "Remove Room"
+        case "zones_create": "Create Zone"
+        case "zones_update": "Change Zone"
+        case "zones_remove": "Remove Zone"
+        case "characteristics_write": "Change Accessory"
+        case "scenes_create": "Create Scene"
+        case "scenes_update": "Change Scene"
+        case "scenes_execute": "Run Scene"
+        case "scenes_remove": "Remove Scene"
+        case "automations_create": "Create Automation"
+        case "automations_update": "Change Automation"
+        case "automations_remove": "Remove Automation"
+        default: "Change Home"
+        }
+    }
+
+    /// Asks the person to approve `request`, then sends the change
+    /// if "Allow tools that make changes" is still on.
+    ///
+    /// The person can turn the setting off while the window is open,
+    /// and the caller can cancel while `connect` runs,
+    /// so both are checked after approval, once `connect` has finished,
+    /// immediately before `send`.
+    static func approve<T>(
+        _ request: OutboundConfirmationRequest,
+        tool: String,
+        confirmer: any OutboundConfirming,
+        connect: () async throws -> Void,
+        areWritesEnabled: () -> Bool,
+        send: () async throws -> T,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> T {
+        try await confirmer.approve(request) {
+            try await connect()
+            guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+            // `connect` can wait for a shared connection task, which finishes even if this call is cancelled.
+            try Task.checkCancellation()
+            return try await send()
+        }
+    }
+
+    /// The most characters that one line of the window shows.
+    /// A change with a longer line is refused rather than cut short.
+    static let lineLength = 1000
+
+    /// The most UTF-8 bytes that one line of the window shows.
+    /// One character can have any number of combining marks, so `lineLength` alone doesn't limit a line.
+    static let lineByteCount = 4 * lineLength
+
+    /// The most arguments that a change can have. Each has a row in the window, and the rows don't scroll.
+    static let detailCount = 10
+
+    /// The most keys that a change can have in all of its objects.
+    static let keyCount = 600
+
+    /// The most values that a change can have, counting each string, number, true or false, null,
+    /// and empty list or object in every list and object,
+    /// so that the person can read the whole change before the window times out.
+    /// A change with more is refused before anything is looked up.
+    static let itemCount = 500
+
+    /// The most characters that the window's body shows.
+    /// A change with a longer body is refused rather than cut short.
+    static let bodyLength = 20_000
+
+    /// The most UTF-8 bytes of text from the change and the client that the window shows,
+    /// in its rows and its body together.
+    static let textByteCount = 4 * bodyLength
+
+    /// Throws when `input` has more than `detailCount` arguments, `keyCount` keys, or `itemCount` values.
+    static func checkItemCount(of input: [String: Value]) throws {
+        let tooMany = HomeError("This change has too many parts for iMCP to show, so nothing was changed.")
+        guard input.count <= detailCount else { throw tooMany }
+        var remainingKeys = keyCount
+        var remainingItems = itemCount
+        func count(_ value: Value) throws {
+            switch value {
+            case .array(let items) where !items.isEmpty:
+                try items.forEach(count)
+            case .object(let object) where !object.isEmpty:
+                remainingKeys -= object.count
+                guard remainingKeys >= 0 else { throw tooMany }
+                try object.values.forEach(count)
+            default:
+                remainingItems -= 1
+                guard remainingItems >= 0 else { throw tooMany }
+            }
+        }
+        try count(.object(input))
+    }
+
+    /// The identifiers in `input`, read the way the helper reads them, so any spelling of a UUID counts.
+    static func identifiers(in input: [String: Value]) -> [UUID] {
+        func collect(_ value: Value) -> [UUID] {
+            switch value {
+            case .string(let text): UUID(uuidString: text).map { [$0] } ?? []
+            case .array(let items): items.flatMap(collect)
+            case .object(let object): object.keys.sorted().flatMap { object[$0].map(collect) ?? [] }
+            default: []
+            }
+        }
+        return collect(.object(input))
+    }
+
+    /// Names by identifier for a change with `input`, from the export of each home that `read` returns.
+    ///
+    /// A failed lookup throws, so the person is never asked about a change that can't be named.
+    /// What a complete export doesn't name keeps its identifier.
+    static func names(
+        for input: [String: Value],
+        read: (_ tool: String, _ input: [String: Value]) async throws -> Value,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> [UUID: String] {
+        guard !identifiers(in: input).isEmpty else { return [:] }
+        do {
+            guard let homes = try await read("homes_list", [:]).objectValue?["homes"]?.arrayValue else {
+                throw HomeError("iMCP Helper returned no list of homes.")
+            }
+            var names: [UUID: String] = [:]
+            for home in homes {
+                guard let id = home.objectValue?["id"]?.stringValue else {
+                    throw HomeError("iMCP Helper returned a home without an identifier.")
+                }
+                let export = try await read("home_export", ["home": .string(id)])
+                names.merge(Self.names(in: export)) { first, _ in first }
+            }
+            return names
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw HomeError(
+                "iMCP couldn't look up what this change refers to, so nothing was changed. \(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// Names by identifier in a `home_export` result.
+    ///
+    /// Homes, rooms, zones, accessories, services, scenes, and automations have their own names.
+    /// A characteristic is named by its accessory, its service, and what it is,
+    /// such as "Front Door › Lock › Lock Target State".
+    static func names(in export: Value) -> [UUID: String] {
+        var names: [UUID: String] = [:]
+        for detail in export.objectValue?["accessories"]?.arrayValue ?? [] {
+            let accessory = detail.objectValue?["accessory"]?.objectValue?["name"]?.stringValue
+            for service in detail.objectValue?["services"]?.arrayValue ?? [] {
+                let serviceName = service.objectValue?["service"]?.objectValue?["name"]?.stringValue
+                for characteristic in service.objectValue?["characteristics"]?.arrayValue ?? [] {
+                    guard let id = characteristic.objectValue?["id"]?.stringValue.flatMap(UUID.init(uuidString:))
+                    else { continue }
+                    let kind = characteristic.objectValue?["description"]?.stringValue
+                    names[id] = [accessory, serviceName, kind].compactMap { $0 }.joined(separator: " › ")
+                }
+            }
+        }
+        func walk(_ value: Value) {
+            switch value {
+            case .object(let object):
+                if let id = object["id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                    let name = object["name"]?.stringValue, names[id] == nil
+                {
+                    names[id] = name
+                }
+                object.values.forEach(walk)
+            case .array(let items):
+                items.forEach(walk)
+            default:
+                break
+            }
+        }
+        walk(export)
+        return names
+    }
+
+    /// The request that names the change, with names for identifiers.
+    ///
+    /// Each argument has a row. A list or an object, such as a scene's actions, has a row that says
+    /// how much there is, and the window's body, which scrolls, has a line for each part of it.
+    /// Throws when the change has too many parts, as `checkItemCount(of:)` counts them,
+    /// or when a line, the body, or all of the text is too long to show in full.
+    static func request(
+        tool: String,
+        input: [String: Value],
+        names: [UUID: String],
+        clientName: String?
+    ) throws -> OutboundConfirmationRequest {
+        try checkItemCount(of: input)
+        let tooLong = HomeError("This change is too long for iMCP to show in full, so nothing was changed.")
+        func describe(_ value: Value) -> String {
+            switch value {
+            case .string(let text): UUID(uuidString: text).flatMap { names[$0] }.map { "\($0) (\(text))" } ?? text
+            case .bool(let flag): flag ? "true" : "false"
+            case .int(let number): String(number)
+            case .double(let number): String(number)
+            case .array(let items): items.map(describe).joined(separator: ", ")
+            case .object(let object):
+                object.keys.sorted().map { "\(label(for: $0)): \(object[$0].map(describe) ?? "")" }
+                    .joined(separator: "; ")
+            case .null: "none"
+            default: "\(value)"
+            }
+        }
+        func line(_ text: String) throws -> String {
+            let line = OutboundConfirmationRequest.sanitized(text, maxLength: .max)
+            guard line.utf8.count <= lineByteCount, line.count <= lineLength else { throw tooLong }
+            return line
+        }
+        var details: [OutboundConfirmationRequest.Detail] = []
+        var sections: [String] = []
+        for key in input.keys.sorted() {
+            guard let value = input[key] else { continue }
+            let label = label(for: key)
+            let summary: String
+            switch value {
+            case .array(let items) where !items.isEmpty:
+                summary = "\(items.count), listed below"
+                let lines = try items.enumerated().map { try line("\($0.offset + 1). \(describe($0.element))") }
+                sections.append((["\(label):"] + lines).joined(separator: "\n"))
+            case .array:
+                summary = "none"
+            case .object(let object) where !object.isEmpty:
+                summary = "Listed below"
+                let lines = try object.keys.sorted().map {
+                    try line("\(Self.label(for: $0)): \(object[$0].map(describe) ?? "")")
+                }
+                sections.append((["\(label):"] + lines).joined(separator: "\n"))
+            default:
+                summary = try line(describe(value))
+            }
+            details.append(.init(label: label, value: summary, maxLength: lineLength))
+        }
+        let body = sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+        guard (body?.count ?? 0) <= bodyLength else { throw tooLong }
+        let request = OutboundConfirmationRequest(
+            action: action(for: tool),
+            clientName: clientName,
+            details: details,
+            body: body
+        )
+        // The labels and the client's name are cut to a number of characters, which can still be many bytes.
+        let lines = [request.clientName ?? ""] + request.details.flatMap { [$0.label, $0.value] }
+        guard lines.allSatisfy({ $0.utf8.count <= lineByteCount }),
+            lines.reduce(request.body?.utf8.count ?? 0, { $0 + $1.utf8.count }) <= textByteCount
+        else { throw tooLong }
+        return request
+    }
+
+    /// A label for an argument, such as "Add Rooms" for `add_rooms`.
+    private static func label(for key: String) -> String {
+        key.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
     }
 }
