@@ -416,7 +416,7 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(summary(.relative(-1e300)), "1000000000 minutes before the start")
 
         let date = Date(timeIntervalSince1970: 1_797_000_000)
-        let when = try XCTUnwrap(CalendarChange.Event(start: date, end: date).when())
+        let when = date.formatted(date: .abbreviated, time: .shortened)
         XCTAssertEqual(
             summary(.absolute(date)),
             OutboundConfirmationRequest.sanitized("on \(when)", maxLength: .max),
@@ -466,9 +466,10 @@ final class CalendarChangeTests: XCTestCase {
     func testEachRuleIsShownWhole() throws {
         typealias Rule = CalendarChange.Rule
         func summary(_ rule: Rule) -> String { OutboundConfirmationRequest.sanitized(rule.summary(), maxLength: .max) }
-        let end = Date(timeIntervalSince1970: 1_797_000_000)
-        let endDate = try XCTUnwrap(CalendarChange.Event(start: end, end: end, isAllDay: true).when())
-            .replacingOccurrences(of: ", all day", with: "")
+        let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_797_000_000))
+        let end = day.addingTimeInterval(86_399)
+        let endDate = day.formatted(date: .abbreviated, time: .omitted)
+        let morning = day.addingTimeInterval(8 * 3_600)
 
         XCTAssertEqual(summary(Rule(frequency: .daily)), "Daily")
         XCTAssertEqual(summary(Rule(frequency: .daily, interval: 2, end: .count(5))), "Every 2 days, 5 times in all")
@@ -481,6 +482,14 @@ final class CalendarChangeTests: XCTestCase {
                 "Every 2 weeks on Monday and Friday, until \(endDate)",
                 maxLength: .max
             )
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .daily, end: .date(morning))),
+            OutboundConfirmationRequest.sanitized(
+                "Daily, until \(morning.formatted(date: .abbreviated, time: .shortened))",
+                maxLength: .max
+            ),
+            "an end before the end of the day shows its time"
         )
         XCTAssertEqual(
             summary(Rule(frequency: .monthly, days: [.init(weekday: 6, week: -1), .init(weekday: 1, week: 2)])),

@@ -460,8 +460,7 @@ extension CalendarChange.Alarm {
                 ? (minutes / 1_440, "day") : minutes % 60 == 0 ? (minutes / 60, "hour") : (minutes, "minute")
             return "\(count) \(unit)\(count == 1 ? "" : "s") \(offset < 0 ? "before" : "after") the start"
         case .absolute(let date):
-            let time = CalendarChange.Event.formatted(date ..< date, withTime: true, locale: locale, calendar: calendar)
-            return "on \(time)"
+            return "on \(CalendarChange.Event.formatted(date, withTime: true, locale: locale, calendar: calendar))"
         }
     }
 
@@ -504,13 +503,11 @@ extension CalendarChange.Rule {
         switch end {
         case nil: break
         case .date(let date):
-            let date = CalendarChange.Event.formatted(
-                date ..< date,
-                withTime: false,
-                locale: locale,
-                calendar: calendar
-            )
-            text += ", until \(date)"
+            // A rule that ends at the end of a day reads as ending with that day.
+            let time = calendar.dateComponents([.hour, .minute], from: date)
+            let withTime = time.hour != 23 || time.minute != 59
+            text +=
+                ", until \(CalendarChange.Event.formatted(date, withTime: withTime, locale: locale, calendar: calendar))"
         case .count(1): text += ", once"
         case .count(let count): text += ", \(count) times in all"
         }
@@ -605,19 +602,22 @@ extension CalendarChange.Event {
     /// When the event takes place, or `nil` if its dates are missing or out of order.
     func when(locale: Locale = .current, calendar: Calendar = .current) -> String? {
         guard let start, let end, start <= end else { return nil }
-        let dates = Self.formatted(start ..< end, withTime: !isAllDay, locale: locale, calendar: calendar)
+        let dates = (start ..< end).formatted(
+            Date.IntervalFormatStyle(
+                date: .abbreviated,
+                time: isAllDay ? .omitted : .shortened,
+                locale: locale,
+                calendar: calendar,
+                timeZone: calendar.timeZone
+            )
+        )
         return isAllDay ? "\(dates), all day" : dates
     }
 
-    /// Formats dates the way the window shows when an event takes place.
-    fileprivate static func formatted(
-        _ dates: Range<Date>,
-        withTime: Bool,
-        locale: Locale = .current,
-        calendar: Calendar = .current
-    ) -> String {
-        dates.formatted(
-            Date.IntervalFormatStyle(
+    /// Formats a date in the style of the event's time.
+    fileprivate static func formatted(_ date: Date, withTime: Bool, locale: Locale, calendar: Calendar) -> String {
+        date.formatted(
+            Date.FormatStyle(
                 date: .abbreviated,
                 time: withTime ? .shortened : .omitted,
                 locale: locale,
