@@ -439,12 +439,16 @@ extension CalendarChange.Alarm {
     }
 
     private func time(locale: Locale, calendar: Calendar) -> String {
+        // A client can give any place any name, so where it is follows the name.
         if let place {
-            var name = Self.quoted(place.title)
-            if name.isEmpty, let latitude = place.latitude, let longitude = place.longitude {
-                name = String(format: "%.5f, %.5f", latitude, longitude)
+            let name = Self.quoted(place.title)
+            var position = "an unknown position"
+            if let latitude = place.latitude, let longitude = place.longitude {
+                position = String(format: "%.5f, %.5f", latitude, longitude)
             }
-            return "when \(place.isLeaving ? "leaving" : "arriving at") \"\(name)\""
+            let radius = place.radius > 0 ? String(format: "%.0f m", place.radius) : "the default distance"
+            return "when \(place.isLeaving ? "leaving" : "arriving at") \(name.isEmpty ? "" : "\"\(name)\" at ")"
+                + "\(position) (within \(radius))"
         }
         switch trigger {
         case .relative(let offset):
@@ -464,8 +468,9 @@ extension CalendarChange.Alarm {
     /// Text that a client chooses, short and without quotation marks,
     /// so that it can't close its quotation and pass for more of the line.
     private static func quoted(_ text: String?) -> String {
-        let text = (text ?? "").filter { !"\"“”".contains($0) }
-        return OutboundConfirmationRequest.sanitized(text, maxLength: 40)
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: (text ?? "").unicodeScalars.filter { !$0.properties.isQuotationMark })
+        return OutboundConfirmationRequest.sanitized(String(scalars), maxLength: 40)
     }
 }
 

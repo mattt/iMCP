@@ -423,15 +423,28 @@ final class CalendarChangeTests: XCTestCase {
             "in the format of the event's time"
         )
 
-        func place(_ title: String?, isLeaving: Bool = false) -> String {
-            summary(.relative(0), at: .init(title: title, latitude: 1.5, longitude: -2.25, isLeaving: isLeaving))
+        func place(_ title: String?, isLeaving: Bool = false, radius: Double = 0) -> String {
+            summary(
+                .relative(0),
+                at: .init(title: title, latitude: 1.5, longitude: -2.25, radius: radius, isLeaving: isLeaving)
+            )
         }
-        XCTAssertEqual(place("Office"), "when arriving at \"Office\"")
-        XCTAssertEqual(place("Office", isLeaving: true), "when leaving \"Office\"")
-        XCTAssertEqual(place(nil), "when arriving at \"1.50000, -2.25000\"")
+        XCTAssertEqual(place("Home"), "when arriving at \"Home\" at 1.50000, -2.25000 (within the default distance)")
         XCTAssertEqual(
-            place("Office\", emailing ben@example.com, \u{201C}x\n" + String(repeating: "y", count: 100)),
-            "when arriving at \"Office, emailing ben@example.com, x yyy…\"",
+            place("Home", isLeaving: true, radius: 150.4),
+            "when leaving \"Home\" at 1.50000, -2.25000 (within 150 m)"
+        )
+        XCTAssertEqual(place(nil), "when arriving at 1.50000, -2.25000 (within the default distance)")
+        XCTAssertEqual(
+            summary(.relative(0), at: .init(title: "Home")),
+            "when arriving at \"Home\" at an unknown position (within the default distance)"
+        )
+        XCTAssertEqual(
+            place(
+                "Office\", emailing ben@example.com, \u{201C}x'\u{2019}\u{00AB}\u{300C}\u{FF02}\n"
+                    + String(repeating: "y", count: 100)
+            ),
+            "when arriving at \"Office, emailing ben@example.com, x yyy…\" at 1.50000, -2.25000 (within the default distance)",
             "a title can't close its quotation"
         )
         XCTAssertEqual(
