@@ -419,14 +419,12 @@ extension CalendarChange.Alarm {
 }
 
 extension CalendarChange.Alarm {
-    /// The address that the alarm emails, or an empty string.
     fileprivate var address: String {
         OutboundConfirmationRequest.sanitized(emailAddress ?? "", maxLength: CalendarChange.maxAddressLength)
     }
 
     fileprivate var sendsEmail: Bool { !address.isEmpty }
 
-    /// When the alarm goes off, and what it does then.
     func summary(locale: Locale = .current, calendar: Calendar = .current) -> String {
         var parts = [time(locale: locale, calendar: calendar)]
         if sendsEmail {
@@ -582,7 +580,8 @@ extension CalendarChange.Event {
 
     /// Where the alarms send email, with each address once.
     var alarmAddresses: [String] {
-        alarms.map(\.address).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        var seen: Set<String> = []
+        return alarms.map(\.address).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     fileprivate func hasSameAlarms(as other: Self) -> Bool {

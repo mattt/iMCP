@@ -538,8 +538,8 @@ final class CalendarChangeTests: XCTestCase {
             daysOfTheWeek: [EKRecurrenceDayOfWeek(.friday, weekNumber: -1)],
             daysOfTheMonth: [1, -1],
             monthsOfTheYear: [3],
-            weeksOfTheYear: nil,
-            daysOfTheYear: nil,
+            weeksOfTheYear: [2],
+            daysOfTheYear: [-3],
             setPositions: [-1],
             end: EKRecurrenceEnd(end: end)
         )
@@ -551,6 +551,8 @@ final class CalendarChangeTests: XCTestCase {
                 days: [.init(weekday: 6, week: -1)],
                 daysOfTheMonth: [1, -1],
                 monthsOfTheYear: [3],
+                weeksOfTheYear: [2],
+                daysOfTheYear: [-3],
                 setPositions: [-1],
                 end: .date(end)
             )
