@@ -339,9 +339,9 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             request.details.map { "\($0.label): \($0.value)" },
             [
-                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)", "Repeats: Weekly",
+                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)",
                 "Alarms Email: ben@example.com", "Location: Room 4", "URL: https://example.com/plan", "Alarms: 1",
-                "Alarm: 10 minutes before the start, emailing ben@example.com",
+                "Alarm: 10 minutes before the start, emailing ben@example.com", "Repeats: Weekly",
             ]
         )
 
@@ -349,9 +349,9 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             try lines(CalendarChange(edited: bare)),
             [
-                "Event: Planning", "When: None", "Calendar: None", "Repeats: No",
+                "Event: Planning", "When: None", "Calendar: None",
                 "Alarms Email: ben@example.com", "Alarms: 1",
-                "Alarm: 10 minutes before the start, emailing ben@example.com",
+                "Alarm: 10 minutes before the start, emailing ben@example.com", "Repeats: No",
             ]
         )
         XCTAssertNil(CalendarChange(edited: bare).confirmationRequest(clientName: nil)?.body)
@@ -520,10 +520,12 @@ final class CalendarChangeTests: XCTestCase {
             CalendarChange.Rule(frequency: .daily, interval: 2), CalendarChange.Rule(frequency: .yearly),
         ]
         for change in [CalendarChange(original: original), CalendarChange(original: original, edited: original)] {
+            let lines = try lines(change)
             XCTAssertEqual(
-                try lines(change)[3 ..< 6],
-                ["Applies To: Only this event", "Repeats: Every 2 days", "Repeats: Yearly"]
+                lines[3 ..< 5],
+                ["Applies To: Only this event", "May Be Notified: Ana Diaz (ana@example.com)"]
             )
+            XCTAssertEqual(lines.suffix(2), ["Repeats: Every 2 days", "Repeats: Yearly"], "the rules follow the edits")
         }
         XCTAssertFalse(try lines(CalendarChange(original: event([ana]))).contains { $0.hasPrefix("Repeats") })
     }
@@ -610,12 +612,12 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             request.details.map(\.label),
             [
-                "Event", "When", "Calendar", "Repeats", "Alarms Email", "Location", "URL", "Alarms", "Alarm",
+                "Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Alarms", "Alarm", "Repeats",
                 "Event in Full",
             ]
         )
         XCTAssertEqual(request.details[0].value, String(repeating: "x", count: 99) + "…")
-        XCTAssertEqual(request.details[4].value, "ben@example.com")
+        XCTAssertEqual(request.details[3].value, "ben@example.com")
     }
 
     func testManyPeopleLeaveTheEditsInSight() throws {

@@ -136,11 +136,6 @@ struct CalendarChange {
                 )
             )
         }
-        // The tools don't change how an event repeats, so this is the same before and after the change.
-        details += event.recurrence.map { Self.detail("Repeats", $0.summary()) }
-        if original == nil, event.recurrence.isEmpty {
-            details.append(Self.detail("Repeats", "No"))
-        }
         if !people.isEmpty {
             details.append(
                 Self.detail(
@@ -165,6 +160,12 @@ struct CalendarChange {
             if let original, edited.hasSameAlarms(as: original) {
                 details += Self.lines(for: edited.alarms.filter(\.sendsEmail), label: "Alarm")
             }
+        }
+        // The tools don't change how an event repeats, so the rules are the same before and after the change.
+        // An event can have many, so they follow the edits.
+        details += event.recurrence.map { Self.detail("Repeats", $0.summary()) }
+        if original == nil, event.recurrence.isEmpty {
+            details.append(Self.detail("Repeats", "No"))
         }
         // The lists go last, because they can be long enough to push the other lines out of sight.
         if people.count > 1 {
