@@ -1704,7 +1704,7 @@ final class RemindersService: Service {
         return .object(fields)
     }
 
-    static func value(for alarm: EKAlarm) -> Value {
+    private static func value(for alarm: EKAlarm) -> Value {
         if let location = alarm.structuredLocation {
             var fields: [String: Value] = [
                 "type": .string("location"),
@@ -2574,7 +2574,7 @@ final class RemindersService: Service {
     /// A value outside the parameter's vocabulary,
     /// such as a month outside 1-12 or a weekday ordinal beyond ±5,
     /// comes out as "unknown", which `recurrenceRule(from:)` rejects.
-    static func value(for rule: EKRecurrenceRule) -> Value {
+    private static func value(for rule: EKRecurrenceRule) -> Value {
         var fields: [String: Value] = [
             "frequency": .string(rule.frequency.stringValue),
             "interval": .int(rule.interval),

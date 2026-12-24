@@ -1,3 +1,4 @@
+import CoreLocation
 import EventKit
 import Foundation
 import XCTest
@@ -32,7 +33,7 @@ final class CalendarChangeTests: XCTestCase {
     }
 
     private func alarm(minutes: Int, emailAddress: String? = nil) -> CalendarChange.Alarm {
-        CalendarChange.Alarm(emailAddress: emailAddress, trigger: .int(minutes))
+        CalendarChange.Alarm(trigger: .relative(Double(-minutes) * 60), emailAddress: emailAddress)
     }
 
     private func lines(_ change: CalendarChange) throws -> [String] {
@@ -307,7 +308,7 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertNil(CalendarChange(edited: new).confirmationRequest(clientName: nil))
         new.alarms = [alarm(minutes: 10, emailAddress: "ben@example.com")]
         new.isRecurring = true
-        new.recurrence = [RemindersService.value(for: EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil))]
+        new.recurrence = [CalendarChange.Rule(frequency: .weekly)]
         let request = try XCTUnwrap(CalendarChange(edited: new).confirmationRequest(clientName: "Claude"))
         XCTAssertEqual(request.action, "Create Event")
         XCTAssertEqual(request.clientName, "Claude")
@@ -335,10 +336,51 @@ final class CalendarChangeTests: XCTestCase {
 
     func testAnAlarmIsCopiedFromEventKit() {
         let alarm = EKAlarm(relativeOffset: -600)
-        XCTAssertEqual(CalendarChange.Alarm(alarm), CalendarChange.Alarm(EKAlarm(relativeOffset: -600)))
-        XCTAssertNotEqual(CalendarChange.Alarm(alarm), CalendarChange.Alarm(EKAlarm(relativeOffset: -1200)))
         alarm.emailAddress = "ben@example.com"
-        XCTAssertEqual(CalendarChange.Alarm(alarm).emailAddress, "ben@example.com")
+        XCTAssertEqual(CalendarChange.Alarm(alarm), self.alarm(minutes: 10, emailAddress: "ben@example.com"))
+
+        let date = Date(timeIntervalSince1970: 1_797_000_000)
+        XCTAssertEqual(CalendarChange.Alarm(EKAlarm(absoluteDate: date)).trigger, .absolute(date))
+
+        let leaving = EKAlarm()
+        let location = EKStructuredLocation(title: "Office")
+        location.geoLocation = CLLocation(latitude: 1, longitude: 2)
+        location.radius = 100
+        leaving.structuredLocation = location
+        leaving.proximity = .leave
+        XCTAssertEqual(
+            CalendarChange.Alarm(leaving).trigger,
+            .location(title: "Office", latitude: 1, longitude: 2, radius: 100, isLeaving: true)
+        )
+    }
+
+    func testARuleIsCopiedFromEventKit() {
+        let end = Date(timeIntervalSince1970: 1_797_000_000)
+        let rule = EKRecurrenceRule(
+            recurrenceWith: .monthly,
+            interval: 2,
+            daysOfTheWeek: [EKRecurrenceDayOfWeek(.friday, weekNumber: -1)],
+            daysOfTheMonth: [1, -1],
+            monthsOfTheYear: [3],
+            weeksOfTheYear: nil,
+            daysOfTheYear: nil,
+            setPositions: [-1],
+            end: EKRecurrenceEnd(end: end)
+        )
+        XCTAssertEqual(
+            CalendarChange.Rule(rule),
+            CalendarChange.Rule(
+                frequency: .monthly,
+                interval: 2,
+                days: [.init(weekday: 6, week: -1)],
+                daysOfTheMonth: [1, -1],
+                monthsOfTheYear: [3],
+                setPositions: [-1],
+                end: .date(end)
+            )
+        )
+        let counted = EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 5))
+        XCTAssertEqual(CalendarChange.Rule(counted).end, .count(5))
     }
 
     func testAnAlarmAddressLongerThanEmailAllowsIsRefused() throws {
@@ -615,7 +657,7 @@ final class CalendarChangeTests: XCTestCase {
     func testAnEventThatChangedWhileAskingIsLeftAlone() async throws {
         var original = event([me, ana])
         original.alarms = [alarm(minutes: 10), alarm(minutes: 20)]
-        original.recurrence = [.string("weekly")]
+        original.recurrence = [CalendarChange.Rule(frequency: .weekly)]
         original.isRecurring = true
         original.lastModified = Date(timeIntervalSince1970: 1_797_000_000)
         let change = CalendarChange(original: original, span: .futureEvents, laterPeople: [ben, ana])
@@ -656,7 +698,7 @@ final class CalendarChangeTests: XCTestCase {
             ("new guest", { $0.original?.people.append(self.ben) }),
             ("other guest", { $0.original?.people = [self.me, self.ben] }),
             ("alarm", { $0.original?.alarms[0].emailAddress = "ben@example.com" }),
-            ("recurrence", { $0.original?.recurrence = [.string("daily")] }),
+            ("recurrence", { $0.original?.recurrence = [CalendarChange.Rule(frequency: .daily)] }),
             ("series", { $0.original?.isRecurring = false }),
             ("modification date", { $0.original?.lastModified? += 1 }),
             ("later guest", { $0.laterPeople = [self.ben] }),

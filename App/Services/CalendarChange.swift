@@ -25,11 +25,43 @@ struct CalendarChange {
         var isCurrentUser = false
     }
 
+    /// An alarm, by the values that EventKit stores, so that a change of the Mac's time zone doesn't change it.
     struct Alarm: Hashable {
+        enum Trigger: Hashable {
+            /// Seconds after the start of the event, or before it when negative.
+            case relative(TimeInterval)
+            case absolute(Date)
+            case location(title: String?, latitude: Double?, longitude: Double?, radius: Double, isLeaving: Bool)
+        }
+
+        var trigger: Trigger
         var emailAddress: String?
         var soundName: String?
-        /// When it goes off, as the reminders tools describe it.
-        var trigger: Value = .null
+    }
+
+    /// A recurrence rule, by the values that EventKit stores.
+    struct Rule: Hashable {
+        struct Day: Hashable {
+            /// 1 for Sunday through 7 for Saturday, as in `EKWeekday`.
+            var weekday: Int
+            /// Which of these days in the month or year, counting from the end when negative, or 0 for each.
+            var week = 0
+        }
+
+        enum End: Hashable {
+            case date(Date)
+            case count(Int)
+        }
+
+        var frequency: EKRecurrenceFrequency
+        var interval = 1
+        var days: [Day] = []
+        var daysOfTheMonth: [Int] = []
+        var monthsOfTheYear: [Int] = []
+        var weeksOfTheYear: [Int] = []
+        var daysOfTheYear: [Int] = []
+        var setPositions: [Int] = []
+        var end: End?
     }
 
     struct Event: Equatable {
@@ -47,8 +79,7 @@ struct CalendarChange {
         var availability: String?
         var people: [Person] = []
         var alarms: [Alarm] = []
-        /// The recurrence rules, as the reminders tools describe them.
-        var recurrence: [Value] = []
+        var recurrence: [Rule] = []
         var lastModified: Date?
     }
 
@@ -158,7 +189,7 @@ struct CalendarChange {
         if let url = event.url {
             properties.append(detail("URL", url.absoluteString))
         }
-        let frequency = event.recurrence.first?.objectValue?["frequency"]?.stringValue
+        let frequency = event.recurrence.first?.frequency.stringValue
         properties.append(detail("Repeats", frequency?.capitalized, placeholder: "No"))
         properties.append(detail("Alarms", "\(event.alarms.count)"))
         return properties
@@ -333,10 +364,37 @@ extension CalendarChange.Person {
 
 extension CalendarChange.Alarm {
     init(_ alarm: EKAlarm) {
+        let trigger: Trigger
+        if let location = alarm.structuredLocation {
+            trigger = .location(
+                title: location.title,
+                latitude: location.geoLocation?.coordinate.latitude,
+                longitude: location.geoLocation?.coordinate.longitude,
+                radius: location.radius,
+                isLeaving: alarm.proximity == .leave
+            )
+        } else if let date = alarm.absoluteDate {
+            trigger = .absolute(date)
+        } else {
+            trigger = .relative(alarm.relativeOffset)
+        }
+        self.init(trigger: trigger, emailAddress: alarm.emailAddress, soundName: alarm.soundName)
+    }
+}
+
+extension CalendarChange.Rule {
+    init(_ rule: EKRecurrenceRule) {
+        func numbers(_ numbers: [NSNumber]?) -> [Int] { (numbers ?? []).map(\.intValue) }
         self.init(
-            emailAddress: alarm.emailAddress,
-            soundName: alarm.soundName,
-            trigger: RemindersService.value(for: alarm)
+            frequency: rule.frequency,
+            interval: rule.interval,
+            days: (rule.daysOfTheWeek ?? []).map { Day(weekday: $0.dayOfTheWeek.rawValue, week: $0.weekNumber) },
+            daysOfTheMonth: numbers(rule.daysOfTheMonth),
+            monthsOfTheYear: numbers(rule.monthsOfTheYear),
+            weeksOfTheYear: numbers(rule.weeksOfTheYear),
+            daysOfTheYear: numbers(rule.daysOfTheYear),
+            setPositions: numbers(rule.setPositions),
+            end: rule.recurrenceEnd.map { $0.endDate.map(End.date) ?? .count($0.occurrenceCount) }
         )
     }
 }
@@ -357,7 +415,7 @@ extension CalendarChange.Event {
             availability: event.availability.stringValue,
             people: event.people,
             alarms: (event.alarms ?? []).map(CalendarChange.Alarm.init),
-            recurrence: (event.recurrenceRules ?? []).map(RemindersService.value(for:)),
+            recurrence: (event.recurrenceRules ?? []).map(CalendarChange.Rule.init),
             lastModified: event.lastModifiedDate
         )
     }
@@ -379,10 +437,13 @@ extension CalendarChange.Event {
     }
 
     fileprivate func isSame(as other: Self) -> Bool {
-        guard CalendarChange.haveSameElements(people, other.people), hasSameAlarms(as: other) else { return false }
+        guard CalendarChange.haveSameElements(people, other.people), hasSameAlarms(as: other),
+            CalendarChange.haveSameElements(recurrence, other.recurrence)
+        else { return false }
         var other = other
         other.people = people
         other.alarms = alarms
+        other.recurrence = recurrence
         return self == other
     }
 
