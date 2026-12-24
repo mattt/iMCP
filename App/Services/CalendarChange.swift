@@ -145,6 +145,10 @@ struct CalendarChange {
         }
         if let edited {
             details += original.map { Self.edits(from: $0, to: edited) } ?? Self.properties(of: edited)
+            // An alarm that emails sends what the change saves, even when the change leaves the alarm alone.
+            if let original, edited.hasSameAlarms(as: original) {
+                details += Self.lines(for: edited.alarms.filter(\.sendsEmail), label: "Alarm")
+            }
         }
         // The lists go last, because they can be long enough to push the other lines out of sight.
         if people.count > 1 {
@@ -192,6 +196,7 @@ struct CalendarChange {
         let frequency = event.recurrence.first?.frequency.stringValue
         properties.append(detail("Repeats", frequency?.capitalized, placeholder: "No"))
         properties.append(detail("Alarms", "\(event.alarms.count)"))
+        properties += lines(for: event.alarms, label: "Alarm")
         return properties
     }
 
@@ -217,12 +222,27 @@ struct CalendarChange {
         }
         if !edited.hasSameAlarms(as: original) {
             edits.append(Self.detail("New Alarms", edited.alarms.isEmpty ? nil : "\(edited.alarms.count)"))
+            edits += Self.lines(for: edited.alarms, label: "New Alarm")
         }
         // The notes go last because their text is in the box below the details.
         if edited.notes != original.notes {
             edits.append(Self.detail("New Notes", edited.notes?.isEmpty == false ? "Shown below" : nil))
         }
         return edits.isEmpty ? [Self.detail("Changes", nil)] : edits
+    }
+
+    /// The most alarms that get a line each.
+    /// Every address that the others email is still in the lines about addresses.
+    private static let maxAlarmLines = 20
+
+    /// A line for each alarm, with the alarms that email first, so that the limit leaves out none of them.
+    private static func lines(for alarms: [Alarm], label: String) -> [Line] {
+        let alarms = alarms.filter(\.sendsEmail) + alarms.filter { !$0.sendsEmail }
+        var lines = alarms.prefix(maxAlarmLines).map { detail(label, $0.summary(), maxLength: .max) }
+        if alarms.count > maxAlarmLines {
+            lines.append(detail(label, "and \(alarms.count - maxAlarmLines) more alarms"))
+        }
+        return lines
     }
 
     /// A line of the request, and the whole value when the line has to be shortened.
@@ -382,6 +402,57 @@ extension CalendarChange.Alarm {
     }
 }
 
+extension CalendarChange.Alarm {
+    /// The address that the alarm emails, or an empty string.
+    fileprivate var address: String {
+        OutboundConfirmationRequest.sanitized(emailAddress ?? "", maxLength: CalendarChange.maxAddressLength)
+    }
+
+    fileprivate var sendsEmail: Bool { !address.isEmpty }
+
+    /// When the alarm goes off, and what it does then.
+    func summary(locale: Locale = .current, calendar: Calendar = .current) -> String {
+        var parts = [time(locale: locale, calendar: calendar)]
+        if sendsEmail {
+            parts.append("emailing \(address)")
+        }
+        let sound = Self.quoted(soundName)
+        if !sound.isEmpty {
+            parts.append("with the sound \"\(sound)\"")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func time(locale: Locale, calendar: Calendar) -> String {
+        switch trigger {
+        case .relative(let offset):
+            guard offset.isFinite else { return "at an unknown time" }
+            let minutes = Int(min((abs(offset) / 60).rounded(), 1_000_000_000))
+            guard minutes > 0 else { return "at the start" }
+            let (count, unit) =
+                minutes % 1_440 == 0
+                ? (minutes / 1_440, "day") : minutes % 60 == 0 ? (minutes / 60, "hour") : (minutes, "minute")
+            return "\(count) \(unit)\(count == 1 ? "" : "s") \(offset < 0 ? "before" : "after") the start"
+        case .absolute(let date):
+            let time = CalendarChange.Event.formatted(date ..< date, withTime: true, locale: locale, calendar: calendar)
+            return "on \(time)"
+        case .location(let title, let latitude, let longitude, _, let isLeaving):
+            var place = Self.quoted(title)
+            if place.isEmpty, let latitude, let longitude {
+                place = String(format: "%.5f, %.5f", latitude, longitude)
+            }
+            return "when \(isLeaving ? "leaving" : "arriving at") \"\(place)\""
+        }
+    }
+
+    /// Text that a client chooses, short and without quotation marks,
+    /// so that it can't close its quotation and pass for more of the line.
+    private static func quoted(_ text: String?) -> String {
+        let text = (text ?? "").filter { !"\"“”".contains($0) }
+        return OutboundConfirmationRequest.sanitized(text, maxLength: 40)
+    }
+}
+
 extension CalendarChange.Rule {
     init(_ rule: EKRecurrenceRule) {
         func numbers(_ numbers: [NSNumber]?) -> [Int] { (numbers ?? []).map(\.intValue) }
@@ -422,14 +493,7 @@ extension CalendarChange.Event {
 
     /// Where the alarms send email, with each address once.
     var alarmAddresses: [String] {
-        alarms
-            .map {
-                OutboundConfirmationRequest.sanitized(
-                    $0.emailAddress ?? "",
-                    maxLength: CalendarChange.maxAddressLength
-                )
-            }
-            .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        alarms.map(\.address).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
     fileprivate func hasSameAlarms(as other: Self) -> Bool {
@@ -450,15 +514,25 @@ extension CalendarChange.Event {
     /// When the event takes place, or `nil` if its dates are missing or out of order.
     func when(locale: Locale = .current, calendar: Calendar = .current) -> String? {
         guard let start, let end, start <= end else { return nil }
-        let dates = (start ..< end).formatted(
+        let dates = Self.formatted(start ..< end, withTime: !isAllDay, locale: locale, calendar: calendar)
+        return isAllDay ? "\(dates), all day" : dates
+    }
+
+    /// Formats dates the way the window shows when an event takes place.
+    fileprivate static func formatted(
+        _ dates: Range<Date>,
+        withTime: Bool,
+        locale: Locale = .current,
+        calendar: Calendar = .current
+    ) -> String {
+        dates.formatted(
             Date.IntervalFormatStyle(
                 date: .abbreviated,
-                time: isAllDay ? .omitted : .shortened,
+                time: withTime ? .shortened : .omitted,
                 locale: locale,
                 calendar: calendar,
                 timeZone: calendar.timeZone
             )
         )
-        return isAllDay ? "\(dates), all day" : dates
     }
 }

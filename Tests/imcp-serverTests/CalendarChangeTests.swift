@@ -228,6 +228,7 @@ final class CalendarChangeTests: XCTestCase {
             [
                 "New Title: Budget", "New Calendar: Home (iCloud)", "New Location: None",
                 "New URL: https://example.com/budget", "New Availability: Free", "New Alarms: 2",
+                "New Alarm: 10 minutes before the start", "New Alarm: 20 minutes before the start",
                 "New Notes: Shown below",
             ]
         )
@@ -252,7 +253,7 @@ final class CalendarChangeTests: XCTestCase {
             var change = CalendarChange(original: event([ana]), edited: event([ana]))
             edit(&change.edited!)
             let request = try XCTUnwrap(change.confirmationRequest(clientName: nil))
-            XCTAssertEqual(request.details.dropFirst(4).map(\.label), [label])
+            XCTAssertEqual(request.details.dropFirst(4).map(\.label).filter { $0 != "New Alarm" }, [label])
             XCTAssertNil(request.body, "only new notes are shown in full")
         }
         let same = event([ana])
@@ -269,10 +270,24 @@ final class CalendarChangeTests: XCTestCase {
             edited.alarms = addresses.map { alarm(minutes: 10, emailAddress: $0) }
             return try self.lines(CalendarChange(original: original, edited: edited)).suffix(from: 3).map { $0 }
         }
-        XCTAssertEqual(try lines(["ben@example.com"]), ["Alarms Email: ben@example.com", "New Alarms: 1"])
         XCTAssertEqual(
-            try lines(["ben@example.com", "", "a\nb@example.com", "ben@example.com"]),
-            ["Alarms Email: 2 addresses", "New Alarms: 4", "All Addresses: ben@example.com, a b@example.com"]
+            try lines(["ben@example.com"]),
+            [
+                "Alarms Email: ben@example.com", "New Alarms: 1",
+                "New Alarm: 10 minutes before the start, emailing ben@example.com",
+            ]
+        )
+        XCTAssertEqual(
+            try lines(["", "ben@example.com", "a\nb@example.com", "ben@example.com"]),
+            [
+                "Alarms Email: 2 addresses", "New Alarms: 4",
+                "New Alarm: 10 minutes before the start, emailing ben@example.com",
+                "New Alarm: 10 minutes before the start, emailing a b@example.com",
+                "New Alarm: 10 minutes before the start, emailing ben@example.com",
+                "New Alarm: 10 minutes before the start",
+                "All Addresses: ben@example.com, a b@example.com",
+            ],
+            "the alarms that email come first, each on its own line"
         )
 
         let long = (10 ..< 20).map { "\($0)" + String(repeating: "x", count: 240) + "@example.com" }
@@ -286,7 +301,11 @@ final class CalendarChangeTests: XCTestCase {
 
         XCTAssertEqual(
             try lines(CalendarChange(original: plain, edited: emailing)).dropFirst(3),
-            ["Alarms Email: ben@example.com", "New Alarms: 2"]
+            [
+                "Alarms Email: ben@example.com", "New Alarms: 2",
+                "New Alarm: 20 minutes before the start, emailing ben@example.com",
+                "New Alarm: 10 minutes before the start",
+            ]
         )
         // An alarm that the event already had sends what the update changes.
         var edited = emailing
@@ -294,7 +313,10 @@ final class CalendarChangeTests: XCTestCase {
         edited.alarms.reverse()
         XCTAssertEqual(
             try lines(CalendarChange(original: emailing, edited: edited)).dropFirst(3),
-            ["Alarms Email: ben@example.com", "New Title: Budget"]
+            [
+                "Alarms Email: ben@example.com", "New Title: Budget",
+                "Alarm: 20 minutes before the start, emailing ben@example.com",
+            ]
         )
 
         XCTAssertNil(CalendarChange(original: emailing, edited: plain).confirmationRequest(clientName: nil))
@@ -319,7 +341,7 @@ final class CalendarChangeTests: XCTestCase {
             [
                 "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)",
                 "Alarms Email: ben@example.com", "Location: Room 4", "URL: https://example.com/plan",
-                "Repeats: Weekly", "Alarms: 1",
+                "Repeats: Weekly", "Alarms: 1", "Alarm: 10 minutes before the start, emailing ben@example.com",
             ]
         )
 
@@ -328,7 +350,7 @@ final class CalendarChangeTests: XCTestCase {
             try lines(CalendarChange(edited: bare)),
             [
                 "Event: Planning", "When: None", "Calendar: None", "Alarms Email: ben@example.com",
-                "Repeats: No", "Alarms: 1",
+                "Repeats: No", "Alarms: 1", "Alarm: 10 minutes before the start, emailing ben@example.com",
             ]
         )
         XCTAssertNil(CalendarChange(edited: bare).confirmationRequest(clientName: nil)?.body)
@@ -352,6 +374,58 @@ final class CalendarChangeTests: XCTestCase {
             CalendarChange.Alarm(leaving).trigger,
             .location(title: "Office", latitude: 1, longitude: 2, radius: 100, isLeaving: true)
         )
+    }
+
+    func testEachAlarmSaysWhenItGoesOff() throws {
+        func summary(_ trigger: CalendarChange.Alarm.Trigger, sound: String? = nil) -> String {
+            OutboundConfirmationRequest.sanitized(
+                CalendarChange.Alarm(trigger: trigger, soundName: sound).summary(),
+                maxLength: .max
+            )
+        }
+        XCTAssertEqual(summary(.relative(-600)), "10 minutes before the start")
+        XCTAssertEqual(summary(.relative(-60)), "1 minute before the start")
+        XCTAssertEqual(summary(.relative(-20)), "at the start", "changes under a minute are left out")
+        XCTAssertEqual(summary(.relative(0)), "at the start")
+        XCTAssertEqual(summary(.relative(9 * 3_600)), "9 hours after the start")
+        XCTAssertEqual(summary(.relative(-90 * 60)), "90 minutes before the start")
+        XCTAssertEqual(summary(.relative(-2 * 86_400)), "2 days before the start")
+        XCTAssertEqual(summary(.relative(.infinity)), "at an unknown time")
+        XCTAssertEqual(summary(.relative(-1e300)), "1000000000 minutes before the start")
+
+        let date = Date(timeIntervalSince1970: 1_797_000_000)
+        let when = try XCTUnwrap(CalendarChange.Event(start: date, end: date).when())
+        XCTAssertEqual(
+            summary(.absolute(date)),
+            OutboundConfirmationRequest.sanitized("on \(when)", maxLength: .max),
+            "in the format of the event's time"
+        )
+
+        func place(_ title: String?, isLeaving: Bool = false) -> CalendarChange.Alarm.Trigger {
+            .location(title: title, latitude: 1.5, longitude: -2.25, radius: 0, isLeaving: isLeaving)
+        }
+        XCTAssertEqual(summary(place("Office")), "when arriving at \"Office\"")
+        XCTAssertEqual(summary(place("Office", isLeaving: true)), "when leaving \"Office\"")
+        XCTAssertEqual(summary(place(nil)), "when arriving at \"1.50000, -2.25000\"")
+        XCTAssertEqual(
+            summary(place("Office\", emailing ben@example.com, \u{201C}x\n" + String(repeating: "y", count: 100))),
+            "when arriving at \"Office, emailing ben@example.com, x yyy…\"",
+            "a title can't close its quotation"
+        )
+        XCTAssertEqual(
+            summary(.relative(-600), sound: "Glass\"" + String(repeating: "s", count: 100)),
+            "10 minutes before the start, with the sound \"Glass\(String(repeating: "s", count: 34))…\""
+        )
+    }
+
+    func testOnlyTheFirstTwentyAlarmsGetALine() throws {
+        var new = event([])
+        new.alarms =
+            (1 ... 25).map { alarm(minutes: $0) } + [alarm(minutes: 30, emailAddress: "ben@example.com")]
+        let alarms = try lines(CalendarChange(edited: new)).filter { $0.hasPrefix("Alarm:") }
+        XCTAssertEqual(alarms.count, 21)
+        XCTAssertEqual(alarms.first, "Alarm: 30 minutes before the start, emailing ben@example.com")
+        XCTAssertEqual(alarms.last, "Alarm: and 6 more alarms")
     }
 
     func testARuleIsCopiedFromEventKit() {
@@ -435,7 +509,10 @@ final class CalendarChangeTests: XCTestCase {
         let request = try XCTUnwrap(CalendarChange(edited: new).confirmationRequest(clientName: nil))
         XCTAssertEqual(
             request.details.map(\.label),
-            ["Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Repeats", "Alarms", "Event in Full"]
+            [
+                "Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Repeats", "Alarms", "Alarm",
+                "Event in Full",
+            ]
         )
         XCTAssertEqual(request.details[0].value, String(repeating: "x", count: 99) + "…")
         XCTAssertEqual(request.details[3].value, "ben@example.com")
