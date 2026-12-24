@@ -31,10 +31,19 @@ struct CalendarChange {
             /// Seconds after the start of the event, or before it when negative.
             case relative(TimeInterval)
             case absolute(Date)
-            case location(title: String?, latitude: Double?, longitude: Double?, radius: Double, isLeaving: Bool)
+        }
+
+        /// A place whose geofence sets off the alarm instead of its time.
+        struct Place: Hashable {
+            var title: String?
+            var latitude: Double?
+            var longitude: Double?
+            var radius: Double = 0
+            var isLeaving = false
         }
 
         var trigger: Trigger
+        var place: Place?
         var emailAddress: String?
         var soundName: String?
     }
@@ -389,21 +398,22 @@ extension CalendarChange.Person {
 
 extension CalendarChange.Alarm {
     init(_ alarm: EKAlarm) {
-        let trigger: Trigger
-        if let location = alarm.structuredLocation {
-            trigger = .location(
-                title: location.title,
-                latitude: location.geoLocation?.coordinate.latitude,
-                longitude: location.geoLocation?.coordinate.longitude,
-                radius: location.radius,
-                isLeaving: alarm.proximity == .leave
-            )
-        } else if let date = alarm.absoluteDate {
-            trigger = .absolute(date)
-        } else {
-            trigger = .relative(alarm.relativeOffset)
-        }
-        self.init(trigger: trigger, emailAddress: alarm.emailAddress, soundName: alarm.soundName)
+        // EventKit uses the location only when the proximity is set.
+        let location = alarm.proximity == .none ? nil : alarm.structuredLocation
+        self.init(
+            trigger: alarm.absoluteDate.map(Trigger.absolute) ?? .relative(alarm.relativeOffset),
+            place: location.map {
+                Place(
+                    title: $0.title,
+                    latitude: $0.geoLocation?.coordinate.latitude,
+                    longitude: $0.geoLocation?.coordinate.longitude,
+                    radius: $0.radius,
+                    isLeaving: alarm.proximity == .leave
+                )
+            },
+            emailAddress: alarm.emailAddress,
+            soundName: alarm.soundName
+        )
     }
 }
 
@@ -429,6 +439,13 @@ extension CalendarChange.Alarm {
     }
 
     private func time(locale: Locale, calendar: Calendar) -> String {
+        if let place {
+            var name = Self.quoted(place.title)
+            if name.isEmpty, let latitude = place.latitude, let longitude = place.longitude {
+                name = String(format: "%.5f, %.5f", latitude, longitude)
+            }
+            return "when \(place.isLeaving ? "leaving" : "arriving at") \"\(name)\""
+        }
         switch trigger {
         case .relative(let offset):
             guard offset.isFinite else { return "at an unknown time" }
@@ -441,12 +458,6 @@ extension CalendarChange.Alarm {
         case .absolute(let date):
             let time = CalendarChange.Event.formatted(date ..< date, withTime: true, locale: locale, calendar: calendar)
             return "on \(time)"
-        case .location(let title, let latitude, let longitude, _, let isLeaving):
-            var place = Self.quoted(title)
-            if place.isEmpty, let latitude, let longitude {
-                place = String(format: "%.5f, %.5f", latitude, longitude)
-            }
-            return "when \(isLeaving ? "leaving" : "arriving at") \"\(place)\""
         }
     }
 

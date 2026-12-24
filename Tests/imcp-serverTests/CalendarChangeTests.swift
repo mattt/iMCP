@@ -372,15 +372,36 @@ final class CalendarChangeTests: XCTestCase {
         leaving.structuredLocation = location
         leaving.proximity = .leave
         XCTAssertEqual(
-            CalendarChange.Alarm(leaving).trigger,
-            .location(title: "Office", latitude: 1, longitude: 2, radius: 100, isLeaving: true)
+            CalendarChange.Alarm(leaving).place,
+            .init(title: "Office", latitude: 1, longitude: 2, radius: 100, isLeaving: true)
         )
+        leaving.proximity = .enter
+        XCTAssertEqual(CalendarChange.Alarm(leaving).place?.isLeaving, false)
+    }
+
+    func testALocationWithoutAProximityLeavesTheAlarmToItsTime() {
+        let alarm = EKAlarm(relativeOffset: -600)
+        alarm.structuredLocation = EKStructuredLocation(title: "Office")
+        alarm.proximity = .none
+        let copy = CalendarChange.Alarm(alarm)
+        XCTAssertNil(copy.place)
+        XCTAssertEqual(copy.summary(), "10 minutes before the start")
+
+        let later = EKAlarm(relativeOffset: -1_200)
+        later.structuredLocation = alarm.structuredLocation
+        later.proximity = .leave
+        alarm.proximity = .leave
+        XCTAssertNotEqual(CalendarChange.Alarm(alarm), CalendarChange.Alarm(later), "the time is kept as well")
     }
 
     func testEachAlarmSaysWhenItGoesOff() throws {
-        func summary(_ trigger: CalendarChange.Alarm.Trigger, sound: String? = nil) -> String {
+        func summary(
+            _ trigger: CalendarChange.Alarm.Trigger,
+            at place: CalendarChange.Alarm.Place? = nil,
+            sound: String? = nil
+        ) -> String {
             OutboundConfirmationRequest.sanitized(
-                CalendarChange.Alarm(trigger: trigger, soundName: sound).summary(),
+                CalendarChange.Alarm(trigger: trigger, place: place, soundName: sound).summary(),
                 maxLength: .max
             )
         }
@@ -402,14 +423,14 @@ final class CalendarChangeTests: XCTestCase {
             "in the format of the event's time"
         )
 
-        func place(_ title: String?, isLeaving: Bool = false) -> CalendarChange.Alarm.Trigger {
-            .location(title: title, latitude: 1.5, longitude: -2.25, radius: 0, isLeaving: isLeaving)
+        func place(_ title: String?, isLeaving: Bool = false) -> String {
+            summary(.relative(0), at: .init(title: title, latitude: 1.5, longitude: -2.25, isLeaving: isLeaving))
         }
-        XCTAssertEqual(summary(place("Office")), "when arriving at \"Office\"")
-        XCTAssertEqual(summary(place("Office", isLeaving: true)), "when leaving \"Office\"")
-        XCTAssertEqual(summary(place(nil)), "when arriving at \"1.50000, -2.25000\"")
+        XCTAssertEqual(place("Office"), "when arriving at \"Office\"")
+        XCTAssertEqual(place("Office", isLeaving: true), "when leaving \"Office\"")
+        XCTAssertEqual(place(nil), "when arriving at \"1.50000, -2.25000\"")
         XCTAssertEqual(
-            summary(place("Office\", emailing ben@example.com, \u{201C}x\n" + String(repeating: "y", count: 100))),
+            place("Office\", emailing ben@example.com, \u{201C}x\n" + String(repeating: "y", count: 100)),
             "when arriving at \"Office, emailing ben@example.com, x yyy…\"",
             "a title can't close its quotation"
         )
