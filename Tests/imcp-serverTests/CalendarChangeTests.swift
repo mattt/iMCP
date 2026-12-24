@@ -339,9 +339,9 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             request.details.map { "\($0.label): \($0.value)" },
             [
-                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)",
-                "Alarms Email: ben@example.com", "Location: Room 4", "URL: https://example.com/plan",
-                "Repeats: Weekly", "Alarms: 1", "Alarm: 10 minutes before the start, emailing ben@example.com",
+                "Event: Planning", "When: \(when)", "Calendar: Work (iCloud)", "Repeats: Weekly",
+                "Alarms Email: ben@example.com", "Location: Room 4", "URL: https://example.com/plan", "Alarms: 1",
+                "Alarm: 10 minutes before the start, emailing ben@example.com",
             ]
         )
 
@@ -349,8 +349,9 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             try lines(CalendarChange(edited: bare)),
             [
-                "Event: Planning", "When: None", "Calendar: None", "Alarms Email: ben@example.com",
-                "Repeats: No", "Alarms: 1", "Alarm: 10 minutes before the start, emailing ben@example.com",
+                "Event: Planning", "When: None", "Calendar: None", "Repeats: No",
+                "Alarms Email: ben@example.com", "Alarms: 1",
+                "Alarm: 10 minutes before the start, emailing ben@example.com",
             ]
         )
         XCTAssertNil(CalendarChange(edited: bare).confirmationRequest(clientName: nil)?.body)
@@ -426,6 +427,62 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(alarms.count, 21)
         XCTAssertEqual(alarms.first, "Alarm: 30 minutes before the start, emailing ben@example.com")
         XCTAssertEqual(alarms.last, "Alarm: and 6 more alarms")
+    }
+
+    func testEachRuleIsShownWhole() throws {
+        typealias Rule = CalendarChange.Rule
+        func summary(_ rule: Rule) -> String { OutboundConfirmationRequest.sanitized(rule.summary(), maxLength: .max) }
+        let end = Date(timeIntervalSince1970: 1_797_000_000)
+        let endDate = try XCTUnwrap(CalendarChange.Event(start: end, end: end, isAllDay: true).when())
+            .replacingOccurrences(of: ", all day", with: "")
+
+        XCTAssertEqual(summary(Rule(frequency: .daily)), "Daily")
+        XCTAssertEqual(summary(Rule(frequency: .daily, interval: 2, end: .count(5))), "Every 2 days, 5 times in all")
+        XCTAssertEqual(summary(Rule(frequency: .yearly, end: .count(1))), "Yearly, once")
+        XCTAssertEqual(
+            summary(
+                Rule(frequency: .weekly, interval: 2, days: [.init(weekday: 2), .init(weekday: 6)], end: .date(end))
+            ),
+            OutboundConfirmationRequest.sanitized(
+                "Every 2 weeks on Monday and Friday, until \(endDate)",
+                maxLength: .max
+            )
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .monthly, days: [.init(weekday: 6, week: -1), .init(weekday: 1, week: 2)])),
+            "Monthly on the last Friday and the 2nd Sunday"
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .monthly, daysOfTheMonth: [1, 22, 13, -2])),
+            "Monthly on the 1st, 22nd, 13th and 2nd to last day of the month"
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .monthly, days: (2 ... 6).map { .init(weekday: $0) }, setPositions: [-1])),
+            "Monthly on Monday, Tuesday, Wednesday, Thursday and Friday, only the last of these in each month"
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .yearly, monthsOfTheYear: [3, 13], weeksOfTheYear: [1], daysOfTheYear: [-1])),
+            "Yearly in March and month 13 in the 1st week of the year on the last day of the year"
+        )
+        XCTAssertEqual(
+            summary(Rule(frequency: .daily, days: [.init(weekday: 9, week: Int.min)])).prefix(16),
+            "Daily on the 922"
+        )
+    }
+
+    func testEveryRuleOfARepeatingEventIsShown() throws {
+        var original = event([ana])
+        original.isRecurring = true
+        original.recurrence = [
+            CalendarChange.Rule(frequency: .daily, interval: 2), CalendarChange.Rule(frequency: .yearly),
+        ]
+        for change in [CalendarChange(original: original), CalendarChange(original: original, edited: original)] {
+            XCTAssertEqual(
+                try lines(change)[3 ..< 6],
+                ["Applies To: Only this event", "Repeats: Every 2 days", "Repeats: Yearly"]
+            )
+        }
+        XCTAssertFalse(try lines(CalendarChange(original: event([ana]))).contains { $0.hasPrefix("Repeats") })
     }
 
     func testARuleIsCopiedFromEventKit() {
@@ -510,12 +567,12 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertEqual(
             request.details.map(\.label),
             [
-                "Event", "When", "Calendar", "Alarms Email", "Location", "URL", "Repeats", "Alarms", "Alarm",
+                "Event", "When", "Calendar", "Repeats", "Alarms Email", "Location", "URL", "Alarms", "Alarm",
                 "Event in Full",
             ]
         )
         XCTAssertEqual(request.details[0].value, String(repeating: "x", count: 99) + "…")
-        XCTAssertEqual(request.details[3].value, "ben@example.com")
+        XCTAssertEqual(request.details[4].value, "ben@example.com")
     }
 
     func testManyPeopleLeaveTheEditsInSight() throws {

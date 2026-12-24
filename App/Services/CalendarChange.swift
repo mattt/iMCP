@@ -46,6 +46,8 @@ struct CalendarChange {
             var weekday: Int
             /// Which of these days in the month or year, counting from the end when negative, or 0 for each.
             var week = 0
+
+            fileprivate var name: String { CalendarChange.Rule.name(weekday, in: Rule.weekdayNames, or: "weekday") }
         }
 
         enum End: Hashable {
@@ -125,6 +127,11 @@ struct CalendarChange {
                 )
             )
         }
+        // The tools don't change how an event repeats, so this is the same before and after the change.
+        details += event.recurrence.map { Self.detail("Repeats", $0.summary()) }
+        if original == nil, event.recurrence.isEmpty {
+            details.append(Self.detail("Repeats", "No"))
+        }
         if !people.isEmpty {
             details.append(
                 Self.detail(
@@ -193,8 +200,6 @@ struct CalendarChange {
         if let url = event.url {
             properties.append(detail("URL", url.absoluteString))
         }
-        let frequency = event.recurrence.first?.frequency.stringValue
-        properties.append(detail("Repeats", frequency?.capitalized, placeholder: "No"))
         properties.append(detail("Alarms", "\(event.alarms.count)"))
         properties += lines(for: event.alarms, label: "Alarm")
         return properties
@@ -454,6 +459,76 @@ extension CalendarChange.Alarm {
 }
 
 extension CalendarChange.Rule {
+    /// The whole rule, such as "Every 2 weeks on Monday and Friday, until Jan 31, 2027".
+    func summary(locale: Locale = .current, calendar: Calendar = .current) -> String {
+        let units: [EKRecurrenceFrequency: (adverb: String, unit: String)] = [
+            .daily: ("Daily", "day"), .weekly: ("Weekly", "week"), .monthly: ("Monthly", "month"),
+            .yearly: ("Yearly", "year"),
+        ]
+        let (adverb, unit) = units[frequency] ?? ("Every period", "period")
+        var text = interval == 1 ? adverb : "Every \(interval) \(unit)s"
+        if !days.isEmpty {
+            text += " on " + Self.list(days.map { $0.week == 0 ? $0.name : "the \(Self.ordinal($0.week)) \($0.name)" })
+        }
+        if !daysOfTheMonth.isEmpty {
+            text += " on the \(Self.list(daysOfTheMonth.map(Self.ordinal))) day of the month"
+        }
+        if !monthsOfTheYear.isEmpty {
+            text += " in " + Self.list(monthsOfTheYear.map { Self.name($0, in: Self.monthNames, or: "month") })
+        }
+        if !weeksOfTheYear.isEmpty {
+            text += " in the \(Self.list(weeksOfTheYear.map(Self.ordinal))) week of the year"
+        }
+        if !daysOfTheYear.isEmpty {
+            text += " on the \(Self.list(daysOfTheYear.map(Self.ordinal))) day of the year"
+        }
+        if !setPositions.isEmpty {
+            text += ", only the \(Self.list(setPositions.map(Self.ordinal))) of these in each \(unit)"
+        }
+        switch end {
+        case nil: break
+        case .date(let date):
+            let date = CalendarChange.Event.formatted(
+                date ..< date,
+                withTime: false,
+                locale: locale,
+                calendar: calendar
+            )
+            text += ", until \(date)"
+        case .count(1): text += ", once"
+        case .count(let count): text += ", \(count) times in all"
+        }
+        return text
+    }
+
+    private static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    private static let monthNames = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+        "November", "December",
+    ]
+
+    /// The name of the `number`th item, counting from 1, or a description of the number when there is none.
+    fileprivate static func name(_ number: Int, in names: [String], or noun: String) -> String {
+        names.indices.contains(number - 1) ? names[number - 1] : "\(noun) \(number)"
+    }
+
+    /// "1st", "22nd", or, counting from the end, "last" and "2nd to last".
+    private static func ordinal(_ number: Int) -> String {
+        guard number >= 0 else { return number == -1 ? "last" : "\(ordinal(magnitude: number.magnitude)) to last" }
+        return ordinal(magnitude: number.magnitude)
+    }
+
+    private static func ordinal(magnitude: UInt) -> String {
+        let suffix =
+            (11 ... 13).contains(magnitude % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][magnitude % 10] ?? "th"
+        return "\(magnitude)\(suffix)"
+    }
+
+    private static func list(_ items: [String]) -> String {
+        guard let last = items.last, items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " and " + last
+    }
+
     init(_ rule: EKRecurrenceRule) {
         func numbers(_ numbers: [NSNumber]?) -> [Int] { (numbers ?? []).map(\.intValue) }
         self.init(
