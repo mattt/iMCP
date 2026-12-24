@@ -143,7 +143,10 @@ struct CalendarChange {
 
     /// Whether the lists differ at most in their order, because EventKit doesn't promise one.
     fileprivate static func haveSameElements<Element: Hashable>(_ first: [Element], _ second: [Element]) -> Bool {
-        first.count == second.count && Set(first) == Set(second)
+        func counts(_ elements: [Element]) -> [Element: Int] {
+            elements.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        }
+        return counts(first) == counts(second)
     }
 
     /// What creating `event` sets besides its title, time, and calendar.

@@ -671,6 +671,26 @@ final class CalendarChangeTests: XCTestCase {
         XCTAssertFalse(isMadeWhenGone, "the event is gone")
     }
 
+    func testTheSecondLookCountsHowOftenEachItemAppears() throws {
+        let first = alarm(minutes: 10)
+        let second = alarm(minutes: 20)
+        var original = event([ana, ana, ben])
+        original.alarms = [first, first, second]
+        let change = CalendarChange(original: original, laterPeople: [ana, ana, ben])
+        XCTAssertNoThrow(try change.requireUnchanged(in: change))
+
+        let edits: [(String, (inout CalendarChange) -> Void)] = [
+            ("guests", { $0.original?.people = [self.ana, self.ben, self.ben] }),
+            ("alarms", { $0.original?.alarms = [first, second, second] }),
+            ("later guests", { $0.laterPeople = [self.ana, self.ben, self.ben] }),
+        ]
+        for (label, edit) in edits {
+            var current = change
+            edit(&current)
+            XCTAssertThrowsError(try change.requireUnchanged(in: current), label)
+        }
+    }
+
     func testTheEventIsCheckedOnlyAfterAnApproval() async throws {
         struct NotAllowed: Error {}
         let change = CalendarChange(original: event([ana]))
