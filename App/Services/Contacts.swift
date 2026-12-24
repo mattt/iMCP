@@ -83,12 +83,39 @@ final class ContactsService: Service {
 
     static let shared = ContactsService()
 
+    /// Runs each update to its end before the next one starts.
+    private let updates = SerialOperations()
+
     private func runContactStore<T>(_ operation: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             contactStoreQueue.async {
                 continuation.resume(with: Result { try operation() })
             }
         }
+    }
+
+    /// Reads a card to edit. Call it on the contact store's queue.
+    private func fetchContact(withIdentifier identifier: String) throws -> CNMutableContact {
+        // Preserve the stored identity and leave unfetched fields untouched.
+        let request = CNContactFetchRequest(keysToFetch: contactKeys)
+        request.predicate = CNContact.predicateForContacts(withIdentifiers: [identifier])
+        request.mutableObjects = true
+        request.unifyResults = true
+
+        var contact: CNMutableContact?
+        try contactStore.enumerateContacts(with: request) { fetchedContact, stop in
+            contact = fetchedContact as? CNMutableContact
+            stop.pointee = true
+        }
+
+        guard let contact else {
+            throw NSError(
+                domain: "ContactsService",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Contact not found with identifier: \(identifier)"]
+            )
+        }
+        return contact
     }
 
     /// The filters of `contacts_search`, without a name or an email address that is blank.
@@ -314,40 +341,29 @@ final class ContactsService: Service {
                 )
             }
 
-            // Serialize the fetch, edit, and save together
-            // so later updates use the latest contact.
-            return try await self.runContactStore {
-                // Preserve the stored identity and leave unfetched fields untouched.
-                let request = CNContactFetchRequest(keysToFetch: contactKeys)
-                request.predicate = CNContact.predicateForContacts(withIdentifiers: [identifier])
-                request.mutableObjects = true
-                request.unifyResults = true
-
-                var contact: CNMutableContact?
-                try self.contactStore.enumerateContacts(with: request) { fetchedContact, stop in
-                    contact = fetchedContact as? CNMutableContact
-                    stop.pointee = true
+            return try await Self.update(
+                in: self.updates,
+                areWritesEnabled: { self.areWritesEnabled() },
+                saveWithStore: { checkWrites in
+                    try await self.runContactStore { () -> (ContactCard?, NotedContactSave.Request?) in
+                        let updatedContact = try self.fetchContact(withIdentifier: identifier)
+                        let edited = updatedContact.populate(from: arguments)
+                        let noted = try Self.save(
+                            updatedContact,
+                            edited: edited,
+                            checkWrites: checkWrites,
+                            execute: { try self.contactStore.execute($0) }
+                        )
+                        return (ContactCard(updatedContact), noted)
+                    }
+                },
+                saveWithContactsApp: { request, checkWrites in
+                    try await NotedContactSave.save(request, beforeSending: checkWrites)
+                    return try await self.runContactStore {
+                        try request.savedCard { try self.fetchContact(withIdentifier: identifier) }
+                    }
                 }
-
-                guard let updatedContact = contact else {
-                    throw NSError(
-                        domain: "ContactsService",
-                        code: 2,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Contact not found with identifier: \(identifier)"
-                        ]
-                    )
-                }
-
-                updatedContact.populate(from: arguments)
-
-                let saveRequest = CNSaveRequest()
-                saveRequest.update(updatedContact)
-
-                try self.contactStore.execute(saveRequest)
-                return ContactCard(updatedContact)
-            }
+            )
         }
 
         Tool(
@@ -382,6 +398,87 @@ final class ContactsService: Service {
                 try self.contactStore.execute(saveRequest)
                 return Person(newContact)
             }
+        }
+    }
+}
+
+extension ContactsService {
+    /// Runs the steps of `contacts_update` after every earlier update has ended.
+    ///
+    /// An update can wait for a while, such as for the person to answer an Automation prompt
+    /// in an earlier update, so each save checks again, right before it writes,
+    /// that "Allow tools that make changes" is still on.
+    ///
+    /// - Parameters:
+    ///   - saveWithStore: Reads the card, applies the change, and saves it with the contact store,
+    ///     after the given check. Returns the card, and the request for Contacts.app
+    ///     when the store can't save a card with a note.
+    ///   - saveWithContactsApp: Asks Contacts.app to save the card, after the given check.
+    ///     Returns the card as it is after the save.
+    static func update(
+        in updates: SerialOperations,
+        areWritesEnabled: @escaping @Sendable () -> Bool,
+        saveWithStore:
+            @escaping @Sendable (_ checkWrites: @escaping @Sendable () throws -> Void) async throws -> (
+                ContactCard?, NotedContactSave.Request?
+            ),
+        saveWithContactsApp:
+            @escaping @Sendable (NotedContactSave.Request, _ checkWrites: @escaping @Sendable () throws -> Void)
+            async throws -> ContactCard?
+    ) async throws -> ContactCard? {
+        let checkWrites: @Sendable () throws -> Void = {
+            guard areWritesEnabled() else { throw WritesDisabledError(tool: "contacts_update") }
+        }
+        // Serialize the fetch, edit, and save together, with the save through Contacts.app,
+        // so later updates use the latest contact.
+        return try await updates.run {
+            let (card, noted) = try await saveWithStore(checkWrites)
+            guard let noted else { return card }
+            return try await saveWithContactsApp(noted, checkWrites)
+        }
+    }
+
+    /// Saves `contact` with the store once `checkWrites` passes.
+    ///
+    /// - Returns: The request for Contacts.app when the store can't save the card because it has a note,
+    ///   or `nil` when the store saved it or there is nothing to save.
+    static func save(
+        _ contact: CNMutableContact,
+        edited: Set<String>,
+        checkWrites: () throws -> Void,
+        execute: (CNSaveRequest) throws -> Void
+    ) throws -> NotedContactSave.Request? {
+        let saveRequest = CNSaveRequest()
+        saveRequest.update(contact)
+
+        try checkWrites()
+        do {
+            try execute(saveRequest)
+        } catch let error as NSError where NotedContactSave.isNeeded(for: error) {
+            return edited.isEmpty ? nil : NotedContactSave.Request(contact, fields: edited)
+        }
+        return nil
+    }
+}
+
+/// Runs asynchronous operations one at a time, in the order they are given.
+actor SerialOperations {
+    private var last: Task<Void, Never>?
+
+    /// Runs `operation` once every earlier one has ended.
+    /// An operation whose caller is cancelled while it waits never starts.
+    func run<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = last
+        let task = Task {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        last = Task { _ = await task.result }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 }
