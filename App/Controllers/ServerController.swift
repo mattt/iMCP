@@ -288,7 +288,7 @@ final class ServerController: ObservableObject {
     @AppStorage("musicEnabled") private var musicEnabled = false
     @AppStorage("notesEnabled") private var notesEnabled = false
     @AppStorage("phoneEnabled") private var phoneEnabled = false
-    @AppStorage("photosEnabled") private var photosEnabled = false
+    @AppStorage(PhotosService.enabledKey) private var photosEnabled = false
     @AppStorage("remindersEnabled") private var remindersEnabled = false
     @AppStorage("shortcutsEnabled") private var shortcutsEnabled = false
     @AppStorage("utilitiesEnabled") private var utilitiesEnabled = true  // Default enabled
@@ -1544,6 +1544,9 @@ actor ServerNetworkManager {
         log.notice(
             "Updated service bindings: \(newBindings.count) services, on: \(enabled.joined(separator: ", "), privacy: .public)"
         )
+
+        // This runs at launch and after each change to a service's switch.
+        PhotosService.shared.warmVisionModelsIfNeeded()
 
         // Notify clients that tool availability may have changed.
         Task {

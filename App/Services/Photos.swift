@@ -66,6 +66,10 @@ let maxSaveDataBytes = 7 * 1024 * 1024
 final class PhotosService: Service {
     static let shared = PhotosService()
 
+    /// The `UserDefaults` key of the switch that turns the Photos service on in iMCP's menu.
+    /// It is off until the person turns it on.
+    static let enabledKey = "photosEnabled"
+
     /// Saving to the library is new, so it stays off until the person turns it on.
     var writesEnabledByDefault: Bool { false }
 
@@ -75,6 +79,7 @@ final class PhotosService: Service {
         guard status == .authorized else {
             throw PhotosError.accessDenied
         }
+        warmVisionModelsIfNeeded()
     }
 
     var isActivated: Bool {
@@ -1749,6 +1754,80 @@ final class PhotosService: Service {
             throw CancellationError()
         }
         return analysis
+    }
+
+    /// Loads Vision's models in the background if the service is on and has full access to Photos,
+    /// at most once for each launch.
+    ///
+    /// The first time that iMCP uses the models, macOS prepares them, which can take most of a minute.
+    /// Doing it here keeps the wait out of the first `photos_analyze` call.
+    /// This never asks for access.
+    func warmVisionModelsIfNeeded() {
+        Self.visionWarmUp.startIfNeeded(
+            isServiceOn: UserDefaults.standard.bool(forKey: Self.enabledKey),
+            hasFullAccess: PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
+        ) {
+            await Self.warmVisionModels()
+        }
+    }
+
+    private static let visionWarmUp = WarmUp()
+
+    /// Runs each Vision request once, on a small image of a word.
+    private static func warmVisionModels() async {
+        guard let image = warmUpImage() else { return }
+        do {
+            _ = try await analyze(image, features: Set(AnalysisFeature.allCases))
+            log.info("Warmed the Vision models")
+        } catch {
+            log.error("Warming the Vision models failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// An image that Vision reads the word "Hello" in.
+    ///
+    /// Vision loads the model that reads text only after it finds some,
+    /// so a blank image would leave that wait for the first photo with text.
+    static func warmUpImage() -> CGImage? {
+        let context = CGContext(
+            data: nil,
+            width: 320,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+        guard let context else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 40, nil)
+        let word = NSAttributedString(string: "Hello", attributes: [.init(kCTFontAttributeName as String): font])
+        context.textPosition = CGPoint(x: 20, y: 25)
+        CTLineDraw(CTLineCreateWithAttributedString(word), context)
+        return context.makeImage()
+    }
+
+    /// Work that runs in the background at most once, when the service is first on with full access.
+    final class WarmUp: Sendable {
+        private let hasStarted = LockedValue(false)
+
+        /// Starts the work, or returns nil if a condition isn't met or the work has already started.
+        /// Only a call that meets both conditions uses up the one start.
+        @discardableResult
+        func startIfNeeded(
+            isServiceOn: Bool,
+            hasFullAccess: @autoclosure () -> Bool,
+            work: @escaping @Sendable () async -> Void
+        ) -> Task<Void, Never>? {
+            guard isServiceOn, hasFullAccess() else { return nil }
+            let isFirst = hasStarted.withLock { hasStarted in
+                defer { hasStarted = true }
+                return !hasStarted
+            }
+            guard isFirst else { return nil }
+            return Task.detached(priority: .utility, operation: work)
+        }
     }
 
     /// Analyzes several photos, a few at a time, and returns a result for each one, in the order of `ids`.

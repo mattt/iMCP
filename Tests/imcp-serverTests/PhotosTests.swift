@@ -858,6 +858,24 @@ final class PhotosTests: XCTestCase {
         }
     }
 
+    func testWarmUpImageHasTextThatVisionReads() async throws {
+        let image = try XCTUnwrap(PhotosService.warmUpImage())
+        let analysis = try await PhotosService.analyze(image, features: [.text])
+        XCTAssertEqual(analysis.text, ["Hello"])
+    }
+
+    func testWarmUpStartsOnceAndOnlyWhenTheServiceIsOnWithFullAccess() async throws {
+        let warmUp = PhotosService.WarmUp()
+        let runs = Recorder()
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: false, hasFullAccess: true) { runs.record(1) })
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: false) { runs.record(2) })
+
+        let task = try XCTUnwrap(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: true) { runs.record(3) })
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: true) { runs.record(4) })
+        await task.value
+        XCTAssertEqual(runs.recorded, [3])
+    }
+
     // MARK: - Picker
 
     func testPickDefaults() throws {
