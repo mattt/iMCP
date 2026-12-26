@@ -63,6 +63,7 @@ struct Root: AsyncParsableCommand {
                 CalendarCommand.self,
                 ContactsCommand.self,
                 LocationCommand.self,
+                NotesCommand.self,
                 RemindersCommand.self,
                 UtilitiesCommand.self,
                 WeatherCommand.self,
