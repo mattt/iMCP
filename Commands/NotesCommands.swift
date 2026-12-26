@@ -251,7 +251,7 @@ extension NotesCommand {
                 This command adds a note through the Notes app, which opens if it isn't open.
                 The first time, macOS asks at the Mac whether iMCP can control Notes.
                 It needs "Allow tools that make changes" for Notes in iMCP's settings.
-                For text that starts with two or more hyphens, use --body="---" or --input.
+                For text that starts with three or more hyphens, use --body="---" or --input.
 
                 Tool: notes_create
                 """

@@ -104,6 +104,12 @@ final class NotesCommandTests: OrganizerCommandTestCase {
             try toolCall("notes", "create", "--title", "- List", "--body", "- Milk", "--format", "markdown").arguments,
             ["title": "- List", "body": "- Milk", "format": "markdown"]
         )
+        XCTAssertEqual(
+            try toolCall("notes", "create", "--title", "Rule", "--body", "--two").arguments["body"],
+            "--two"
+        )
+        XCTAssertEqual(try toolCall("notes", "create", "--title", "Rule", "--body=---").arguments["body"], "---")
+        assertUsageError("notes", "create", "--title", "Rule", "--body", "---")
     }
 
     func testBodyFromAFile() throws {
