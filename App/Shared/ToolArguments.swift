@@ -23,6 +23,16 @@ enum ArgumentError: ClientReadableError, CustomStringConvertible {
 /// and throws an error that names the argument when its value is wrong,
 /// so that a tool never ignores a filter that the caller asked for.
 extension [String: Value] {
+    /// Throws if there's an argument that isn't in `allowed`.
+    ///
+    /// The schemas declare `additionalProperties: false`, but nothing enforces them,
+    /// so without this check a tool would ignore part of what the caller asked for.
+    func rejectUnknownKeys(allowed: Set<String>) throws {
+        if let unknown = keys.filter({ !allowed.contains($0) }).min() {
+            throw ArgumentError.invalid("unknown property \"\(unknown)\"")
+        }
+    }
+
     func string(_ name: String) throws -> String? {
         try argument(name, as: \.stringValue)
     }

@@ -122,6 +122,43 @@ final class ToolArgumentsTests: XCTestCase {
         XCTAssertNil(properties["isRecurring"], "events_create never read isRecurring")
     }
 
+    /// The names of the properties in a tool's input schema.
+    private func properties(ofTool name: String) throws -> Set<String> {
+        let tool = try XCTUnwrap(CalendarService().tools.first { $0.name == name })
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return Set(try XCTUnwrap(json["properties"] as? [String: Any]).keys)
+    }
+
+    func testEventToolsKnowThePropertiesInTheirSchemas() throws {
+        XCTAssertEqual(try properties(ofTool: "events_create"), CalendarService.createProperties)
+        XCTAssertEqual(try properties(ofTool: "events_update"), CalendarService.updateProperties)
+        XCTAssertEqual(try properties(ofTool: "events_delete"), CalendarService.deleteProperties)
+        XCTAssertFalse(CalendarService.createProperties.contains("hasAlarms"), "events_create never read hasAlarms")
+    }
+
+    func testUnknownPropertiesAreRejected() {
+        let arguments: [String: Value] = ["identifier": "id", "recurrence": "weekly mon"]
+        XCTAssertNoThrow(try arguments.rejectUnknownKeys(allowed: ["identifier", "recurrence"]))
+        assertInvalid(#"unknown property "recurrence""#) {
+            try arguments.rejectUnknownKeys(allowed: CalendarService.updateProperties)
+        }
+    }
+
+    func testEventsCreateRejectsWhatItWouldIgnore() throws {
+        XCTAssertNoThrow(
+            try CalendarService.checkCreateArguments([
+                "title": "Lunch", "isAllDay": true, "location": "Cafe", "notes": "Bring cash", "availability": "free",
+            ])
+        )
+        assertInvalid(#"unknown property "hasAlarms""#) {
+            try CalendarService.checkCreateArguments(["hasAlarms": true])
+        }
+        for (name, type) in ["isAllDay": "bool", "location": "string", "notes": "string", "availability": "string"] {
+            assertRejectsOtherTypes(name, type) { try CalendarService.checkCreateArguments($0) }
+        }
+    }
+
     func testEventRecurrenceFromAnObject() throws {
         let weekly = try XCTUnwrap(
             CalendarService.recurrenceRule(from: [
