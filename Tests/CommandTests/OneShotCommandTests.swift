@@ -208,6 +208,12 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertEqual(outcome.errors, "imcp: No location found for address\n")
     }
 
+    func testRemindersToolThatIsOffGetsAReason() throws {
+        let off = RemindersInputError(code: "tool_disabled", message: "Off")
+        XCTAssertEqual(try CallTool.Result(toolError: off).refusal, .toolDisabled)
+        XCTAssertNil(try CallTool.Result(toolError: RemindersInputError(code: "invalid_due", message: "x")).refusal)
+    }
+
     func testRefusalsMapToTheirExitCodes() async throws {
         // The tool's name says which refusal the app gives.
         app = try StubApp { parameters in
