@@ -461,10 +461,10 @@ final class ServerController: ObservableObject {
         approvalWindowController.showApprovalWindow(
             id: key,
             request: entry.request,
-            enabledServiceNames:
-                computedServiceConfigs
-                .filter { $0.binding.wrappedValue }
-                .map { $0.name },
+            enabledServiceNames: ClientCredentialStore.Request.serviceNames(
+                turnedOn: computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name),
+                includingUtilities: utilitiesEnabled
+            ),
             onApprove: { alwaysTrust in
                 self.finishApproval(key: key, approved: true, alwaysTrust: alwaysTrust)
             },

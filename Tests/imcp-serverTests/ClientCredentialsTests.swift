@@ -281,6 +281,18 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: []), "No services are turned on.")
     }
 
+    /// Utilities has no switch in Settings, but its tool is available while its binding is on.
+    func testServicesNoteIncludesUtilities() {
+        typealias Request = ClientCredentialStore.Request
+        func note(_ services: [String], utilities: Bool) -> String {
+            Request.servicesNote(for: Request.serviceNames(turnedOn: services, includingUtilities: utilities))
+        }
+        XCTAssertEqual(note([], utilities: true), "It can use Utilities.")
+        XCTAssertEqual(note([], utilities: false), "No services are turned on.")
+        XCTAssertEqual(note(["Calendar", "Weather"], utilities: true), "It can use Calendar, Utilities, and Weather.")
+        XCTAssertEqual(note(["Calendar"], utilities: false), "It can use Calendar.")
+    }
+
     func testLegacyNameNoteForVerifiedAndUnverifiedClients() throws {
         defaults.set(try JSONEncoder().encode(Set(["claude"])), forKey: "trustedClients")
         let store = makeStore()

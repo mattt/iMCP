@@ -808,6 +808,19 @@ final class ClientCredentialStore {
             return "iMCP gives you a credential to add to the client’s settings."
         }
 
+        /// The names of the services that a client can use, for ``servicesNote(for:)``.
+        ///
+        /// Utilities has no switch in Settings, so it isn't among the services that are turned on there,
+        /// but clients can still use its tool.
+        static func serviceNames(turnedOn names: [String], includingUtilities: Bool) -> [String] {
+            guard includingUtilities else { return names }
+            let utilities = "Utilities"
+            var names = names
+            let index = names.firstIndex { $0.localizedStandardCompare(utilities) == .orderedDescending }
+            names.insert(utilities, at: index ?? names.endIndex)
+            return names
+        }
+
         /// The sentence that names the services that the client can use.
         static func servicesNote(for serviceNames: [String]) -> String {
             guard !serviceNames.isEmpty else { return "No services are turned on." }
