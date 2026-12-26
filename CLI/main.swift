@@ -45,5 +45,10 @@ if Invocation.isProxy(arguments: CommandLine.arguments) {
     // MCP clients start the tool by the name `imcp-server`, and pass no arguments that it reads.
     try await runProxy()
 } else {
+    if CommandLine.arguments.dropFirst().first != MCPCommand.configuration.commandName {
+        // An interrupt cancels a command. Closing the socket cancels its tool call in the app.
+        // The proxy shuts down on its own when it gets the signal.
+        signal(SIGINT) { _ in _exit(CommandExitCode.cancelled.rawValue) }
+    }
     await runCommandLine()
 }

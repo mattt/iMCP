@@ -43,14 +43,27 @@ struct Root: AsyncParsableCommand {
             abstract: "Use the apps and data on your Mac that iMCP offers, from the command line.",
             discussion: """
                 Examples:
-                  imcp mcp          Run the MCP server on standard input and output
+                  imcp auth login                 Let commands connect to iMCP
+                  imcp status                     See which services are on
+                  imcp utilities beep             Play a sound
+                  imcp api calendars_list         Call any tool by its name
 
                 iMCP must be open, with its server turned on.
                 """,
             version: ToolVersion.description(
                 appVersion: ToolVersion.appVersion(executable: Bundle.main.executableURL)
             ),
-            subcommands: [MCPCommand.self]
+            subcommands: [
+                StatusCommand.self,
+                AuthCommand.self,
+                APICommand.self,
+                MCPCommand.self,
+                CompletionCommand.self,
+                // The services, in alphabetical order.
+                LocationCommand.self,
+                UtilitiesCommand.self,
+                WeatherCommand.self,
+            ]
         )
     }
 }

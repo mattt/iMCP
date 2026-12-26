@@ -350,6 +350,16 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		C11C11000000000000000020 /* Commands */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Commands;
+			sourceTree = "<group>";
+		};
+		C11C11000000000000000021 /* CommandTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CommandTests;
+			sourceTree = "<group>";
+		};
 		F8F44EB72D5908D00075D79C /* CLI */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = CLI;
@@ -556,6 +566,7 @@
 			isa = PBXGroup;
 			children = (
 				9784E568F0621136136A0EAC /* imcp-serverTests */,
+				C11C11000000000000000021 /* CommandTests */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -575,6 +586,7 @@
 				A10000000000000000000002 /* Helper */,
 				A20000000000000000000001 /* Shared */,
 				F8F44EB72D5908D00075D79C /* CLI */,
+				C11C11000000000000000020 /* Commands */,
 				C1E5161B0000000000000002 /* SignatureService */,
 				F8F44E6E2D59038D0075D79C /* Products */,
 				13058B0C8A894B6DB0A7D2A8 /* Frameworks */,
@@ -608,6 +620,10 @@
 			buildRules = (
 			);
 			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C11C11000000000000000020 /* Commands */,
+				C11C11000000000000000021 /* CommandTests */,
 			);
 			name = "imcp-serverTests";
 			packageProductDependencies = (
@@ -707,6 +723,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F8F44EB72D5908D00075D79C /* CLI */,
+				C11C11000000000000000020 /* Commands */,
 			);
 			name = "imcp-cli";
 			packageProductDependencies = (

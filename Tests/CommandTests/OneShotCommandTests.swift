@@ -1,0 +1,276 @@
+import Darwin
+import Foundation
+import MCP
+import XCTest
+
+/// Runs commands against ``StubApp`` over a socket.
+@MainActor
+final class OneShotCommandTests: XCTestCase {
+    private var app: StubApp!
+
+    override func tearDown() async throws {
+        app?.stop()
+        app = nil
+    }
+
+    private nonisolated static func text(_ text: String, isError: Bool = false) -> CallTool.Result {
+        CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: isError)
+    }
+
+    // MARK: - Status
+
+    func testStatusReportsServicesFromTheToolList() async throws {
+        app = try StubApp(tools: ["utilities_beep", "weather_current", "weather_daily"])
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+
+        let outcome = await runner.run("status", "--json")
+        XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+        let report = try JSONDecoder().decode(StatusCommand.Report.self, from: outcome.output)
+        XCTAssertEqual(report.app, .init(running: true, version: "9.9.9"))
+        XCTAssertEqual(report.client, .init(approved: true, name: "Command Line"))
+        XCTAssertEqual(
+            report.services.first { $0.id == "weather" },
+            .init(id: "weather", name: "Weather", enabled: true, tools: ["weather_current", "weather_daily"])
+        )
+        XCTAssertEqual(report.services.first { $0.id == "location" }?.enabled, false)
+
+        let text = await runner.run("status").text
+        XCTAssertTrue(text.contains("iMCP: running (9.9.9)"), text)
+        XCTAssertTrue(text.contains("Weather    2 tools"), text)
+        XCTAssertTrue(text.contains("Location   off"), text)
+    }
+
+    func testStatusWhenTheAppIsNotRunning() async throws {
+        let outcome = await CommandRunner().run("status", "--json")
+        XCTAssertEqual(outcome.exitCode, 3)
+        XCTAssertEqual(
+            outcome.text,
+            #"{"app":{"running":false,"version":null},"client":{"approved":false,"name":null},"services":[]}"# + "\n"
+        )
+        XCTAssertTrue(outcome.errors.contains("Open iMCP"))
+    }
+
+    func testStatusWithoutApproval() async throws {
+        app = try StubApp()
+        let outcome = await CommandRunner(app: app).run("status")
+        XCTAssertEqual(outcome.exitCode, 4)
+        XCTAssertEqual(outcome.text, "iMCP: running\nClient: not approved\n")
+        XCTAssertTrue(outcome.errors.contains("imcp auth login"))
+    }
+
+    // MARK: - Exit codes for connections
+
+    func testConnectionFailuresMapToTheirExitCodes() {
+        let closedDuringCheck = LocalSocket.Error.posix(call: "getsockopt", code: ECONNRESET)
+        XCTAssertEqual(CommandFailure(connecting: closedDuringCheck), .notRunning)
+        XCTAssertEqual(
+            CommandFailure(connecting: LocalSocket.Error.posix(call: "connect", code: ENOENT)).code,
+            .unavailable
+        )
+        let untrusted = CodeRequirement.UntrustedPeer(
+            path: "/tmp/s",
+            underlying: CodeRequirement.Error.rejected(-67050)
+        )
+        let failure = CommandFailure(connecting: untrusted)
+        XCTAssertEqual(failure.code, .unavailable)
+        XCTAssertTrue(failure.message.contains("isn't a signed copy of iMCP"))
+    }
+
+    func testAppThatClosesBeforeItAnswersIsUnavailable() async {
+        var runner = CommandRunner()
+        runner.connect = {
+            var descriptors: [Int32] = [0, 0]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else { throw POSIXError(.EIO) }
+            var on: Int32 = 1
+            setsockopt(descriptors[0], SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            close(descriptors[1])
+            return descriptors[0]
+        }
+        let call = await runner.run("utilities", "beep")
+        XCTAssertEqual(call.exitCode, 3)
+        let login = await runner.run("auth", "login")
+        XCTAssertEqual(login.exitCode, 3)
+    }
+
+    func testUnknownCredentialIsNotApproved() async throws {
+        app = try StubApp()
+        var runner = CommandRunner(app: app, credential: ClientCredential.generate())
+        let stored = await runner.run("utilities", "beep")
+        XCTAssertEqual(stored.exitCode, 4)
+        XCTAssertTrue(app.calls.isEmpty)
+
+        runner.variables = ["IMCP_CLIENT_CREDENTIAL": ClientCredential.generate()]
+        let environment = await runner.run("utilities", "beep")
+        XCTAssertEqual(environment.exitCode, 4)
+        XCTAssertTrue(environment.errors.contains("IMCP_CLIENT_CREDENTIAL"))
+    }
+
+    func testEnvironmentCredentialTakesThePlaceOfTheStoredOne() async throws {
+        app = try StubApp { _ in Self.text("true") }
+        var runner = CommandRunner(app: app, credential: "imcp_stored")
+        let credential = try app.trustedCredential()
+        runner.variables = ["IMCP_CLIENT_CREDENTIAL": credential]
+        let outcome = await runner.run("utilities", "beep")
+        XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+        XCTAssertEqual(app.hellos, [LocalSocketHello(credential: credential, prompt: false)])
+        let login = await runner.run("auth", "login")
+        XCTAssertEqual(login.exitCode, 1)
+        XCTAssertEqual(app.hellos.count, 1)
+    }
+
+    // MARK: - Login and logout
+
+    func testLoginStoresACredentialThatLaterCommandsUse() async throws {
+        app = try StubApp { _ in Self.text("true") }
+        app.loginOutcome = .approved(credential: "")
+        let runner = CommandRunner(app: app)
+
+        let login = await runner.run("auth", "login")
+        XCTAssertEqual(login.exitCode, 0, login.errors)
+        let credential = try XCTUnwrap(runner.credentials.credential)
+        XCTAssertFalse((login.text + login.errors).contains(credential))
+        XCTAssertEqual(app.hellos.last, LocalSocketHello(login: true))
+
+        let beep = await runner.run("utilities", "beep", "--sound", "Glass")
+        XCTAssertEqual(beep.exitCode, 0, beep.errors)
+        XCTAssertEqual(app.calls.map(\.name), ["utilities_beep"])
+        XCTAssertEqual(app.calls.first?.arguments, ["sound": "Glass"])
+        XCTAssertEqual(app.hellos.last, LocalSocketHello(credential: credential, prompt: false))
+
+        let status = await runner.run("auth", "status", "--json")
+        XCTAssertEqual(status.text, #"{"approved":true,"credentialSource":"keychain"}"# + "\n")
+
+        // A second login presents the first credential, so that the app removes its record.
+        _ = await runner.run("auth", "login")
+        XCTAssertEqual(app.hellos.last, LocalSocketHello(credential: credential, login: true))
+        XCTAssertNotEqual(runner.credentials.credential, credential)
+
+        let second = runner.credentials.credential
+        let logout = await runner.run("auth", "logout")
+        XCTAssertEqual(logout.exitCode, 0, logout.errors)
+        XCTAssertNil(runner.credentials.credential)
+        XCTAssertFalse(app.trusts(second))
+        let denied = await runner.run("auth", "status", "--json")
+        XCTAssertEqual(denied.exitCode, 4)
+        XCTAssertEqual(denied.text, #"{"approved":false,"credentialSource":null}"# + "\n")
+    }
+
+    func testDeniedAndExpiredLogins() async throws {
+        app = try StubApp()
+        let runner = CommandRunner(app: app, credential: "imcp_old")
+        app.loginOutcome = .denied
+        let denied = await runner.run("auth", "login")
+        XCTAssertEqual(denied.exitCode, 2)
+        app.loginOutcome = .expired
+        let expired = await runner.run("auth", "login")
+        XCTAssertEqual(expired.exitCode, 1)
+        XCTAssertEqual(runner.credentials.credential, "imcp_old")
+    }
+
+    func testLoginThatTheKeychainRefusesLeavesNoTrustedClient() async throws {
+        app = try StubApp()
+        app.loginOutcome = .approved(credential: "")
+        let runner = CommandRunner(app: app)
+        runner.credentials.failsToSave = true
+        let outcome = await runner.run("auth", "login")
+        XCTAssertEqual(outcome.exitCode, 1)
+        let logout = try XCTUnwrap(app.hellos.last)
+        XCTAssertEqual(logout.purpose, .logout)
+        XCTAssertFalse(app.trusts(logout.credential))
+    }
+
+    func testLogoutKeepsTheCredentialWhenTheAppIsNotRunning() async {
+        let runner = CommandRunner(credential: "imcp_x")
+        let outcome = await runner.run("auth", "logout")
+        XCTAssertEqual(outcome.exitCode, 3)
+        XCTAssertEqual(runner.credentials.credential, "imcp_x")
+    }
+
+    // MARK: - Results
+
+    func testJSONIsTheToolsResultUnchanged() async throws {
+        let json = #"{"@type":"GeoCoordinates","latitude":45.50,"longitude":-122.6,"note":"a\u001bb"}"#
+        app = try StubApp { _ in Self.text(json) }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let raw = await runner.run("location", "current", "--json")
+        XCTAssertEqual(raw.text, json + "\n")
+        let text = await runner.run("location", "current")
+        XCTAssertEqual(text.text, "latitude: 45.50\nlongitude: -122.6\nnote: ab\n")
+    }
+
+    func testToolErrorIsAFailureWithTheToolsMessage() async throws {
+        app = try StubApp { _ in Self.text("No location found for address", isError: true) }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let outcome = await runner.run("location", "geocode", "Nowhere")
+        XCTAssertEqual(outcome.exitCode, 1)
+        XCTAssertEqual(outcome.text, "")
+        XCTAssertEqual(outcome.errors, "imcp: No location found for address\n")
+    }
+
+    func testAPICallsAnyToolWithFieldsAndInput() async throws {
+        app = try StubApp { _ in Self.text("[1]") }
+        var runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        runner.input = Data(#"{"a":[1,2],"b":"old"}"#.utf8)
+        let outcome = await runner.run(
+            "api",
+            "some_tool",
+            "--input",
+            "-",
+            "-F",
+            "b=new=er",
+            "-F",
+            "n=-1.5",
+            "-F",
+            "i=3",
+            "-F",
+            "t=true"
+        )
+        XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+        XCTAssertEqual(outcome.text, "[1]\n")
+        XCTAssertEqual(app.calls.first?.name, "some_tool")
+        XCTAssertEqual(
+            app.calls.first?.arguments,
+            ["a": [1, 2], "b": "new=er", "n": .double(-1.5), "i": 3, "t": true]
+        )
+        let badField = await runner.run("api", "some_tool", "-F", "novalue")
+        XCTAssertEqual(badField.exitCode, 64)
+        runner.input = Data("[]".utf8)
+        let badInput = await runner.run("api", "some_tool", "--input", "-")
+        XCTAssertEqual(badInput.exitCode, 64)
+    }
+
+    func testFilesAreWrittenToAPathOrAPipeAndNeverToATerminal() async throws {
+        // The image is large, so that it arrives in many pieces.
+        let image = Data((0 ..< 300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        app = try StubApp { _ in
+            CallTool.Result(
+                content: [
+                    .image(data: image.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil)
+                ],
+                isError: false
+            )
+        }
+        var runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let file = await runner.run("api", "image", "-o", url.path)
+        XCTAssertEqual(file.exitCode, 0, file.errors)
+        XCTAssertEqual(try Data(contentsOf: url), image)
+        XCTAssertTrue(file.output.isEmpty)
+
+        let pipe = await runner.run("api", "image", "--output", "-")
+        XCTAssertEqual(pipe.output, image)
+
+        runner.isOutputTerminal = true
+        let terminal = await runner.run("api", "image")
+        XCTAssertEqual(terminal.exitCode, 1)
+        XCTAssertTrue(terminal.output.isEmpty)
+    }
+
+    /// Checks the query alone. No test reads or writes the login Keychain.
+    func testKeychainQueryNamesTheFileBasedItem() {
+        XCTAssertEqual(KeychainCredentialStore.service, "co.dododo.iMCP.command-line")
+        XCTAssertNil(KeychainCredentialStore.query[kSecUseDataProtectionKeychain])
+    }
+}
