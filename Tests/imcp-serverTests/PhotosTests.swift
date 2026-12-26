@@ -797,6 +797,83 @@ final class PhotosTests: XCTestCase {
         }
     }
 
+    func testASmallCallWaitsLongerForEachPhoto() {
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 1), .seconds(35))
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 4), .seconds(35))
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 5), .seconds(10))
+        let message = PhotosService.PhotosError.analysisDownloadStopped("A").localizedDescription
+        XCTAssertTrue(message.contains("photo_image_fetch"), message)
+    }
+
+    /// Work that ignores cancellation, as Vision does while it prepares a model, until the test opens it.
+    private actor Gate {
+        private(set) var entered = 0
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func pass() async {
+            entered += 1
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+
+    func testPhotosThatVisionHoldsPastTheDeadlineLeaveTheOthersAndDoNotPileUp() async throws {
+        let gate = Gate()
+        let work = PhotosService.VisionWork(maxRunning: 3)
+
+        // Two photos hold two of the three places, and more calls take no more than the third.
+        for _ in 0 ..< 3 {
+            let deadline = ContinuousClock.now + .seconds(1)
+            let results = try await PhotosService.analyses(of: ["held", "held", "done"]) { id in
+                try await work.run(id: id, until: deadline) {
+                    if id == "held" { await gate.pass() }
+                    return Analysis(text: [id])
+                }
+            }
+            for result in results.prefix(2) {
+                XCTAssertThrowsError(try result.get()) {
+                    XCTAssertTrue($0.localizedDescription.contains("preparing its models"), $0.localizedDescription)
+                }
+            }
+        }
+        let entered = await gate.entered
+        XCTAssertLessThanOrEqual(entered, 3)
+
+        // When Vision returns, the places are free again.
+        await gate.open()
+        let analysis = try await work.run(id: "A", until: .now + .seconds(30)) { Analysis(text: ["A"]) }
+        XCTAssertEqual(analysis.text, ["A"])
+    }
+
+    func testCancellingDoesNotWaitForVision() async throws {
+        let gate = Gate()
+        let work = PhotosService.VisionWork(maxRunning: 1)
+        let task = Task {
+            try await PhotosService.analyses(of: ["A"]) { id in
+                try await work.run(id: id, until: .now + .seconds(600)) {
+                    await gate.pass()
+                    return Analysis()
+                }
+            }
+        }
+        while await gate.entered == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("The analysis finished instead of being cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        await gate.open()
+    }
+
     func testCancellingEndsTheWholeAnalysis() async throws {
         let started = expectation(description: "started")
         started.expectedFulfillmentCount = 4

@@ -21,13 +21,16 @@ private let maxAnalyzeCount = 30
 /// How many photos `photos_analyze` loads and analyzes at the same time,
 /// which limits the memory that decoded images use.
 private let analyzeConcurrency = 4
-/// How long `photos_analyze` waits for PhotoKit to provide one photo,
-/// so that a slow download from iCloud doesn't hold the call.
+/// How long `photos_analyze` waits for PhotoKit to provide one photo when others wait for their turn,
+/// so that slow downloads from iCloud don't hold every place.
 private let analyzeRequestTimeout: Duration = .seconds(10)
-/// How long `photos_analyze` starts new photos for.
-/// Many clients end a tool call after 60 seconds,
-/// so a photo that isn't started by then gets an error and the call returns the others.
-private let analyzeBudget: Duration = .seconds(40)
+/// How long `photos_analyze` starts new photos for,
+/// and how long it waits for PhotoKit when no photo waits for its turn.
+/// Either way, Vision has time left before `analyzeDeadline`.
+private let analyzeBudget: Duration = .seconds(35)
+/// How long after its start a `photos_analyze` call returns, with an error for each photo that isn't finished.
+/// Many clients end a tool call after 60 seconds, and would then get nothing.
+private let analyzeDeadline: Duration = .seconds(50)
 /// The longest edge of the image that `photos_analyze` loads.
 /// Vision often can't read text in a smaller image.
 /// It also gives an image other labels at another size,
@@ -354,8 +357,9 @@ final class PhotosService: Service {
                 and textTruncated is true when it was cut at \(maxAnalyzedTextLength) characters. \
                 For a video, only the still frame that Photos shows is analyzed. \
                 A photo that cannot be loaded or analyzed has an error instead of results. \
-                A photo can still be downloading from iCloud; \
-                when its error says so, or says that the photo was not analyzed, call again with that id.
+                A photo can take long to download from iCloud, \
+                and Vision can take a minute or more to prepare its models the first time that it reads text \
+                or a new script; when an error says so, call again with that id.
                 """,
             inputSchema: .object(
                 properties: [
@@ -1755,7 +1759,9 @@ final class PhotosService: Service {
     /// at most once for each launch.
     ///
     /// The first time that iMCP uses the models, macOS prepares them, which can take most of a minute.
-    /// Doing it here keeps the wait out of the first `photos_analyze` call.
+    /// Doing it here starts that work before the first `photos_analyze` call,
+    /// which still waits for what is left of it.
+    /// Some scripts, such as Arabic, have a model of their own, which this doesn't load.
     /// This never asks for access.
     func warmVisionModelsIfNeeded() {
         Self.visionWarmUp.startIfNeeded(
@@ -1867,23 +1873,102 @@ final class PhotosService: Service {
 
     private func analyze(_ request: AnalysisRequest) async throws -> Value {
         let assets = visibleAssets(withIDs: request.ids)
+        let deadline = ContinuousClock.now + analyzeDeadline
+        let requestTimeout = Self.analysisRequestTimeout(photoCount: request.ids.count)
         let results = try await Self.analyses(of: request.ids) { id in
             guard let asset = try assets[id]?.get() else { throw PhotosError.photoNotFound(id) }
-            let image = try await Self.requestImage(
-                for: asset,
-                targetSize: Self.targetSize(
-                    width: asset.pixelWidth,
-                    height: asset.pixelHeight,
-                    maxDimension: analyzeDimension
-                ),
-                contentMode: .aspectFit,
-                original: false,
-                timeout: analyzeRequestTimeout
-            )
-            return try await Self.analyze(image, features: request.features)
+            let image: CGImage
+            do {
+                image = try await Self.requestImage(
+                    for: asset,
+                    targetSize: Self.targetSize(
+                        width: asset.pixelWidth,
+                        height: asset.pixelHeight,
+                        maxDimension: analyzeDimension
+                    ),
+                    contentMode: .aspectFit,
+                    original: false,
+                    timeout: requestTimeout
+                )
+            } catch PhotosError.timedOut {
+                throw PhotosError.analysisDownloadStopped(id)
+            }
+            return try await Self.visionWork.run(id: id, until: deadline) {
+                try await Self.analyze(image, features: request.features)
+            }
         }
         let videoIDs = Set(assets.filter { (try? $0.value.get())?.mediaType == .video }.keys)
         return Self.analysisList(ids: request.ids, results: results, videoIDs: videoIDs)
+    }
+
+    /// How long PhotoKit has to provide each photo:
+    /// longer when every photo starts at once, because a slow one then holds up no other.
+    static func analysisRequestTimeout(photoCount: Int) -> Duration {
+        photoCount <= analyzeConcurrency ? analyzeBudget : analyzeRequestTimeout
+    }
+
+    private static let visionWork = VisionWork(maxRunning: analyzeConcurrency)
+
+    /// Runs Vision analyses for all calls, and stops waiting for one at a deadline.
+    ///
+    /// Vision can take minutes to prepare a model, longer than a call can wait.
+    /// The call cancels the analysis then, but doesn't wait for Vision to notice.
+    /// An analysis keeps its place until Vision returns,
+    /// so those that nobody waits for never number more than `maxRunning`, however many calls there are.
+    final class VisionWork: Sendable {
+        private let maxRunning: Int
+        private let running = LockedValue(0)
+
+        init(maxRunning: Int) {
+            self.maxRunning = maxRunning
+        }
+
+        /// Runs `work` when there is a place for it, and returns its result.
+        /// At the deadline, or when the caller's task is cancelled, this cancels the work and throws at once.
+        func run(
+            id: String,
+            until deadline: ContinuousClock.Instant,
+            work: @escaping @Sendable () async throws -> Analysis
+        ) async throws -> Analysis {
+            let task = LockedValue<Task<Void, Never>?>(nil)
+            do {
+                return try await PhotosService.withPhotoKitRequest(
+                    id: id,
+                    timeout: deadline - .now,
+                    start: { finish in
+                        let started = Task {
+                            do {
+                                finish(.success(try await self.runInPlace(work)))
+                            } catch {
+                                finish(.failure(error))
+                            }
+                        }
+                        task.withLock { $0 = started }
+                        return 0
+                    },
+                    cancel: { _ in task.withLock { $0 }?.cancel() }
+                )
+            } catch PhotosError.timedOut {
+                throw PhotosError.visionNotReady(id)
+            }
+        }
+
+        private func runInPlace(_ work: @Sendable () async throws -> Analysis) async throws -> Analysis {
+            while !takePlace() {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            defer { running.withLock { $0 -= 1 } }
+            try Task.checkCancellation()
+            return try await work()
+        }
+
+        private func takePlace() -> Bool {
+            running.withLock { running in
+                guard running < maxRunning else { return false }
+                running += 1
+                return true
+            }
+        }
     }
 
     /// The result of `photos_analyze`, with the properties or the error of each photo.
@@ -2292,7 +2377,7 @@ final class PhotosService: Service {
         )
     }
 
-    /// Runs a PhotoKit request that calls back once, and cancels it after a timeout
+    /// Runs a PhotoKit request, or other work that calls back once, and cancels it after a timeout
     /// or when the task is cancelled.
     ///
     /// - Parameters:
@@ -3229,6 +3314,8 @@ final class PhotosService: Service {
         case requestFailed(String, String?)
         case timedOut(String)
         case analysisNotStarted(Duration)
+        case analysisDownloadStopped(String)
+        case visionNotReady(String)
         case analysisFailed(String, NSError)
         case encodingFailed
         case fileNotWritten(String)
@@ -3307,6 +3394,12 @@ final class PhotosService: Service {
             case .analysisNotStarted(let budget):
                 return
                     "Not analyzed, because photos_analyze starts no photo after \(budget.components.seconds) seconds; call it again with the ids that have this error"
+            case .analysisDownloadStopped(let id):
+                return
+                    "Photos did not provide the photo with identifier \(id) in time, so its download from iCloud was stopped; call photos_analyze again with at most \(analyzeConcurrency) ids, which waits longer for each one, or get the photo with photo_image_fetch"
+            case .visionNotReady(let id):
+                return
+                    "The photo with identifier \(id) is not analyzed yet, because Vision is still preparing its models on this Mac; call photos_analyze again with this id in a minute"
             case .analysisFailed(let id, let error):
                 // Vision's own message is only logged, because it isn't written for clients.
                 return "Vision could not analyze the photo with identifier \(id) (\(error.domain) \(error.code))"
