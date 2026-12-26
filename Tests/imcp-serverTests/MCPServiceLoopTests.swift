@@ -119,6 +119,39 @@ final class MCPServiceLoopTests: XCTestCase {
         func run() async throws { try await run() }
     }
 
+    /// A log handler that keeps the messages which a release build of `imcp-server` writes to stderr.
+    private struct ReleaseLog: LogHandler {
+        final class Messages: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: [String] = []
+
+            var all: [String] { lock.withLock { stored } }
+
+            func append(_ message: String) { lock.withLock { stored.append(message) } }
+        }
+
+        let messages: Messages
+        var logLevel = Logger.Level.warning
+        var metadata: Logger.Metadata = [:]
+
+        subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+            get { metadata[key] }
+            set { metadata[key] = newValue }
+        }
+
+        func log(
+            level: Logger.Level,
+            message: Logger.Message,
+            metadata: Logger.Metadata?,
+            source: String,
+            file: String,
+            function: String,
+            line: UInt
+        ) {
+            messages.append("\(message)")
+        }
+    }
+
     /// A session of `imcp-server` between an MCP client and the app, both played by the test.
     /// The client keeps stdin open and reads nothing unless the test does so.
     private final class Session: @unchecked Sendable {
@@ -126,6 +159,7 @@ final class MCPServiceLoopTests: XCTestCase {
         static let lineLength = 256 * 1024
 
         let app: Int32
+        let messages = ReleaseLog.Messages()
         private let socket: Int32
         private let input: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
         private let output: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
@@ -153,7 +187,7 @@ final class MCPServiceLoopTests: XCTestCase {
                     makeHello: { Data("hello\n".utf8) },
                     connect: { [self] in socket },
                     session: { [self] socket, hello in
-                        let logger = Logger(label: "test") { _ in SwiftLogNoOpLogHandler() }
+                        let logger = Logger(label: "test") { _ in ReleaseLog(messages: messages) }
                         let proxy = StdioProxy(
                             socket: socket,
                             input: input.readEnd,
@@ -346,6 +380,17 @@ final class MCPServiceLoopTests: XCTestCase {
             XCTAssertEqual(line?.last, UInt8(ascii: "\n"))
             session.close()
         }
+    }
+
+    /// A shutdown is normal, so a release build writes nothing about it to stderr.
+    func testShutdownLogsNoError() async throws {
+        let session = try Session()
+        try await assertShutdownEnds(session.service) {
+            try await session.waitUntilOpen()
+        } cleanup: {
+            session.close()
+        }
+        XCTAssertEqual(session.messages.all, [])
     }
 
     /// While the app isn't running, the loop waits between attempts.

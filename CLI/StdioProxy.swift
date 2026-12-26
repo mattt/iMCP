@@ -1,6 +1,7 @@
 import Dispatch
 import Logging
 import MCP
+import ServiceLifecycle
 import SystemPackage
 
 import struct Foundation.Data
@@ -83,7 +84,7 @@ actor StdioProxy {
                 do {
                     try await self.handleStdinToSocket(bufferSize: stdinBufferSize)
                 } catch {
-                    self.logger.error("Stdin handler failed: \(error)")
+                    self.logFailure(of: "Stdin handler", error)
                     throw error
                 }
             }
@@ -92,7 +93,7 @@ actor StdioProxy {
                 do {
                     try await self.handleSocketToStdout()
                 } catch {
-                    self.logger.error("Socket handler failed: \(error)")
+                    self.logFailure(of: "Socket handler", error)
                     throw error
                 }
             }
@@ -112,6 +113,15 @@ actor StdioProxy {
             if let firstError {
                 throw firstError
             }
+        }
+    }
+
+    /// Logs why a handler ended. A shutdown ends both of them, which isn't an error.
+    private nonisolated func logFailure(of handler: String, _ error: any Swift.Error) {
+        if Task.isShuttingDownGracefully {
+            logger.info("\(handler) stopped for the shutdown: \(error)")
+        } else {
+            logger.error("\(handler) failed: \(error)")
         }
     }
 
