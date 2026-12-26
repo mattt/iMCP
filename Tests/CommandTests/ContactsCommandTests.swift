@@ -64,6 +64,13 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
         assertUsageError("contacts", "edit", "--given-name", "Janet")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall("contacts", "edit", "c1", "--job-title", "- None").arguments,
+            ["identifier": "c1", "jobTitle": "- None"]
+        )
+    }
+
     func testLabeledValuesNeedALabelOfTheirOwn() {
         for value in ["408-555-0100", "=408-555-0100", "mobile="] {
             assertUsageError("contacts", "edit", "c1", "--phone", value)

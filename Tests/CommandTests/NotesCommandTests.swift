@@ -99,6 +99,13 @@ final class NotesCommandTests: OrganizerCommandTestCase {
         assertUsageError("notes", "folders", "create")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall("notes", "create", "--title", "- List", "--body", "- Milk", "--format", "markdown").arguments,
+            ["title": "- List", "body": "- Milk", "format": "markdown"]
+        )
+    }
+
     func testBodyFromAFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

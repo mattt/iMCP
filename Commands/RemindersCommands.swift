@@ -87,7 +87,10 @@ extension RemindersCommand {
         @Option(help: ArgumentHelp("Only reminders in this list. Repeat the flag for more.", valueName: "title"))
         var list: [String] = []
 
-        @Option(help: ArgumentHelp("Only reminders with this text in the title.", valueName: "text"))
+        @Option(
+            parsing: .unconditional,
+            help: ArgumentHelp("Only reminders with this text in the title.", valueName: "text")
+        )
         var query: String?
 
         @OptionGroup var output: OutputOptions
@@ -265,7 +268,7 @@ extension RemindersCommand {
             "input": "alarms",
         ]
 
-        @Option(help: "The reminder's notes.")
+        @Option(parsing: .unconditional, help: "The reminder's notes.")
         var notes: String?
 
         @Option(help: "A URL for the reminder.")
@@ -355,7 +358,7 @@ extension RemindersCommand {
             ToolUse("reminders_create", Fields.properties.merging(["title": "title"]) { $1 })
         ]
 
-        @Option(help: "The reminder's title.")
+        @Option(parsing: .unconditional, help: "The reminder's title.")
         var title: String
 
         @OptionGroup var fields: Fields
@@ -404,7 +407,7 @@ extension RemindersCommand {
         @Argument(help: "The reminder's identifier, from \"imcp reminders list\".")
         var id: String
 
-        @Option(help: "The reminder's new title.")
+        @Option(parsing: .unconditional, help: "The reminder's new title.")
         var title: String?
 
         @Flag(inversion: .prefixedNo, help: "Whether the reminder is completed.")
@@ -630,7 +633,10 @@ extension RemindersCommand {
             @Argument(help: "The list's identifier, from \"imcp reminders lists list\".")
             var id: String?
 
-            @Option(help: ArgumentHelp("The list's title now, in place of its identifier.", valueName: "title"))
+            @Option(
+                parsing: .unconditional,
+                help: ArgumentHelp("The list's title now, in place of its identifier.", valueName: "title")
+            )
             var name: String?
 
             func validate() throws {
@@ -719,7 +725,7 @@ extension RemindersCommand.Lists {
         )
         static let uses = [ToolUse("reminders_lists_create", ["title": "title", "color": "color"])]
 
-        @Option(help: "The list's title.")
+        @Option(parsing: .unconditional, help: "The list's title.")
         var title: String
 
         @Option(
@@ -761,7 +767,7 @@ extension RemindersCommand.Lists {
 
         @OptionGroup var selector: Selector
 
-        @Option(help: "The list's new title.")
+        @Option(parsing: .unconditional, help: "The list's new title.")
         var title: String?
 
         @Option(
@@ -806,7 +812,7 @@ extension RemindersCommand.Lists {
 
         @OptionGroup var selector: Selector
 
-        @Option(help: "The list's new title.")
+        @Option(parsing: .unconditional, help: "The list's new title.")
         var title: String
 
         @OptionGroup var output: OutputOptions

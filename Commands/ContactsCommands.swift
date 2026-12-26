@@ -56,7 +56,7 @@ struct ContactsCommand: ServiceCommand {
             )
         ]
 
-        @Option(help: "The name to find.")
+        @Option(parsing: .unconditional, help: "The name to find.")
         var name: String?
 
         @Option(help: ArgumentHelp("The phone number to find.", valueName: "number"))
@@ -200,13 +200,13 @@ extension ContactsCommand {
             "birthday": "birthday",
         ]
 
-        @Option(help: "The person's family name.")
+        @Option(parsing: .unconditional, help: "The person's family name.")
         var familyName: String?
 
-        @Option(help: "The name of the person's organization.")
+        @Option(parsing: .unconditional, help: "The name of the person's organization.")
         var organizationName: String?
 
-        @Option(help: "The person's job title.")
+        @Option(parsing: .unconditional, help: "The person's job title.")
         var jobTitle: String?
 
         @Option(
@@ -294,7 +294,7 @@ extension ContactsCommand {
             ToolUse("contacts_create", Fields.properties.merging(["given-name": "givenName"]) { $1 })
         ]
 
-        @Option(help: "The person's given name.")
+        @Option(parsing: .unconditional, help: "The person's given name.")
         var givenName: String
 
         @OptionGroup var fields: Fields
@@ -336,7 +336,7 @@ extension ContactsCommand {
         @Argument(help: "The contact's identifier, from \"imcp contacts search\".")
         var id: String
 
-        @Option(help: "The person's given name.")
+        @Option(parsing: .unconditional, help: "The person's given name.")
         var givenName: String?
 
         @OptionGroup var fields: Fields

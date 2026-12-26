@@ -80,7 +80,10 @@ extension NotesCommand {
             )
         ]
 
-        @Option(help: ArgumentHelp("Only notes with this text in the title or contents.", valueName: "text"))
+        @Option(
+            parsing: .unconditional,
+            help: ArgumentHelp("Only notes with this text in the title or contents.", valueName: "text")
+        )
         var query: String?
 
         @Option(
@@ -267,10 +270,10 @@ extension NotesCommand {
             )
         ]
 
-        @Option(help: "The note's title, which is its first line.")
+        @Option(parsing: .unconditional, help: "The note's title, which is its first line.")
         var title: String
 
-        @Option(help: "The note's text after the title.")
+        @Option(parsing: .unconditional, help: "The note's text after the title.")
         var body: String?
 
         @OptionGroup var input: InputOptions
@@ -418,7 +421,7 @@ extension NotesCommand {
                 ToolUse("notes_create_folder", ["name": "name", "parent": "parent", "account": "account"])
             ]
 
-            @Option(help: "The folder's name.")
+            @Option(parsing: .unconditional, help: "The folder's name.")
             var name: String
 
             @Option(

@@ -127,7 +127,10 @@ extension CalendarCommand.Events {
         @Option(help: ArgumentHelp("Only events in this calendar. Repeat the flag for more.", valueName: "title"))
         var calendar: [String] = []
 
-        @Option(help: ArgumentHelp("Only events with this text in the title or location.", valueName: "text"))
+        @Option(
+            parsing: .unconditional,
+            help: ArgumentHelp("Only events with this text in the title or location.", valueName: "text")
+        )
         var query: String?
 
         @Flag(inversion: .prefixedNo, help: "Include events that last all day. They are included by default.")
@@ -207,10 +210,10 @@ extension CalendarCommand.Events {
         )
         var calendarIdentifier: String?
 
-        @Option(help: "Where the event is.")
+        @Option(parsing: .unconditional, help: "Where the event is.")
         var location: String?
 
-        @Option(help: "The event's notes.")
+        @Option(parsing: .unconditional, help: "The event's notes.")
         var notes: String?
 
         @Option(help: "A URL for the event.")
@@ -283,7 +286,7 @@ extension CalendarCommand.Events {
             )
         ]
 
-        @Option(help: "The event's title.")
+        @Option(parsing: .unconditional, help: "The event's title.")
         var title: String
 
         @Option(help: ArgumentHelp("When the event starts.", valueName: "date"))
@@ -355,7 +358,7 @@ extension CalendarCommand.Events {
         @Argument(help: "The event's identifier, from \"imcp calendar events list\".")
         var id: String
 
-        @Option(help: "The event's new title.")
+        @Option(parsing: .unconditional, help: "The event's new title.")
         var title: String?
 
         @Option(help: ArgumentHelp("When the event starts.", valueName: "date"))

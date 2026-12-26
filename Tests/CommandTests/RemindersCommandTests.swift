@@ -151,6 +151,17 @@ final class RemindersCommandTests: OrganizerCommandTestCase {
         assertUsageError("reminders", "edit", "r1", "--no-alarms", "--alarm", "1d")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall("reminders", "create", "--title", "- Trip", "--notes", "- passport").arguments,
+            ["title": "- Trip", "notes": "- passport"]
+        )
+        XCTAssertEqual(
+            try toolCall("reminders", "lists", "rename", "--name", "- Old", "--title", "- New").arguments,
+            ["name": "- Old", "title": "- New"]
+        )
+    }
+
     func testAlarmsFromAFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

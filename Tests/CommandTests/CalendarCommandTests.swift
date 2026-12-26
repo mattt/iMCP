@@ -78,6 +78,19 @@ final class CalendarCommandTests: OrganizerCommandTestCase {
         assertUsageError("calendar", "events", "create", "--title", "Lunch")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall(
+                ["calendar", "events", "edit", "a", "--title", "- Trip", "--location", "- Here", "--notes", "- Milk"]
+            ).arguments,
+            ["identifier": "a", "title": "- Trip", "location": "- Here", "notes": "- Milk"]
+        )
+        XCTAssertEqual(
+            try toolCall("calendar", "events", "list", "--query", "-1").arguments,
+            ["query": "-1"]
+        )
+    }
+
     func testAlarmsFromAFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
