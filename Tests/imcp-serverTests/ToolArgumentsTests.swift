@@ -100,6 +100,17 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testEventsFiltersWithUnknownValuesAreRejected() throws {
+        assertInvalid("status must be one of: none, tentative, confirmed, canceled") {
+            try CalendarService.FetchFilters(["status": "cancelled"])
+        }
+        assertInvalid("availability must be one of: busy, free, tentative, unavailable") {
+            try CalendarService.FetchFilters(["availability": "away"])
+        }
+        XCTAssertEqual(try CalendarService.FetchFilters(["status": "Canceled"]).status, "canceled")
+        XCTAssertEqual(try CalendarService.FetchFilters(["availability": "FREE"]).availability, "free")
+    }
+
     // MARK: - events_create
 
     func testEventsCreateOffersRecurrence() throws {

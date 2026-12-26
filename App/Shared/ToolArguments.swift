@@ -27,6 +27,15 @@ extension [String: Value] {
         try argument(name, as: \.stringValue)
     }
 
+    /// One of `values`, which are in lowercase. The argument can be in any case.
+    func string(_ name: String, oneOf values: [String]) throws -> String? {
+        guard let string = try string(name)?.lowercased() else { return nil }
+        guard values.contains(string) else {
+            throw ArgumentError.invalid("\(name) must be one of: \(values.joined(separator: ", "))")
+        }
+        return string
+    }
+
     func bool(_ name: String) throws -> Bool? {
         try argument(name, as: \.boolValue)
     }
