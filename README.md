@@ -249,9 +249,10 @@ and sends only after you click its button.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
-When a trusted credential admitted it, even for a signed client,
-or when iMCP couldn't verify the client's signature,
-the window gives the name that the client reports.
+When a credential that iMCP created admitted it, even for a signed client,
+the window gives the name that iMCP keeps with the credential,
+which the "Client Connected" notification also shows.
+Otherwise, the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
