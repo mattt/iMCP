@@ -8,6 +8,7 @@ import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import UserNotifications
+import Vision
 
 private let log = Logger.service("photos")
 private let defaultLimit = 30
@@ -15,6 +16,26 @@ private let defaultAlbumLimit = 100
 private let defaultMaxDimension = 1024
 private let maxMaxDimension = 4096
 private let maxContactSheetCount = 30
+/// The most photos that one `photos_analyze` call analyzes, the same as a contact sheet shows.
+private let maxAnalyzeCount = 30
+/// How many photos `photos_analyze` loads and analyzes at the same time,
+/// which limits the memory that decoded images use.
+private let analyzeConcurrency = 4
+/// How long `photos_analyze` waits for PhotoKit to provide one photo,
+/// so that a slow download from iCloud doesn't hold the call.
+private let analyzeRequestTimeout: Duration = .seconds(10)
+/// How long `photos_analyze` starts new photos for.
+/// Many clients end a tool call after 60 seconds,
+/// so a photo that isn't started by then gets an error and the call returns the others.
+private let analyzeBudget: Duration = .seconds(40)
+/// The longest edge of the image that `photos_analyze` loads for labels and animals.
+private let analyzeLabelDimension = 240
+/// The longest edge of the image that `photos_analyze` loads for text,
+/// which Vision often can't read in a smaller image.
+private let analyzeTextDimension = 1024
+/// The most characters of text that `photos_analyze` returns for one photo,
+/// so that 30 photos of documents don't make a result too large for a client.
+private let maxAnalyzedTextLength = 2000
 /// The most assets that one `photos_fetch` call examines for `query` and `near`,
 /// so that a filter that matches few photos in a large library still returns promptly.
 private let maxScannedAssets = 5000
@@ -311,6 +332,53 @@ final class PhotosService: Service {
             let request = try Self.contactSheetRequest(from: arguments)
             try await self.requireAccess()
             return try await self.contactSheet(for: request)
+        }
+
+        Tool(
+            name: "photos_analyze",
+            description: """
+                Find what up to \(maxAnalyzeCount) photos show, without viewing them: \
+                for each photo, in the order of ids, \
+                labels such as "beach" or "document" with a confidence from 0 to 1, \
+                the text in it, and the cats and dogs in it. \
+                Labels come from a fixed list of English words; \
+                they do not name people, places, or pets. \
+                The analysis runs on the Mac with Apple's Vision framework and is not saved. \
+                The text can include private information that a photo shows, such as addresses or passwords. \
+                It can have mistakes or miss small print, \
+                and textTruncated is true when it was cut at \(maxAnalyzedTextLength) characters. \
+                For a video, only the still frame that Photos shows is analyzed. \
+                A photo that cannot be loaded or analyzed has an error instead of results.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "ids": .array(
+                        description: "The @id values of the photos, as returned by photos_fetch",
+                        items: .string(),
+                        minItems: 1,
+                        maxItems: maxAnalyzeCount
+                    ),
+                    "features": .array(
+                        description: """
+                            What to find: labels, text, or animals; all three when absent. \
+                            text needs a larger image of each photo and takes longest.
+                            """,
+                        items: .string(enum: AnalysisFeature.allCases.map { .string($0.rawValue) }),
+                        minItems: 1
+                    ),
+                ],
+                required: ["ids"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Analyze Photos",
+                readOnlyHint: true,
+                openWorldHint: false
+            )
+        ) { arguments in
+            let request = try Self.analysisRequest(from: arguments)
+            try await self.requireAccess()
+            return try await self.analyze(request)
         }
 
         Tool(
@@ -1567,6 +1635,209 @@ final class PhotosService: Service {
         }
     }
 
+    // MARK: - Analysis
+
+    enum AnalysisFeature: String, CaseIterable {
+        case labels, text, animals
+    }
+
+    struct AnalysisRequest: Equatable {
+        var ids: [String]
+        var features = Set(AnalysisFeature.allCases)
+
+        /// The longest edge of the image to load, which is larger when the request reads text.
+        var maxDimension: Int {
+            features.contains(.text) ? analyzeTextDimension : analyzeLabelDimension
+        }
+    }
+
+    static func analysisRequest(from arguments: [String: Value]) throws -> AnalysisRequest {
+        var request = AnalysisRequest(ids: try photoIDs(from: arguments, maxCount: maxAnalyzeCount))
+        if let values = try argument("features", in: arguments, as: \.arrayValue) {
+            let features = values.compactMap { $0.stringValue.flatMap(AnalysisFeature.init) }
+            guard !features.isEmpty, features.count == values.count else {
+                let names = AnalysisFeature.allCases.map(\.rawValue).joined(separator: ", ")
+                throw PhotosError.invalidArgument("features must have one or more of \(names)")
+            }
+            request.features = Set(features)
+        }
+        return request
+    }
+
+    /// What Vision found in one photo, with nil for a feature that the request didn't ask for.
+    struct Analysis: Equatable {
+        struct Label: Equatable {
+            var name: String
+            var confidence: Float
+
+            var value: Value {
+                .object([
+                    "name": .string(name),
+                    "confidence": .double((Double(confidence) * 100).rounded() / 100),
+                ])
+            }
+        }
+
+        var labels: [Label]?
+        /// The lines of text, in the order that Vision reads them.
+        var text: [String]?
+        var animals: [Label]?
+
+        /// The properties that the analysis adds to a photo in the result.
+        var properties: [String: Value] {
+            var properties: [String: Value] = [:]
+            if let labels {
+                properties["labels"] = .array(labels.map(\.value))
+            }
+            if let text {
+                let text = text.joined(separator: "\n")
+                let cut = text.prefix(maxAnalyzedTextLength)
+                properties["text"] = .string(String(cut))
+                if cut.endIndex < text.endIndex {
+                    properties["textTruncated"] = true
+                }
+            }
+            if let animals {
+                properties["animals"] = .array(animals.map(\.value))
+            }
+            return properties
+        }
+    }
+
+    /// The labels to report: at least 0.1 confident, most confident first, at most 10.
+    static func topLabels(_ labels: [Analysis.Label]) -> [Analysis.Label] {
+        Array(
+            labels
+                .filter { $0.confidence >= 0.1 }
+                .sorted { ($0.confidence, $1.name) > ($1.confidence, $0.name) }
+                .prefix(10)
+        )
+    }
+
+    /// Finds the features in an image with Vision.
+    ///
+    /// Vision reports a cancelled task with an error of its own, which this turns into `CancellationError`.
+    static func analyze(_ image: CGImage, features: Set<AnalysisFeature>) async throws -> Analysis {
+        let handler = ImageRequestHandler(image)
+        var analysis = Analysis()
+        do {
+            if features.contains(.labels) {
+                // Vision gives every label that it knows a confidence, and most are near 0.
+                let observations = try await handler.perform(ClassifyImageRequest())
+                analysis.labels = topLabels(
+                    observations
+                        .filter { $0.hasMinimumPrecision(0.1, forRecall: 0.8) }
+                        .map { Analysis.Label(name: $0.identifier, confidence: $0.confidence) }
+                )
+            }
+            if features.contains(.text) {
+                var request = RecognizeTextRequest()
+                // Without this, Vision finds no text in Japanese, Korean, or Arabic, among others.
+                request.automaticallyDetectsLanguage = true
+                let observations = try await handler.perform(request)
+                analysis.text = observations.compactMap { $0.topCandidates(1).first?.string }
+            }
+            if features.contains(.animals) {
+                let observations = try await handler.perform(RecognizeAnimalsRequest())
+                analysis.animals = observations.compactMap { observation in
+                    observation.labels.first.map {
+                        Analysis.Label(name: $0.identifier.lowercased(), confidence: $0.confidence)
+                    }
+                }
+            }
+        } catch VisionError.requestCancelled {
+            throw CancellationError()
+        }
+        return analysis
+    }
+
+    /// Analyzes several photos, a few at a time, and returns a result for each one, in the order of `ids`.
+    ///
+    /// A photo that fails gets an error, and so does one that isn't started within `budget`.
+    /// Only cancelling the task ends the whole analysis.
+    ///
+    /// - Parameter analyze: Loads and analyzes the photo with an identifier.
+    static func analyses(
+        of ids: [String],
+        budget: Duration = analyzeBudget,
+        analyze: @escaping @Sendable (String) async throws -> Analysis
+    ) async throws -> [Result<Analysis, PhotosError>] {
+        let deadline = ContinuousClock.now + budget
+        return try await withThrowingTaskGroup(of: (Int, Result<Analysis, PhotosError>).self) { group in
+            var results = [Result<Analysis, PhotosError>](
+                repeating: .failure(.analysisNotStarted(budget)),
+                count: ids.count
+            )
+            for (index, id) in ids.enumerated() {
+                if index >= analyzeConcurrency, let (finished, result) = try await group.next() {
+                    results[finished] = result
+                }
+                guard ContinuousClock.now < deadline else { break }
+                group.addTask {
+                    do {
+                        return (index, .success(try await analyze(id)))
+                    } catch {
+                        try Task.checkCancellation()
+                        log.error("Analysis of photo \(index + 1) failed: \(error.localizedDescription)")
+                        return (index, .failure(error as? PhotosError ?? .analysisFailed(id, error as NSError)))
+                    }
+                }
+            }
+            for try await (finished, result) in group {
+                results[finished] = result
+            }
+            try Task.checkCancellation()
+            return results
+        }
+    }
+
+    private func analyze(_ request: AnalysisRequest) async throws -> Value {
+        let assets = visibleAssets(withIDs: request.ids)
+        let results = try await Self.analyses(of: request.ids) { id in
+            guard let asset = try assets[id]?.get() else { throw PhotosError.photoNotFound(id) }
+            let image = try await Self.requestImage(
+                for: asset,
+                targetSize: Self.targetSize(
+                    width: asset.pixelWidth,
+                    height: asset.pixelHeight,
+                    maxDimension: request.maxDimension
+                ),
+                contentMode: .aspectFit,
+                original: false,
+                timeout: analyzeRequestTimeout
+            )
+            return try await Self.analyze(image, features: request.features)
+        }
+        let videoIDs = Set(assets.filter { (try? $0.value.get())?.mediaType == .video }.keys)
+        return Self.analysisList(ids: request.ids, results: results, videoIDs: videoIDs)
+    }
+
+    /// The result of `photos_analyze`, with the properties or the error of each photo.
+    static func analysisList(
+        ids: [String],
+        results: [Result<Analysis, PhotosError>],
+        videoIDs: Set<String> = []
+    ) -> Value {
+        let items = zip(ids, results).map { id, result in
+            var item: [String: Value]
+            switch result {
+            case .success(let analysis):
+                item = analysis.properties
+                item["@type"] = videoIDs.contains(id) ? "VideoObject" : "ImageObject"
+            case .failure(let error):
+                item = ["error": .string(error.localizedDescription)]
+            }
+            item["@id"] = .string(id)
+            return Value.object(item)
+        }
+        return .object([
+            "@context": "https://schema.org",
+            "@type": "ItemList",
+            "numberOfItems": .int(items.count),
+            "itemListElement": .array(items),
+        ])
+    }
+
     // MARK: - Picker
 
     struct PickRequest: Equatable {
@@ -1825,7 +2096,8 @@ final class PhotosService: Service {
         for asset: PHAsset,
         targetSize: CGSize,
         contentMode: PHImageContentMode,
-        original: Bool
+        original: Bool,
+        timeout: Duration = requestTimeout
     ) async throws -> CGImage {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
@@ -1836,6 +2108,7 @@ final class PhotosService: Service {
         let id = asset.localIdentifier
         return try await withPhotoKitRequest(
             id: id,
+            timeout: timeout,
             start: { finish in
                 manager.requestImage(
                     for: asset,
@@ -2881,6 +3154,8 @@ final class PhotosService: Service {
         case inICloud(String)
         case requestFailed(String, String?)
         case timedOut(String)
+        case analysisNotStarted(Duration)
+        case analysisFailed(String, NSError)
         case encodingFailed
         case fileNotWritten(String)
         case connectionClosed
@@ -2955,6 +3230,12 @@ final class PhotosService: Service {
             case .timedOut(let id):
                 return
                     "Photos did not provide the photo with identifier \(id) in time; it may still be downloading from iCloud, so try again"
+            case .analysisNotStarted(let budget):
+                return
+                    "Not analyzed, because photos_analyze starts no photo after \(budget.components.seconds) seconds; call it again with the ids that have this error"
+            case .analysisFailed(let id, let error):
+                // Vision's own message is only logged, because it isn't written for clients.
+                return "Vision could not analyze the photo with identifier \(id) (\(error.domain) \(error.code))"
             case .encodingFailed:
                 return "The image could not be encoded"
             case .connectionClosed:
