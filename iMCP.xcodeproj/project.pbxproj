@@ -684,6 +684,7 @@
 				C1E5161B0000000000000023 /* Embed XPC Services */,
 				C11C11000000000000000010 /* Link imcp-server to imcp */,
 				A20000000000000000000035 /* Build and Embed Home Helper */,
+				C11C11000000000000000040 /* Check CLI Commands */,
 			);
 			buildRules = (
 			);
@@ -890,6 +891,21 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "bash \"$SRCROOT/Scripts/build-helper.sh\"";
+		};
+		C11C11000000000000000040 /* Check CLI Commands */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Check CLI Commands";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "bash \"$SRCROOT/Scripts/check-commands.sh\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 

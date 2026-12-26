@@ -59,6 +59,7 @@ struct Root: AsyncParsableCommand {
                 APICommand.self,
                 MCPCommand.self,
                 CompletionCommand.self,
+                CheckToolsCommand.self,
                 // The services, in alphabetical order.
                 LocationCommand.self,
                 UtilitiesCommand.self,
