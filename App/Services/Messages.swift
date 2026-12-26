@@ -220,7 +220,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                     ),
                     "query": .string(
                         description:
-                            "Search term to filter messages by content. Searches the newest \(maxScannedMessages) messages that match the other arguments; truncated is true if there are more and the limit wasn't reached. To search older ones, set end"
+                            "Search term to filter messages by content. Searches the newest \(maxScannedMessages) messages that match the other arguments; truncated is true if there are more and the limit wasn't reached. To search the older ones, pass searchedBackTo from the result as end"
                     ),
                     "isRead": .boolean(
                         description:
@@ -390,6 +390,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
         // A message can arrive between two pages and move the ones after it into the next page.
         var scanned: Set<Message.ID> = []
+        var oldestDate: Date?
         var offset = 0
         var hasMore = true
         let maxScanned = max(maxScanned, min(limit, Int(Int32.max) - 1))
@@ -397,12 +398,22 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             try Task.checkCancellation()
             // Every page sorts the messages again, so pages grow to keep their number small.
             let count = min(max(limit, 1024, offset), maxScanned - offset)
-            // The extra message tells whether any are left.
-            let fetched = try db.fetch(FetchRequest<Message>(predicate: predicate, limit: count + 1, offset: offset))
-            hasMore = fetched.count > count
+            // The extra message at the end tells whether any are left.
+            // The one at the start is the last one of the page before.
+            let overlap = min(offset, 1)
+            let fetched = try db.fetch(
+                FetchRequest<Message>(predicate: predicate, limit: overlap + count + 1, offset: offset - overlap)
+            )
+            // Messages deleted since the page before move unread ones ahead of this page.
+            // Stop there, so that the result says where to go on.
+            if overlap == 1 {
+                guard let first = fetched.first, scanned.contains(first.id) else { break }
+            }
+            hasMore = fetched.count > overlap + count
             offset += count
-            let page = fetched.prefix(count).filter { !scanned.contains($0.id) }
+            let page = fetched.dropFirst(overlap).prefix(count).filter { !scanned.contains($0.id) }
             scanned.formUnion(page.map(\.id))
+            oldestDate = page.last?.date ?? oldestDate
             let attachmentsByMessage = try attachments(page.map(\.id.rawValue))
 
             for message in page {
@@ -454,6 +465,14 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         ]
         if hasMore, messages.count < limit {
             result["truncated"] = true
+            if let oldestDate {
+                // `end` is exclusive and this has no fractions of a second,
+                // so the next second keeps every message that isn't read yet.
+                let end = Date(
+                    timeIntervalSinceReferenceDate: oldestDate.timeIntervalSinceReferenceDate.rounded(.down) + 1
+                )
+                result["searchedBackTo"] = .string(end.formatted(.iso8601))
+            }
         }
         return result
     }

@@ -273,6 +273,58 @@ final class MessagesFetchTests: XCTestCase {
         XCTAssertFalse(try search("nothing", maxScanned: 3006, adding: sql).truncated)
     }
 
+    func testATruncatedSearchSaysWhereToGoOn() throws {
+        // Bob's messages are a second apart, and the others are older.
+        let database = try makeDatabase(
+            adding: readMessages(3000) + "UPDATE message SET date = date * 1000000000 WHERE ROWID > 100;"
+        )
+        func search(before end: Date?) throws -> [String: Value] {
+            try MessageService.messages(
+                matching: end.map { .dateRange(Date(timeIntervalSinceReferenceDate: -1) ..< $0) } ?? .all,
+                query: "from alice",
+                isRead: nil,
+                limit: 30,
+                maxScanned: 2000,
+                in: database,
+                attachments: { _ in [:] }
+            )
+        }
+        let first = try search(before: nil)
+        XCTAssertEqual(first["hasPart"], [])
+        XCTAssertEqual(first["truncated"], true)
+        // The last message read, 1001, is at 11,001 seconds.
+        let end = try XCTUnwrap(first["searchedBackTo"]?.stringValue)
+        XCTAssertEqual(end, Date(timeIntervalSinceReferenceDate: 11_002).formatted(.iso8601))
+
+        let second = try search(before: try Date(end, strategy: .iso8601))
+        XCTAssertEqual(second["hasPart"]?.arrayValue?.count, 1)
+        XCTAssertNil(second["truncated"])
+        XCTAssertNil(second["searchedBackTo"])
+    }
+
+    func testMessagesDeletedDuringASearchDoNotHideOthers() throws {
+        let database = try makeDatabase(adding: readMessages(3000))
+        var pages = 0
+        let result = try MessageService.messages(
+            matching: .all,
+            query: "News 1900",
+            isRead: nil,
+            limit: 30,
+            in: database,
+            attachments: { _ in
+                pages += 1
+                if pages == 1 {
+                    // The first page ends at 1977, so 1900 moves from the second page's place into the first's.
+                    sqlite3_exec(database.db, "DELETE FROM message WHERE ROWID > 2900", nil, nil, nil)
+                }
+                return [:]
+            }
+        )
+        XCTAssertEqual(result["hasPart"], [])
+        XCTAssertEqual(result["truncated"], true)
+        XCTAssertNotNil(result["searchedBackTo"])
+    }
+
     func testConversationArgumentsThatAreWrongAreRejected() {
         for (arguments, message) in [
             (["query": 5], "query has the wrong type"),
