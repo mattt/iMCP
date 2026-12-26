@@ -498,6 +498,19 @@ enum LocalSocket {
         throw lastError
     }
 
+    /// Whether the peer of a connected socket still has it open and has sent nothing more.
+    ///
+    /// The app checks this while a login waits for the person,
+    /// when `imcp` only reads. Bytes from it then are an error, the same as end of file.
+    static func isPeerWaiting(on descriptor: Int32) -> Bool {
+        var byte: UInt8 = 0
+        while true {
+            let count = recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            if count < 0, errno == EINTR { continue }
+            return count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+    }
+
     /// Reads bytes up to and including the first newline, one byte at a time,
     /// so that nothing after the line is consumed.
     ///
@@ -586,20 +599,63 @@ struct LocalSocketHello: Codable, Equatable {
     /// This field is optional in version 1, like ``evidence``.
     var unidentifiedReason: String?
 
+    /// Whether the connection asks the app to approve the command-line client and issue it a credential,
+    /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
+    ///
+    /// This field and the two after it are optional in version 1, like ``evidence``.
+    var login: Bool?
+
+    /// Whether the app can ask the person to approve the connection.
+    ///
+    /// With `false`, the app approves only a trusted credential and otherwise denies the connection at once,
+    /// so that a command in a script never opens a dialog.
+    var prompt: Bool?
+
+    /// Whether the connection asks the app to remove the record for ``credential``,
+    /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
+    var logout: Bool?
+
     init(
         version: Int = currentVersion,
         credential: String? = nil,
         evidence: ClientEvidence? = nil,
-        unidentifiedReason: String? = nil
+        unidentifiedReason: String? = nil,
+        login: Bool? = nil,
+        prompt: Bool? = nil,
+        logout: Bool? = nil
     ) {
         self.version = version
         self.credential = credential
         self.evidence = evidence
         self.unidentifiedReason = unidentifiedReason
+        self.login = login
+        self.prompt = prompt
+        self.logout = logout
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, credential, evidence, unidentifiedReason
+        case version, credential, evidence, unidentifiedReason, login, prompt, logout
+    }
+
+    /// What a connection asks the app for.
+    enum Purpose: Equatable {
+        /// An MCP session. `prompts` is whether the app can ask the person to approve it.
+        case session(prompts: Bool)
+        /// Approval of the command-line client, and a credential for it.
+        case login
+        /// Removal of the record for the hello's credential.
+        case logout
+    }
+
+    /// What the connection asks for, or `nil` for a hello that asks for both a login and a logout,
+    /// which the app refuses.
+    var purpose: Purpose? {
+        switch (login == true, logout == true) {
+        case (true, true): nil
+        case (true, false): .login
+        case (false, true): .logout
+        case (false, false): .session(prompts: prompt != false)
+        }
     }
 
     init(from decoder: any Decoder) throws {
@@ -610,6 +666,10 @@ struct LocalSocketHello: Codable, Equatable {
         // That connection then gets the credential flow instead of a refusal.
         evidence = try? container.decodeIfPresent(ClientEvidence.self, forKey: .evidence)
         unidentifiedReason = try? container.decodeIfPresent(String.self, forKey: .unidentifiedReason)
+        // A value of the wrong type fails the hello: these fields decide what the app does.
+        login = try container.decodeIfPresent(Bool.self, forKey: .login)
+        prompt = try container.decodeIfPresent(Bool.self, forKey: .prompt)
+        logout = try container.decodeIfPresent(Bool.self, forKey: .logout)
     }
 
     /// Returns a hello with the credential from `environment`.
@@ -664,6 +724,47 @@ struct LocalSocketHello: Codable, Equatable {
             throw Error.unsupportedVersion(hello.version)
         }
         return hello
+    }
+}
+
+/// The one line that the app writes in answer to a hello that asks for a login or a logout,
+/// before it closes the connection.
+struct LocalSocketReply: Codable, Equatable {
+    /// The longest reply that `imcp` reads, excluding the newline.
+    static let maximumLength = 1024
+
+    /// The person didn't allow the login.
+    static let denied = "denied"
+    /// Nobody answered the login's dialog in time, or too many requests were waiting.
+    static let expired = "expired"
+    /// The app couldn't store or remove the record.
+    static let failed = "failed"
+
+    /// The credential that the app issued for a login.
+    var credential: String?
+    /// Why the app refused: ``denied``, ``expired``, or ``failed``.
+    var error: String?
+    /// For a logout, whether the app had a record for the credential and removed it.
+    var revoked: Bool?
+
+    /// Returns the reply as a line of JSON.
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var data = try encoder.encode(self)
+        data.append(UInt8(ascii: "\n"))
+        return data
+    }
+
+    /// Writes the reply to `descriptor` and returns whether all of it was written.
+    func write(to descriptor: Int32) -> Bool {
+        guard let line = try? encoded() else { return false }
+        return line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) } == line.count
+    }
+
+    /// Decodes a reply from a line without its newline.
+    static func decode(_ line: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: line)
     }
 }
 

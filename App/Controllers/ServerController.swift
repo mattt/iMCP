@@ -482,7 +482,8 @@ final class ServerController: ObservableObject {
         let request = entry.request
 
         var newCredential: String?
-        if approved && alwaysTrust {
+        // A login issues its credential in its own waiter, and gives it to `imcp`, not to the person.
+        if approved && alwaysTrust && !request.isLogin {
             objectWillChange.send()
             do {
                 let trust = try credentials.alwaysTrust(request)
@@ -531,11 +532,88 @@ final class ServerController: ObservableObject {
         for entry in resolution.removed {
             log.notice("Approval request for client \(entry.request.displayName) expired")
             approvalWindowController.closeWindow(for: entry.key)
-            for (_, waiter) in entry.waiters {
+            for (id, waiter) in entry.waiters {
+                if let connectionID = id as? UUID, entry.request.isLogin {
+                    expiredLogins.insert(connectionID)
+                }
                 waiter.deny()
             }
         }
         resolution.promoted.forEach(presentApproval)
+    }
+
+    // MARK: - Command-line client
+
+    /// Logins whose dialogs expired, so that `imcp` learns that nobody answered.
+    private var expiredLogins: Set<UUID> = []
+
+    /// Asks the person to approve the command-line client, and issues it a trusted credential.
+    ///
+    /// - Parameters:
+    ///   - connectionID: The connection that sent the login.
+    ///   - isPeerWaiting: Whether `imcp` still waits for the answer.
+    private func loginCommandLineClient(
+        connectionID: UUID,
+        isPeerWaiting: @escaping () -> Bool,
+        finish: @escaping (CommandLineClient.LoginOutcome) -> Void
+    ) {
+        // `imcp` can quit before the request is in the queue, where closing the connection would find it.
+        guard isPeerWaiting() else { return finish(.denied) }
+        let request = credentials.loginRequest
+        log.notice("Login requested for client: \(request.claimedName)")
+        let waiter = ApprovalWaiter(
+            approve: { [weak self] _ in
+                guard let self else { return finish(.failed) }
+                guard isPeerWaiting() else { return finish(.denied) }
+                self.objectWillChange.send()
+                do {
+                    finish(.approved(credential: try self.credentials.login().credential))
+                } catch {
+                    log.error(
+                        "Failed to log in the command-line client: \(String(describing: error), privacy: .public)"
+                    )
+                    finish(.failed)
+                }
+            },
+            deny: { [weak self] in
+                finish(self?.expiredLogins.remove(connectionID) != nil ? .expired : .denied)
+            }
+        )
+        let admission = approvals.enqueue(
+            key: request.approvalKey(connectionID: connectionID),
+            cooldownKey: request.cooldownKey,
+            request: request,
+            id: connectionID,
+            waiter: waiter,
+            now: .now
+        )
+        switch admission {
+        case .show(let deadline):
+            scheduleExpiry(at: deadline)
+            if let entry = approvals.entries.last {
+                presentApproval(entry)
+            }
+        case .queued(let deadline):
+            scheduleExpiry(at: deadline)
+        case .coalesced:
+            break
+        case .rejected:
+            log.notice("Refused a login: too many requests are waiting for approval")
+            finish(.expired)
+        }
+    }
+
+    /// Removes the record for the credential that a logout presented.
+    private func logoutCommandLineClient(credential: String?) -> LocalSocketReply {
+        guard let removal = credentials.logout(credential: credential, sessions: &credentialSessions) else {
+            return CommandLineClient.logoutReply(revoked: false, error: nil)
+        }
+        objectWillChange.send()
+        closeConnections(removal.connections)
+        if let error = removal.error {
+            log.error("Failed to log out the command-line client: \(String(describing: error), privacy: .public)")
+        }
+        return CommandLineClient.logoutReply(revoked: true, error: removal.error)
     }
 
     /// Records that a trusted client connected or ran a tool.
@@ -596,8 +674,29 @@ final class ServerController: ObservableObject {
             await networkManager.setConnectionUsedHandler { [weak self] connectionID in
                 await self?.recordTrustedClientUse(for: connectionID)
             }
+            await networkManager.setCommandLineClientHandlers(
+                login: { [weak self] connectionID, isPeerWaiting in
+                    guard let self else { return .failed }
+                    return await withCheckedContinuation { continuation in
+                        let resumeGate = ResumeGate()
+                        Task { @MainActor in
+                            self.loginCommandLineClient(connectionID: connectionID, isPeerWaiting: isPeerWaiting) {
+                                outcome in
+                                Task {
+                                    guard await resumeGate.shouldResume() else { return }
+                                    continuation.resume(returning: outcome)
+                                }
+                            }
+                        }
+                    }
+                },
+                logout: { [weak self] credential in
+                    await self?.logoutCommandLineClient(credential: credential)
+                        ?? LocalSocketReply(error: LocalSocketReply.failed)
+                }
+            )
             await networkManager.setConnectionApprovalHandler {
-                [weak self] connectionID, clientInfo, credential, verification in
+                [weak self] connectionID, clientInfo, credential, verification, prompts in
                 guard let self = self else {
                     return nil
                 }
@@ -618,6 +717,7 @@ final class ServerController: ObservableObject {
                             clientName: clientInfo.name,
                             credential: credential,
                             verification: verification,
+                            prompts: prompts,
                             approve: { admission in
                                 Task { await resumeOnce(admission) }
                             },
@@ -686,10 +786,29 @@ final class ServerController: ObservableObject {
         clientName: String,
         credential: String?,
         verification: ClientVerification,
+        prompts: Bool,
         approve: @escaping (ClientAdmission) -> Void,
         deny: @escaping () -> Void
     ) {
         log.notice("Connection approval requested for client: \(clientName)")
+
+        // A connection that turns the dialog off gets in only with a trusted credential.
+        guard prompts else {
+            guard let record = credentials.recordWithoutPrompt(credential: credential) else {
+                log.notice("Denied client \(clientName): it has no trusted credential and asked for no dialog")
+                deny()
+                return
+            }
+            credentialSessions.approve(connectionID, recordID: record.id)
+            recordTrustedClientUse(id: record.id)
+            approve(record.admission)
+            // The person hears about any client that connects without a dialog,
+            // except the command line, which connects once for each command.
+            if record.isCommandLine != true {
+                sendClientConnectionNotification(clientName: record.displayName)
+            }
+            return
+        }
 
         // Only a trusted credential or signature skips the dialog; the reported name never does.
         let request: ClientCredentialStore.Request
@@ -812,6 +931,9 @@ actor MCPConnectionManager {
     private let approvalGate = ConnectionApprovalGate()
     private var isStopping = false
 
+    /// How long a denied connection stays open for the error response to `initialize`.
+    static let denialResponseTimeout: Duration = .seconds(1)
+
     /// Creates a manager for a socket whose client passed the code-signing check.
     /// The manager owns `descriptor` and closes it when it stops.
     init(connectionID: UUID, descriptor: Int32, parentManager: ServerNetworkManager) {
@@ -860,7 +982,16 @@ actor MCPConnectionManager {
                     )
 
                     guard let admission else {
-                        await self.parentManager.removeConnection(self.connectionID)
+                        // The client passed the signature check,
+                        // so it gets the error response to `initialize` and then end of file,
+                        // which tells it that iMCP is running and didn't approve it.
+                        await self.transport.disconnectAfterDenial()
+                        let (parentManager, connectionID) = (self.parentManager, self.connectionID)
+                        Task {
+                            // Close the connection even if the response is never sent.
+                            try? await Task.sleep(for: MCPConnectionManager.denialResponseTimeout)
+                            await parentManager.removeConnection(connectionID)
+                        }
                         return nil
                     }
                     return admission.toolCallClient(for: clientInfo)
@@ -1020,9 +1151,19 @@ actor ServerNetworkManager {
     /// given the client's reported info, the credential it presented, if any,
     /// and what iMCP verified about its code signature.
     /// The handler returns how iMCP admitted the connection, or `nil` to deny it.
+    /// The last argument is whether the app can ask the person.
     typealias ConnectionApprovalHandler =
-        @Sendable (UUID, MCP.Client.Info, String?, ClientVerification) async -> ClientAdmission?
+        @Sendable (UUID, MCP.Client.Info, String?, ClientVerification, Bool) async -> ClientAdmission?
     private var connectionApprovalHandler: ConnectionApprovalHandler?
+
+    /// Asks the person to approve the command-line client for a connection that sent a login.
+    /// The second argument tells whether `imcp` still waits for the answer.
+    typealias LoginHandler = @Sendable (UUID, @escaping @Sendable () -> Bool) async -> CommandLineClient.LoginOutcome
+    private var loginHandler: LoginHandler?
+
+    /// Removes the record for the credential that a logout presented.
+    typealias LogoutHandler = @Sendable (String?) async -> LocalSocketReply
+    private var logoutHandler: LogoutHandler?
 
     /// Called when a connection closes,
     /// so that its approval dialog and its record of the credential it used are released.
@@ -1048,6 +1189,11 @@ actor ServerNetworkManager {
 
     func setConnectionUsedHandler(_ handler: @escaping ConnectionUsedHandler) {
         self.connectionUsedHandler = handler
+    }
+
+    func setCommandLineClientHandlers(login: @escaping LoginHandler, logout: @escaping LogoutHandler) {
+        loginHandler = login
+        logoutHandler = logout
     }
 
     func setConnectionApprovalHandler(_ handler: @escaping ConnectionApprovalHandler) {
@@ -1219,6 +1365,26 @@ actor ServerNetworkManager {
             return
         }
 
+        // A login or a logout gets one line in answer, and no MCP session.
+        let prompts: Bool
+        switch hello.purpose {
+        case .session(let sessionPrompts):
+            prompts = sessionPrompts
+        case .login:
+            await login(connectionID, descriptor: descriptor, replacing: hello.credential)
+            return
+        case .logout:
+            let reply = await logoutHandler?(hello.credential) ?? LocalSocketReply(error: LocalSocketReply.failed)
+            _ = await Self.finish(descriptor, with: reply)
+            unapprovedConnections.remove(connectionID)
+            return
+        case nil:
+            log.error("Rejected connection \(connectionID): its hello asks for both a login and a logout")
+            unapprovedConnections.remove(connectionID)
+            close(descriptor)
+            return
+        }
+
         let connectionManager = MCPConnectionManager(
             connectionID: connectionID,
             descriptor: descriptor,
@@ -1244,7 +1410,7 @@ actor ServerNetworkManager {
 
                 try await connectionManager.start { clientInfo in
                     await self.awaitApproval(for: connectionID) {
-                        await approvalHandler(connectionID, clientInfo, hello.credential, verification)
+                        await approvalHandler(connectionID, clientInfo, hello.credential, verification, prompts)
                     }
                 }
 
@@ -1259,6 +1425,54 @@ actor ServerNetworkManager {
 
         // Time out stalled setups to avoid orphaned connections.
         scheduleSetupTimeout(for: connectionID, after: Self.setupTimeout)
+    }
+
+    /// Runs a login on a connection and closes it.
+    ///
+    /// - Parameter previous: The credential that the login presented,
+    ///   whose record is removed when `imcp` has the new credential.
+    private func login(_ connectionID: UUID, descriptor: Int32, replacing previous: String?) async {
+        // iMCP can be turned off while the hello is read.
+        guard isEnabledState, let loginHandler else {
+            log.notice("Denied the login on connection \(connectionID): iMCP is disabled")
+            unapprovedConnections.remove(connectionID)
+            _ = await Self.finish(descriptor, with: CommandLineClient.LoginOutcome.denied.reply)
+            return
+        }
+
+        // Close the dialog if `imcp` quits, or if the server stops.
+        awaitingApproval.insert(connectionID)
+        let closedHandler = connectionClosedHandler
+        let monitor = SocketPeerMonitor(descriptor: descriptor) {
+            Task { await closedHandler?(connectionID) }
+        }
+        let outcome = await loginHandler(connectionID) { LocalSocket.isPeerWaiting(on: descriptor) }
+        await monitor.stop()
+        awaitingApproval.remove(connectionID)
+        unapprovedConnections.remove(connectionID)
+
+        let isDelivered = await Self.finish(descriptor, with: outcome.reply)
+        log.notice(
+            "Login on connection \(connectionID) ended: \(outcome.reply.error ?? "approved", privacy: .public), delivered: \(isDelivered)"
+        )
+        guard case .approved(let credential) = outcome else { return }
+        // Nobody holds an undelivered credential. After a delivered one, the earlier login is no longer needed.
+        if let unused = isDelivered ? previous : credential {
+            _ = await logoutHandler?(unused)
+        }
+    }
+
+    /// Writes `reply` to a connection that asked for a login or a logout, and closes it.
+    ///
+    /// - Returns: Whether the whole reply was written.
+    private nonisolated static func finish(_ descriptor: Int32, with reply: LocalSocketReply) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let isDelivered = reply.write(to: descriptor)
+                close(descriptor)
+                continuation.resume(returning: isDelivered)
+            }
+        }
     }
 
     /// Runs the approval handler for a connection under the approval timeout.

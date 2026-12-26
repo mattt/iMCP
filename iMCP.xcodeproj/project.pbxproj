@@ -146,6 +146,8 @@
 		C1E5161B0000000000000015 /* SignatureService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000001 /* SignatureService.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		C11C33D396AB219049598318 /* Root.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22D396AB219049598318 /* Root.swift */; };
 		C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22066EB91430659BBA14 /* RootCommandTests.swift */; };
+		C11C33444686B7CD2E0199B5 /* CommandLineClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */; };
+		C11C333C6BCBBAA801C23619 /* CommandLineClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -298,6 +300,8 @@
 		C1E5161B0000000000000005 /* SignatureServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignatureServiceTests.swift; sourceTree = "<group>"; };
 		C11C22D396AB219049598318 /* Root.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Root.swift; path = ../../CLI/Root.swift; sourceTree = "<group>"; };
 		C11C22066EB91430659BBA14 /* RootCommandTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RootCommandTests.swift; sourceTree = "<group>"; };
+		C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommandLineClient.swift; path = ../../App/Controllers/CommandLineClient.swift; sourceTree = "<group>"; };
+		C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommandLineClientTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -528,6 +532,8 @@
 				B0D1DEADBEEF000000000009 /* MCPInitializeCompatibility.swift */,
 				B0D1DEADBEEF00000000000B /* MCPInitializeCompatibilityTests.swift */,
 				B0D1DEADBEEF000000000005 /* MCPServiceLoop.swift */,
+				C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */,
+				C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */,
 				C11C22066EB91430659BBA14 /* RootCommandTests.swift */,
 				C11C22D396AB219049598318 /* Root.swift */,
 				5EC5A1E70000000000000001 /* LocalSocket.swift */,
@@ -961,6 +967,8 @@
 				B0D1DEADBEEF000000000002 /* BonjourDiscovery.swift in Sources */,
 				B0D1DEADBEEF000000000008 /* MCPServiceLoopTests.swift in Sources */,
 				B0D1DEADBEEF000000000006 /* MCPServiceLoop.swift in Sources */,
+				C11C333C6BCBBAA801C23619 /* CommandLineClientTests.swift in Sources */,
+				C11C33444686B7CD2E0199B5 /* CommandLineClient.swift in Sources */,
 				C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */,
 				C11C33D396AB219049598318 /* Root.swift in Sources */,
 				B0D1DEADBEEF00000000000A /* MCPInitializeCompatibility.swift in Sources */,
