@@ -237,8 +237,8 @@ enum NotesMarkdown {
                 if trimmed.isEmpty {
                     needsSpace = true
                     index += 1
-                } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                    codeBlock(fence: String(trimmed.prefix(3)))
+                } else if let fence = Self.fence(in: trimmed) {
+                    codeBlock(fence: fence)
                 } else if let heading = Self.heading(in: trimmed) {
                     emit(heading)
                     index += 1
@@ -267,6 +267,14 @@ enum NotesMarkdown {
             output += block
         }
 
+        /// The fence that opens a code block in a line, if there is one.
+        /// Backticks with another backtick after them are inline code, such as ```npm install```.
+        private static func fence(in line: String) -> String? {
+            if line.hasPrefix("~~~") { return "~~~" }
+            guard line.hasPrefix("```"), !line.drop(while: { $0 == "`" }).contains("`") else { return nil }
+            return "```"
+        }
+
         private mutating func codeBlock(fence: String) {
             index += 1
             var rows: [String] = []
@@ -285,9 +293,12 @@ enum NotesMarkdown {
             let rest = line.dropFirst(hashes.count)
             guard rest.first == " " else { return nil }
             var text = rest.trimmingCharacters(in: .whitespaces)
-            // A closing run of # is part of the Markdown syntax.
-            while text.hasSuffix("#") { text.removeLast() }
-            text = text.trimmingCharacters(in: .whitespaces)
+            // A closing run of # is part of the Markdown syntax, but only after a space: "C#" keeps its #.
+            var unclosed = text[...]
+            while unclosed.last == "#" { unclosed.removeLast() }
+            if unclosed.last.map({ $0 == " " || $0 == "\t" }) ?? true {
+                text = unclosed.trimmingCharacters(in: .whitespaces)
+            }
             // The note's title is the heading at the top, so the body's headings start below it.
             let tag = hashes.count <= 2 ? "h2" : "h3"
             return "<\(tag)>\(inline(text))</\(tag)>"
@@ -319,7 +330,7 @@ enum NotesMarkdown {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty
                     || (!rows.isEmpty
-                        && (trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || trimmed.hasPrefix(">")
+                        && (Self.fence(in: trimmed) != nil || trimmed.hasPrefix(">") || isTableInParagraph()
                             || Self.heading(in: trimmed) != nil || Self.listItem(in: line) != nil))
                 {
                     break
@@ -431,6 +442,12 @@ enum NotesMarkdown {
             // The divider row has a cell of dashes, and colons for alignment, for each column.
             return !divider.isEmpty
                 && divider.allSatisfy { $0.contains("-") && $0.allSatisfy { "-: ".contains($0) } }
+        }
+
+        /// Whether a table starts at a line that follows a line of text.
+        /// The columns must match, so that text such as "a | b" above a line of dashes stays text.
+        private func isTableInParagraph() -> Bool {
+            isTableStart() && Self.cells(of: lines[index]).count == Self.cells(of: lines[index + 1]).count
         }
 
         private mutating func table() {
