@@ -1,4 +1,5 @@
 import CoreLocation
+import CoreText
 import Foundation
 import ImageIO
 import Photos
@@ -675,6 +676,321 @@ final class PhotosTests: XCTestCase {
             PhotosService.targetSize(width: 0, height: 0, maxDimension: 512),
             CGSize(width: 512, height: 512)
         )
+    }
+
+    // MARK: - Analysis
+
+    private typealias Analysis = PhotosService.Analysis
+
+    func testAnalysisArguments() throws {
+        let defaults = try PhotosService.analysisRequest(from: ["ids": ["A"]])
+        XCTAssertEqual(defaults.features, [.labels, .text, .animals])
+
+        let request = try PhotosService.analysisRequest(from: ["ids": ["B", "A"], "features": ["labels", "animals"]])
+        XCTAssertEqual(request.ids, ["B", "A"])
+        XCTAssertEqual(request.features, [.labels, .animals])
+
+        let ids = (0 ..< 30).map { Value.string("\($0)") }
+        XCTAssertEqual(try PhotosService.analysisRequest(from: ["ids": .array(ids)]).ids.count, 30)
+        let invalid: [[String: Value]] = [
+            [:], ["ids": "A"], ["ids": []], ["ids": .array(ids + ["30"])], ["ids": ["A", 2]], ["ids": ["A", ""]],
+            ["ids": ["A"], "features": []], ["ids": ["A"], "features": "text"],
+            ["ids": ["A"], "features": ["labels", "faces"]], ["ids": ["A"], "features": [1]],
+        ]
+        for arguments in invalid {
+            XCTAssertThrowsError(try PhotosService.analysisRequest(from: arguments), "\(arguments)")
+        }
+    }
+
+    func testAnalyzeIsAReadOnlyTool() throws {
+        let tool = try XCTUnwrap(PhotosService.shared.tools.first { $0.name == "photos_analyze" })
+        XCTAssertEqual(tool.annotations.readOnlyHint, true)
+        XCTAssertFalse(tool.isWrite)
+    }
+
+    func testTopLabelsDropLowConfidenceAndKeepTen() {
+        var labels = (0 ..< 15).map { Analysis.Label(name: "label\($0)", confidence: 0.2 + Float($0) / 100) }
+        labels.append(Analysis.Label(name: "housewares", confidence: 0.001))
+        XCTAssertEqual(PhotosService.topLabels(labels).map(\.name), (5 ..< 15).reversed().map { "label\($0)" })
+        XCTAssertEqual(PhotosService.topLabels([labels[15]]), [])
+    }
+
+    func testAnalysisListHasOnlyTheRequestedFeaturesAndTheErrors() {
+        let list = PhotosService.analysisList(
+            ids: ["A", "B", "C"],
+            results: [
+                .success(
+                    Analysis(
+                        labels: [.init(name: "eagle", confidence: 0.98765)],
+                        text: ["PLATFORM 4", "Departs 14:32"]
+                    )
+                ),
+                .failure(.photoNotFound("B")),
+                .success(Analysis(animals: [])),
+            ],
+            videoIDs: ["C"]
+        )
+        XCTAssertEqual(
+            list,
+            .object([
+                "@context": "https://schema.org",
+                "@type": "ItemList",
+                "numberOfItems": 3,
+                "itemListElement": [
+                    [
+                        "@type": "ImageObject",
+                        "@id": "A",
+                        "labels": [["name": "eagle", "confidence": .double(0.99)]],
+                        "text": "PLATFORM 4\nDeparts 14:32",
+                    ],
+                    ["@id": "B", "error": "No photo or video has the identifier B"],
+                    ["@type": "VideoObject", "@id": "C", "animals": []],
+                ],
+            ])
+        )
+    }
+
+    func testLongTextIsCutAndSaysSo() {
+        let line = String(repeating: "é", count: 999)
+        let whole = Analysis(text: [line, line + "é"]).properties
+        XCTAssertEqual(whole, ["text": .string("\(line)\n\(line)é")])
+
+        let cut = Analysis(text: [line, line + "é", "more"]).properties
+        XCTAssertEqual(cut, ["text": .string("\(line)\n\(line)é"), "textTruncated": true])
+    }
+
+    func testAPhotoThatFailsLeavesTheOthers() async throws {
+        let ids = (0 ..< 12).map { "\($0)" }
+        let results = try await PhotosService.analyses(of: ids) { id in
+            switch id {
+            case "1": throw PhotosService.PhotosError.timedOut(id)
+            // Vision can stop a request on its own, when the call isn't cancelled.
+            case "2": throw CancellationError()
+            case "3": throw NSError(domain: "Vision", code: 9, userInfo: [NSLocalizedDescriptionKey: "/private/path"])
+            default: return Analysis(text: [id])
+            }
+        }
+        XCTAssertEqual(results.count, 12)
+        for (index, result) in results.enumerated() {
+            switch result {
+            case .success(let analysis):
+                XCTAssertFalse((1 ... 3).contains(index))
+                XCTAssertEqual(analysis.text, ["\(index)"])
+            case .failure(let error):
+                XCTAssertTrue((1 ... 3).contains(index), error.localizedDescription)
+                XCTAssertFalse(error.localizedDescription.contains("/private/path"))
+            }
+        }
+    }
+
+    func testAnUnknownVisionErrorIsDescribedForItsPhotoOnly() async throws {
+        // Vision throws an error like this, which isn't public, where it can't recognize text.
+        enum TextRecognitionError: Error { case unknownError }
+
+        let work = PhotosService.VisionWork(maxRunning: 2)
+        let results = try await PhotosService.analyses(of: ["A", "B"]) { id in
+            try await work.run(id: id, until: .now + .seconds(30)) {
+                if id == "A" { throw TextRecognitionError.unknownError }
+                return Analysis(text: [id])
+            }
+        }
+        let items = try XCTUnwrap(
+            PhotosService.analysisList(ids: ["A", "B"], results: results).objectValue?["itemListElement"]?.arrayValue
+        )
+        let error = try XCTUnwrap(items[0].objectValue?["error"]?.stringValue)
+        XCTAssertTrue(error.hasPrefix("Vision could not analyze the photo with identifier A"), error)
+        XCTAssertFalse(error.contains("unknownError"), error)
+        XCTAssertEqual(items[1], ["@type": "ImageObject", "@id": "B", "text": "B"])
+    }
+
+    func testPhotosNotStartedInTimeSaySo() async throws {
+        let ids = (0 ..< 6).map { "\($0)" }
+        let results = try await PhotosService.analyses(of: ids, budget: .milliseconds(200)) { _ in
+            try await Task.sleep(for: .milliseconds(400))
+            return Analysis()
+        }
+        XCTAssertEqual(try results.prefix(4).map { try $0.get() }, Array(repeating: Analysis(), count: 4))
+        for result in results.suffix(2) {
+            XCTAssertThrowsError(try result.get()) {
+                XCTAssertTrue($0.localizedDescription.contains("call it again"), $0.localizedDescription)
+            }
+        }
+    }
+
+    func testASmallCallWaitsLongerForEachPhoto() {
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 1), .seconds(35))
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 4), .seconds(35))
+        XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 5), .seconds(10))
+
+        // Only a call that didn't have the longer wait is told to ask for fewer photos.
+        for (photoCount, suggestsFewer) in [(1, false), (4, false), (5, true)] {
+            let message = PhotosService.PhotosError.analysisDownloadStopped("A", photoCount: photoCount)
+                .localizedDescription
+            XCTAssertTrue(message.contains("photo_image_fetch"), message)
+            XCTAssertEqual(message.contains("photos_analyze"), suggestsFewer, message)
+        }
+    }
+
+    /// Work that ignores cancellation, as Vision does while it prepares a model, until the test opens it.
+    private actor Gate {
+        private(set) var entered = 0
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func pass() async {
+            entered += 1
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+
+    func testPhotosThatVisionHoldsPastTheDeadlineLeaveTheOthersAndDoNotPileUp() async throws {
+        let gate = Gate()
+        let work = PhotosService.VisionWork(maxRunning: 3)
+
+        // Two photos hold two of the three places, and more calls take no more than the third.
+        for _ in 0 ..< 3 {
+            let deadline = ContinuousClock.now + .seconds(1)
+            let results = try await PhotosService.analyses(of: ["held", "held", "done"]) { id in
+                try await work.run(id: id, until: deadline) {
+                    if id == "held" { await gate.pass() }
+                    return Analysis(text: [id])
+                }
+            }
+            for result in results.prefix(2) {
+                XCTAssertThrowsError(try result.get()) {
+                    XCTAssertTrue($0.localizedDescription.contains("preparing its models"), $0.localizedDescription)
+                }
+            }
+        }
+        let entered = await gate.entered
+        XCTAssertLessThanOrEqual(entered, 3)
+
+        // When Vision returns, the places are free again.
+        await gate.open()
+        let analysis = try await work.run(id: "A", until: .now + .seconds(30)) { Analysis(text: ["A"]) }
+        XCTAssertEqual(analysis.text, ["A"])
+    }
+
+    func testCancellingDoesNotWaitForVision() async throws {
+        let gate = Gate()
+        let work = PhotosService.VisionWork(maxRunning: 1)
+        let task = Task {
+            try await PhotosService.analyses(of: ["A"]) { id in
+                try await work.run(id: id, until: .now + .seconds(600)) {
+                    await gate.pass()
+                    return Analysis()
+                }
+            }
+        }
+        while await gate.entered == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("The analysis finished instead of being cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        await gate.open()
+    }
+
+    func testCancellingEndsTheWholeAnalysis() async throws {
+        let started = expectation(description: "started")
+        started.expectedFulfillmentCount = 4
+        let task = Task {
+            try await PhotosService.analyses(of: (0 ..< 30).map { "\($0)" }) { _ in
+                started.fulfill()
+                try await Task.sleep(for: .seconds(60))
+                return Analysis()
+            }
+        }
+        await fulfillment(of: [started], timeout: 10)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("The analysis finished instead of being cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    /// Finds the text in an image, or skips the test if Vision can't recognize text on this machine,
+    /// as on GitHub's macOS 27 runners. Any other error, or a wrong text, still fails the test.
+    ///
+    /// The error's type isn't public, so this knows it by its name.
+    private func recognizeText(in image: CGImage) async throws -> [String]? {
+        do {
+            return try await PhotosService.analyze(image, features: [.text]).text
+        } catch let error where String(describing: error) == "unknownError" {
+            throw XCTSkip("Vision can't recognize text on this machine: \(error) (\((error as NSError).domain))")
+        }
+    }
+
+    func testVisionReadsARenderedSign() async throws {
+        let sign = signImage("WET PAINT", width: 1024, height: 768)
+        let text = try await recognizeText(in: sign)
+        XCTAssertEqual(text?.joined(separator: " "), "WET PAINT")
+
+        let analysis = try await PhotosService.analyze(sign, features: [.labels, .text, .animals])
+        XCTAssertEqual(analysis.text?.joined(separator: " "), "WET PAINT")
+        XCTAssertNotNil(analysis.labels)
+        XCTAssertEqual(analysis.animals, [])
+
+        let labels = try await PhotosService.analyze(sign, features: [.labels])
+        XCTAssertEqual(labels.labels, analysis.labels)
+        XCTAssertNil(labels.text)
+        XCTAssertNil(labels.animals)
+    }
+
+    func testVisionReadsTextThatIsNotInEnglish() async throws {
+        let sign = signImage("新宿駅", width: 1024, height: 768)
+        let text = try await recognizeText(in: sign)
+        XCTAssertEqual(text, ["新宿駅"])
+    }
+
+    func testCancelledVisionRequestThrowsCancellationError() async {
+        let page = signImage(
+            String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 40),
+            width: 2048,
+            height: 1536,
+            fontSize: 40
+        )
+        // The task is cancelled before Vision starts, so the test doesn't depend on Vision's speed.
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await PhotosService.analyze(page, features: [.text])
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("The analysis finished instead of being cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    func testWarmUpImageHasTextThatVisionReads() async throws {
+        let image = try XCTUnwrap(PhotosService.warmUpImage())
+        let text = try await recognizeText(in: image)
+        XCTAssertEqual(text, ["Hello"])
+    }
+
+    func testWarmUpStartsOnceAndOnlyWhenTheServiceIsOnWithFullAccess() async throws {
+        let warmUp = PhotosService.WarmUp()
+        let runs = Recorder()
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: false, hasFullAccess: true) { runs.record(1) })
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: false) { runs.record(2) })
+
+        let task = try XCTUnwrap(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: true) { runs.record(3) })
+        XCTAssertNil(warmUp.startIfNeeded(isServiceOn: true, hasFullAccess: true) { runs.record(4) })
+        await task.value
+        XCTAssertEqual(runs.recorded, [3])
     }
 
     // MARK: - Picker
@@ -1692,6 +2008,32 @@ final class PhotosTests: XCTestCase {
         default:
             return []
         }
+    }
+
+    /// An image of black text on a light background.
+    private func signImage(_ text: String, width: Int, height: Int, fontSize: CGFloat = 160) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(CGColor(gray: 0.95, alpha: 1))
+        context.fill(bounds)
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
+        let string = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
+        let frame = CTFramesetterCreateFrame(
+            CTFramesetterCreateWithAttributedString(string),
+            CFRange(location: 0, length: 0),
+            CGPath(rect: bounds.insetBy(dx: 80, dy: 80), transform: nil),
+            nil
+        )
+        CTFrameDraw(frame, context)
+        return context.makeImage()!
     }
 
     /// An image of random pixels, which compresses about as poorly as a photo.
