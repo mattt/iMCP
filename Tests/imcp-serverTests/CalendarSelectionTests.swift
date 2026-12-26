@@ -528,6 +528,18 @@ final class CalendarEventDateTests: XCTestCase {
         XCTAssertEqual(event.endDate, date(28, 23, 59, 59))
     }
 
+    /// EventKit moves the dates of an event in another time zone when the event becomes all-day.
+    func testAnEventInAnotherTimeZoneCoversItsOwnDay() throws {
+        for identifier in ["America/New_York", "Asia/Tokyo", "Europe/London", "Pacific/Honolulu"] {
+            let event = event(from: date(27, 9), to: date(27, 10))
+            event.timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+            CalendarService.setDates(of: event, start: nil, end: nil, isAllDay: true)
+            XCTAssertTrue(event.isAllDay)
+            XCTAssertEqual(event.startDate, date(27, 0), identifier)
+            XCTAssertEqual(event.endDate, date(27, 23, 59, 59), identifier)
+        }
+    }
+
     /// An event that ends at midnight doesn't reach into the day that starts then.
     func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
         let evening = event(from: date(27, 20), to: date(28, 0))

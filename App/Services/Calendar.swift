@@ -1314,11 +1314,12 @@ final class CalendarService: Service {
         endComponents.minute = 59
         endComponents.second = 59
 
-        event.startDate = calendar.date(from: startComponents)!
-        event.endDate = calendar.date(from: endComponents)!
+        // Setting this after the dates would move them for an event in another time zone.
         if isAllDay == true {
             event.isAllDay = true
         }
+        event.startDate = calendar.date(from: startComponents)!
+        event.endDate = calendar.date(from: endComponents)!
     }
 
     /// inputSchema is advertised, not enforced: a present value of any
