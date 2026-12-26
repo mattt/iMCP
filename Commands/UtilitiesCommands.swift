@@ -32,7 +32,13 @@ struct UtilitiesCommand: ServiceCommand {
         }
 
         static func text(for result: JSONText, style: TextStyle) -> String {
-            result == .bool(true) ? "" : "The sound didn't play."
+            result == .bool(true) ? "" : GenericText.format(result, style: style)
+        }
+
+        static func check(_ result: JSONText) throws {
+            guard result != .bool(false) else {
+                throw CommandFailure(code: .failure, message: "The sound didn't play.")
+            }
         }
     }
 }

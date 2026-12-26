@@ -9,9 +9,12 @@ import Foundation
 
 /// A validation failure with a stable machine-readable code and a message
 /// for the caller.
-struct RemindersInputError: ClientReadableError, Equatable {
+struct RemindersInputError: ToolRefusalError, Equatable {
     var code: String
     var message: String
+
+    /// A batch tool is refused when the tool that does the same to one reminder is turned off.
+    var refusal: ToolRefusal? { code == "tool_disabled" ? .toolDisabled : nil }
 
     var errorDescription: String? { message.contains("(\(code))") ? message : "\(message) (\(code))" }
 }
