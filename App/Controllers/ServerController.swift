@@ -203,7 +203,8 @@ enum ServiceRegistry {
             ),
             ServiceConfig(
                 name: "Photos",
-                summary: "Find photos and videos by album, date, type, or place, and view them as images.",
+                summary:
+                    "Find photos and videos by album, date, type, or place, view them as images, and find the objects and text in them on this Mac.",
                 iconName: "photo.on.rectangle",
                 color: .pink,
                 service: PhotosService.shared,
