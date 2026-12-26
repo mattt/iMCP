@@ -354,7 +354,7 @@ struct MapsCommand: ServiceCommand {
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            try rejectJSON()
+            try refuseJSON()
             guard !showPointsOfInterest || pointOfInterest.isEmpty else {
                 throw ValidationError("Give --show-points-of-interest or --point-of-interest, not both.")
             }

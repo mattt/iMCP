@@ -62,7 +62,10 @@ struct Root: AsyncParsableCommand {
                 CheckToolsCommand.self,
                 // The services, in alphabetical order.
                 CalendarCommand.self,
+                CaptureCommand.self,
                 ContactsCommand.self,
+                FilesCommand.self,
+                HomeCommand.self,
                 LocationCommand.self,
                 MailCommand.self,
                 MapsCommand.self,
@@ -70,6 +73,7 @@ struct Root: AsyncParsableCommand {
                 MusicCommand.self,
                 NotesCommand.self,
                 PhoneCommand.self,
+                PhotosCommand.self,
                 RemindersCommand.self,
                 ShortcutsCommand.self,
                 UtilitiesCommand.self,

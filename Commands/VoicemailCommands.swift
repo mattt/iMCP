@@ -145,7 +145,7 @@ struct VoicemailCommand: ServiceCommand {
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            try rejectJSON()
+            try refuseJSON()
         }
 
         func call() -> ToolCall {

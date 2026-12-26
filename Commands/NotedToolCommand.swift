@@ -1,25 +1,33 @@
 import ArgumentParser
 
-/// A command that says something on standard error after its result,
-/// such as how to get the next page, or that reads its input from a file.
+/// A command that says something on standard error after its result, such as how to get the next page,
+/// that can fail in part, or that reads its input from a file.
 protocol NotedToolCommand: ToolCommand {
     /// Returns what to say after the text of `result`. The default is nothing.
+    /// `--json` leaves it out, because the JSON has it.
     static func notes(for result: JSONText) -> [String]
+
+    /// Returns the failure to exit with after printing a result that isn't a tool error,
+    /// or `nil`, the default, if all went well.
+    static func failure(in result: JSONText) -> CommandFailure?
 }
 
 extension NotedToolCommand {
     static func notes(for result: JSONText) -> [String] { [] }
+    static func failure(in result: JSONText) -> CommandFailure? { nil }
 
-    /// Does what ``ToolCommand`` does, with two differences:
-    /// notes follow the text, and a file that `call()` can't read is reported like any other failure.
+    /// Does what ``ToolCommand`` does, with three differences:
+    /// notes follow the text, a result can be a failure in part,
+    /// and a file that `call()` can't read is reported like any other failure.
     func run() throws {
         try reportingFailures { environment in
             let call = try self.call()
             let result = try ToolSession(environment: environment).call(call)
             try result.throwIfError()
             try environment.printResult(result, asJSON: output.json, text: Self.text)
-            guard !output.json, let value = try? JSONText(parsing: result.text) else { return }
-            Self.notes(for: value).forEach(environment.printMessage)
+            guard let value = try? JSONText(parsing: result.text) else { return }
+            if !output.json { Self.notes(for: value).forEach(environment.printMessage) }
+            if let failure = Self.failure(in: value) { throw failure }
         }
     }
 }
@@ -42,10 +50,81 @@ enum ResultNote {
 }
 
 extension FileToolCommand {
-    /// Throws if the command got `--json`, which has no meaning for a tool that returns only a file.
-    func rejectJSON() throws {
-        guard !output.json else {
-            throw ValidationError("The result is a file, so --json isn't available. Use --output to say where it goes.")
+    /// Throws if the person asks for JSON, which a command whose result is a file doesn't have.
+    func refuseJSON() throws {
+        guard !output.json else { throw ValidationError("The result is a file, so this command has no --json.") }
+    }
+}
+
+/// A list whose identifiers a person can copy: one line for each element, with its name, its identifier, and the rest.
+///
+/// ``GenericText`` cuts whatever doesn't fit the terminal. This cuts the name and the details, and never the identifier.
+enum IdentifiedText {
+    /// The fewest columns to give to a name, or to details.
+    private static let minimumWidth = 12
+
+    /// - Parameters:
+    ///   - key: The key of the identifier.
+    ///   - nameKeys: The keys that can name an element, in order of preference.
+    ///   - omitted: The keys to leave out.
+    static func list(
+        _ elements: [JSONText],
+        key: String,
+        nameKeys: [String] = GenericText.nameKeys,
+        omitting omitted: Set<String> = [],
+        style: TextStyle
+    ) -> String {
+        let rows = elements.map { element -> (name: String, id: String, details: String) in
+            let nameKey = nameKeys.first { element[$0]?.scalarText?.isEmpty == false }
+            let name = nameKey.flatMap { element[$0]?.scalarText } ?? ""
+            var rest: [JSONText.Member] = []
+            if case .object(let members) = element {
+                rest = members.filter { $0.key != key && $0.key != nameKey && !omitted.contains($0.key) }
+            }
+            return (
+                TextStyle.singleLine(name), printableLine(element[key]?.scalarText ?? ""),
+                rest.compactMap(detail).joined(separator: "  ")
+            )
         }
+        guard let width = style.width else {
+            return rows.map { row in
+                [row.name, row.id, row.details].filter { !$0.isEmpty }.joined(separator: "  ")
+            }.joined(separator: "\n")
+        }
+        let idWidth = rows.map(\.id.count).max() ?? 0
+        let longestName = rows.map(\.name.count).max() ?? 0
+        let nameWidth = min(longestName, max(width - idWidth - 2, minimumWidth))
+        let detailWidth = width - idWidth - 2 - (nameWidth > 0 ? nameWidth + 2 : 0)
+        return rows.map { row in
+            var line = ""
+            if nameWidth > 0 {
+                let name = TextStyle.truncated(row.name, to: nameWidth)
+                line = style.bold(name) + String(repeating: " ", count: nameWidth - name.count + 2)
+            }
+            line += nameWidth > 0 ? row.id : style.bold(row.id)
+            guard !row.details.isEmpty, detailWidth >= minimumWidth else { return line }
+            return line + String(repeating: " ", count: idWidth - row.id.count + 2)
+                + TextStyle.truncated(row.details, to: detailWidth)
+        }.joined(separator: "\n")
+    }
+
+    /// Returns `text` as one printable line that keeps its spaces, because they can be part of a path.
+    static func printableLine(_ text: String) -> String {
+        TextStyle.printable(text).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+    }
+
+    /// Returns a member as `key: value`, with the number of elements for a list of things without names.
+    private static func detail(_ member: JSONText.Member) -> String? {
+        let hasNoName = { (element: JSONText) in
+            element.scalarText == nil && !GenericText.nameKeys.contains { element[$0]?.scalarText != nil }
+        }
+        if let elements = member.value.elements, elements.contains(where: hasNoName) {
+            return "\(TextStyle.singleLine(member.key)): \(elements.count)"
+        }
+        let text = GenericText.list([.object([.init(key: member.key, value: member.value)])], style: .plain)
+        guard !text.isEmpty else { return nil }
+        // The generic format shows a name without its key.
+        return GenericText.nameKeys.contains(member.key) && member.value.scalarText != nil
+            ? "\(TextStyle.singleLine(member.key)): \(text)" : text
     }
 }
