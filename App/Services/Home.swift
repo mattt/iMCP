@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Logging
 import MCP
 import Network
 import OSLog
@@ -60,7 +61,7 @@ actor HomeService: Service, HomeBackend {
     private static let outdatedHelperMessage =
         "iMCP Helper doesn't match this version of iMCP. Quit iMCP Helper, then rebuild it with Scripts/install-helper.sh."
 
-    private let log = Logger.service("home")
+    private let log = os.Logger.service("home")
     private let helperURL: URL?
     private let keyStore: any HomeHelperKeyStore
     /// A key that iMCP sent while pairing, kept until the helper acknowledges it or a connection uses it,
@@ -231,7 +232,11 @@ actor HomeService: Service, HomeBackend {
     /// Sends a call to the connected helper, and reconnects for a read whose connection was lost.
     private func send(_ tool: String, _ input: [String: Value]) async throws -> Value {
         guard let active = client else { throw HomeError("iMCP Helper is not connected.") }
-        do { return try await forward(active, tool, input) } catch let error as HomeError { throw error } catch {
+        do {
+            return try await forward(active, over: connection, tool, input)
+        } catch let error as HomeError {
+            throw error
+        } catch {
             if client === active {
                 authorized = false
                 client = nil
@@ -239,15 +244,17 @@ actor HomeService: Service, HomeBackend {
                 connection = nil
                 await active.disconnect()
             }
-            try await activate()
             // A lost response does not prove that a write failed. Never duplicate a write.
             guard isRead(tool) else {
+                // A failure to reconnect must not hide that the write may have completed.
+                try? await activate()
                 throw HomeError(
                     "The iMCP Helper connection was lost. The write may have completed. Inspect the home before retrying."
                 )
             }
+            try await activate()
             guard let client else { throw HomeError("iMCP Helper could not reconnect.") }
-            return try await forward(client, tool, input)
+            return try await forward(client, over: connection, tool, input)
         }
     }
 
@@ -258,8 +265,13 @@ actor HomeService: Service, HomeBackend {
 
     // MARK: - Connection
 
-    private func forward(_ client: MCP.Client, _ tool: String, _ input: [String: Value]) async throws -> Value {
-        let connection = self.connection
+    /// Calls `tool` through `client`, and throws when `connection`, which it uses, is lost during the call.
+    func forward(
+        _ client: MCP.Client,
+        over connection: NWConnection?,
+        _ tool: String,
+        _ input: [String: Value]
+    ) async throws -> Value {
         let monitor = Task {
             guard let connection else { return }
             while !Task.isCancelled {
@@ -490,12 +502,7 @@ actor HomeService: Service, HomeBackend {
         purpose: ConnectionPurpose = .serve
     ) async throws {
         let connection = NWConnection(to: endpoint, using: parameters)
-        let transport = NetworkTransport(
-            connection: connection,
-            heartbeatConfig: .init(enabled: false),
-            reconnectionConfig: .disabled,
-            bufferConfig: .unlimited
-        )
+        let transport = HomeHelperTransport(connection: connection)
         let client = MCP.Client(name: "iMCP", version: Bundle.main.shortVersionString ?? "unknown")
         let timeout = Task { () -> Bool in
             // NetworkTransport waits indefinitely in NWConnection.waiting.
@@ -544,7 +551,7 @@ actor HomeService: Service, HomeBackend {
             }
             switch purpose {
             case .serve:
-                _ = try await forward(client, "homes_list", [:])
+                _ = try await forward(client, over: connection, "homes_list", [:])
                 self.client = client
                 self.connection = connection
                 authorized = true
@@ -1388,5 +1395,49 @@ enum HomeConfirmation {
     /// A label for an argument, such as "Add Rooms" for `add_rooms`.
     private static func label(for key: String) -> String {
         key.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
+    }
+}
+
+/// Carries messages to and from the helper, and cancels the connection when the helper closes it.
+///
+/// An `NWConnection` stays `.ready` after its peer closes, and only a receive reports the close.
+/// `NetworkTransport` then ends its message stream,
+/// but `MCP.Client` leaves its pending calls waiting.
+/// The canceled state lets `HomeService` end those calls and connect again.
+actor HomeHelperTransport: Transport {
+    nonisolated let logger: Logging.Logger
+    private let connection: NWConnection
+    private let base: NetworkTransport
+
+    init(connection: NWConnection) {
+        self.connection = connection
+        base = NetworkTransport(
+            connection: connection,
+            heartbeatConfig: .init(enabled: false),
+            reconnectionConfig: .disabled,
+            bufferConfig: .unlimited
+        )
+        logger = base.logger
+    }
+
+    func connect() async throws { try await base.connect() }
+
+    func disconnect() async { await base.disconnect() }
+
+    func send(_ data: Data) async throws { try await base.send(data) }
+
+    func receive() -> AsyncThrowingStream<Data, Swift.Error> {
+        let (stream, continuation) = AsyncThrowingStream<Data, Swift.Error>.makeStream()
+        let task = Task { [base, connection] in
+            defer { connection.cancel() }
+            do {
+                for try await data in await base.receive() { continuation.yield(data) }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
     }
 }
