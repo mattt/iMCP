@@ -844,7 +844,8 @@ actor MCPConnectionManager {
         do {
             log.notice("Starting MCP server for connection: \(self.connectionID)")
             // Register handlers only after the user approves the connection.
-            // The handlers get the client from the approval, not from anything said before it.
+            // The handlers get the client from the approval,
+            // which uses the names in `initialize` only for a client that nothing else identifies.
             try await server.start(
                 transport: transport,
                 gate: approvalGate,
@@ -1420,7 +1421,11 @@ actor ServerNetworkManager {
             return ListTools.Result(tools: tools)
         }
 
-        await server.withApprovedMethodHandler(CallTool.self, gate: gate) { [weak self] params in
+        await server.withToolCallHandler(
+            gate: gate,
+            connectionID: connectionID,
+            client: client
+        ) { [weak self] params in
             guard let self = self else {
                 return CallTool.Result(
                     content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
@@ -1481,15 +1486,9 @@ actor ServerNetworkManager {
                             clientLabel: clientLabel,
                             clientName: clientName,
                             operation: {
-                                try await ToolCallContext.withCall(
-                                    connectionID: connectionID,
-                                    client: client,
-                                    operation: {
-                                        try await service.call(
-                                            tool: params.name,
-                                            with: params.arguments ?? [:]
-                                        )
-                                    }
+                                try await service.call(
+                                    tool: params.name,
+                                    with: params.arguments ?? [:]
                                 )
                             }
                         )
