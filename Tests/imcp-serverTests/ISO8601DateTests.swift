@@ -74,6 +74,25 @@ final class ISO8601DateTests: XCTestCase {
         }
     }
 
+    /// In some time zones, daylight saving time starts at midnight, so a day starts at 1:00.
+    func testADateIsTheFirstMomentOfItsDay() throws {
+        for (identifier, string, expected) in [
+            ("Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00Z"),
+            ("Africa/Cairo", "2026-04-23", "2026-04-22T22:00:00Z"),
+            ("America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z"),
+            ("America/Havana", "2026-03-08", "2026-03-08T05:00:00Z"),
+            ("Asia/Beirut", "2026-03-29", "2026-03-28T22:00:00Z"),
+            ("America/Los_Angeles", "2026-03-08", "2026-03-08T08:00:00Z"),
+        ] {
+            let timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+            let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string, timeZone: timeZone)
+            XCTAssertEqual(date?.formatted(.iso8601), expected, "\(string) in \(identifier)")
+        }
+        for string in ["2026-02-29", "2026-02-30", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00"] {
+            XCTAssertNil(parse(string), string)
+        }
+    }
+
     /// The date that a string gives, in UTC.
     private func parse(_ string: String) -> String? {
         ISO8601DateFormatter.lenientDate(fromISO8601String: string)?.formatted(.iso8601)
