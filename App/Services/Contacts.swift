@@ -28,10 +28,10 @@ private let contactKeys =
 private func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> {
     /// Describes a property whose value replaces a whole list of the contact.
     func list(_ values: String, _ value: String) -> String {
-        let description = "\(values) as an object with one \(value) for each label"
+        let description = "\(values) as an object with one \(value) for each label."
         guard isUpdate else { return description }
         return description
-            + ". Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged."
+            + " Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged."
     }
 
     return [
@@ -57,7 +57,8 @@ private func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSON
             additionalProperties: true
         ),
         "postalAddresses": .object(
-            description: list("Postal addresses", "address"),
+            description: list("Postal addresses", "address")
+                + " An address can also have the field names of a contact card, such as streetAddress and addressLocality.",
             properties: [
                 "work": .object(
                     properties: [

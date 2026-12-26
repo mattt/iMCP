@@ -55,6 +55,57 @@ final class ContactsTests: XCTestCase {
         }
     }
 
+    func testACardsAddressCanBeSentBackUnchanged() throws {
+        let contact = CNMutableContact()
+        contact.givenName = "Avery"
+        let address = CNMutablePostalAddress()
+        address.street = "1 Main St"
+        address.city = "Portland"
+        address.state = "OR"
+        address.postalCode = "97201"
+        address.country = "United States"
+        contact.postalAddresses = [CNLabeledValue(label: CNLabelHome, value: address)]
+
+        let card = try JSONDecoder().decode(
+            Value.self,
+            from: JSONSerialization.data(withJSONObject: json(ContactCard(contact)))
+        )
+        let sent = try XCTUnwrap(card.objectValue?["address"]?.arrayValue?.first)
+        XCTAssertEqual(sent.objectValue?["addressLocality"], "Portland")
+        try contact.populate(from: ["postalAddresses": ["home": sent]])
+
+        XCTAssertEqual(contact.postalAddresses.map(\.label), [CNLabelHome])
+        XCTAssertEqual(contact.postalAddresses.first?.value, address)
+    }
+
+    func testAnAddressFieldThatWouldBeLostIsAnError() throws {
+        let cases: [(address: Value, message: String)] = [
+            (["street": "2 Main St", "zip": "97201"], "unknown field \"zip\""),
+            (["zip": "97201"], "unknown field \"zip\""),
+            ([:], "at least one of"),
+            (["street": .null], "at least one of"),
+            (["street": "2 Main St", "streetAddress": "3 Main St"], "different values"),
+        ]
+        for (address, expected) in cases {
+            let contact = contactWithLists()
+            XCTAssertThrowsError(try contact.populate(from: ["postalAddresses": ["home": address]]), expected) {
+                let message = $0.localizedDescription
+                XCTAssertTrue(message.contains(expected), message)
+                if expected != "different values" {
+                    XCTAssertTrue(message.contains("street, city, state, postalCode, and country"), message)
+                }
+            }
+            XCTAssertEqual(contact.postalAddresses.map(\.value.street), ["1 Main St"])
+        }
+    }
+
+    func testANullAddressFieldCountsAsAbsent() throws {
+        let contact = contactWithLists()
+        try contact.populate(from: ["postalAddresses": ["work": ["street": "2 Main St", "city": .null]]])
+        XCTAssertEqual(contact.postalAddresses.map(\.value.street), ["2 Main St"])
+        XCTAssertEqual(contact.postalAddresses.map(\.value.city), [""])
+    }
+
     func testAListReplacesOnlyItsOwnValues() throws {
         let contact = contactWithLists()
         try contact.populate(from: ["phoneNumbers": ["mobile": "3"], "emailAddresses": .null])
