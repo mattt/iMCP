@@ -1,3 +1,4 @@
+import ArgumentParser
 import Darwin
 import Foundation
 import MCP
@@ -246,6 +247,12 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertEqual(outcome.errors, "imcp: No location found for address\n")
     }
 
+    func testRemindersToolThatIsOffGetsAReason() throws {
+        let off = RemindersInputError(code: "tool_disabled", message: "Off")
+        XCTAssertEqual(try CallTool.Result(toolError: off).refusal, .toolDisabled)
+        XCTAssertNil(try CallTool.Result(toolError: RemindersInputError(code: "invalid_due", message: "x")).refusal)
+    }
+
     func testRefusalsMapToTheirExitCodes() async throws {
         // The tool's name says which refusal the app gives.
         app = try StubApp { parameters in
@@ -280,6 +287,95 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertNil(try CallTool.Result(toolError: POSIXError(.EIO)).refusal)
     }
 
+    func testInputThatCannotBeReadIsAFailureWithAMessage() async {
+        let outcome = await CommandRunner().run("api", "t", "--input", "/nonexistent/input.json")
+        XCTAssertEqual(outcome.exitCode, 1)
+        XCTAssertTrue(outcome.errors.hasPrefix("imcp: Couldn't read /nonexistent/input.json"), outcome.errors)
+    }
+
+    /// A command whose input fails while it builds its call, as a service command with `--input` can.
+    private struct Unreadable: ToolCommand {
+        static let uses = [ToolUse("t")]
+        @OptionGroup var output: OutputOptions
+        func call() throws -> ToolCall { throw CommandFailure(code: .cancelled, message: "No input") }
+    }
+
+    func testFailureWhileBuildingACallKeepsItsCode() {
+        XCTAssertThrowsError(try Unreadable.parse([]).run()) {
+            XCTAssertEqual($0 as? ExitCode, ExitCode(2))
+        }
+    }
+
+    func testSoundThatDoesNotPlayIsAFailure() async throws {
+        app = try StubApp { _ in Self.text("false") }
+        let outcome = await CommandRunner(app: app, credential: try app.trustedCredential()).run("utilities", "beep")
+        XCTAssertEqual(outcome.exitCode, 1)
+        XCTAssertEqual(outcome.text, "")
+    }
+
+    func testNumbersThatJSONCannotHoldAreUsageErrors() async {
+        for value in ["nan", "inf"] {
+            let outcome = await CommandRunner().run("weather", "current", "--latitude", value, "--longitude", "0")
+            XCTAssertEqual(outcome.exitCode, 64, outcome.errors)
+        }
+    }
+
+    func testLargeFileInAnArgumentFitsTheMessageLimit() async throws {
+        app = try StubApp { _ in Self.text("true") }
+        // Base64 of these bytes is all slashes: 9.3 MB, or 18.7 MB if each one is escaped.
+        let base64 = Data(repeating: 0xFF, count: 7_000_000).base64EncodedString()
+        var runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        runner.input = Data("{\"data\":\"\(base64)\"}".utf8)
+        let outcome = await runner.run("api", "t", "--input", "-")
+        XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+        XCTAssertEqual(app.calls.first?.arguments?["data"]?.stringValue?.count, base64.count)
+    }
+
+    func testTextResultGoesToTheOutputPath() async throws {
+        app = try StubApp { _ in Self.text("[1]") }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("target.json")
+        let link = folder.appendingPathComponent("link.json")
+        try Data("old".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let outcome = await runner.run("api", "t", "-o", link.path)
+        XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+        XCTAssertEqual(outcome.text, "")
+        XCTAssertEqual(try Data(contentsOf: target), Data("[1]\n".utf8))
+        XCTAssertNoThrow(try FileManager.default.destinationOfSymbolicLink(atPath: link.path))
+
+        let device = await runner.run("api", "t", "-o", "/dev/null")
+        XCTAssertEqual(device.exitCode, 0, device.errors)
+        let calls = app.calls.count
+        for path in [folder.path, folder.path + "/missing/a.json"] {
+            let refused = await runner.run("api", "t", "-o", path)
+            XCTAssertEqual(refused.exitCode, 1)
+        }
+        XCTAssertEqual(app.calls.count, calls, "The tool must not run when its result has nowhere to go")
+    }
+
+    func testReferencedFileIsCopiedBeforeTheSessionCloses() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString)/Library/Caches/Photos/x")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("a.jpg")
+        try Data("image".utf8).write(to: source)
+        let copy = folder.appendingPathComponent("copy.jpg")
+        let json = #"{"@type":"ImageObject","contentUrl":"\#(source.absoluteString)"}"#
+        app = try StubApp { _ in Self.text(json) }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+
+        let kept = await runner.run("api", "photo_image_fetch", "-o", copy.path)
+        XCTAssertEqual(kept.exitCode, 0, kept.errors)
+        XCTAssertEqual(try Data(contentsOf: copy), Data("image".utf8))
+        let lost = await runner.run("api", "photo_image_fetch")
+        XCTAssertEqual(lost.exitCode, 1)
+        XCTAssertTrue(lost.errors.contains("Use -o"), lost.errors)
+    }
     func testAPICallsAnyToolWithFieldsAndInput() async throws {
         app = try StubApp { _ in Self.text("[1]") }
         var runner = CommandRunner(app: app, credential: try app.trustedCredential())

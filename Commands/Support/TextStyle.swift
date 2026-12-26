@@ -52,7 +52,9 @@ enum GenericText {
     /// Returns `result` as lines of text, without a final newline.
     static func format(_ result: JSONText, style: TextStyle = .plain) -> String {
         if let elements = listElements(of: result) {
-            return list(elements, style: style)
+            return [list(elements, style: style), documentText(of: result, style: style)]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
         }
         if case .object(let members) = result {
             return lines(for: members, style: style, indentation: "").joined(separator: "\n")
@@ -63,6 +65,16 @@ enum GenericText {
     /// The elements of a list result: an array, or the `@graph` of a JSON-LD document.
     static func listElements(of result: JSONText) -> [JSONText]? {
         result.elements ?? result["@graph"]?.elements
+    }
+
+    /// Returns what a JSON-LD document says about its whole list, as `key: value` lines:
+    /// for example, that the list was cut, or the attribution of its data.
+    ///
+    /// A command with a list format of its own prints this after the list.
+    static func documentText(of result: JSONText, style: TextStyle) -> String {
+        guard case .object(let members) = result, result["@graph"] != nil else { return "" }
+        return lines(for: members.filter { $0.key != "@graph" }, style: style, indentation: "")
+            .joined(separator: "\n")
     }
 
     /// Returns one line for each element.

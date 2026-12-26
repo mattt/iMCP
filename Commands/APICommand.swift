@@ -68,10 +68,15 @@ struct APICommand: ParsableCommand {
     func run() throws {
         try reportingFailures { environment in
             let call = try call()
-            let result = try ToolSession(environment: environment).call(call)
-            try result.throwIfError()
-            if try file.write(result, environment: environment) { return }
-            try environment.printResult(result, asJSON: true) { value, _ in value.prettyPrinted() }
+            try file.checkPath()
+            let session = try ToolSession(environment: environment)
+            // The app deletes the files that a result refers to when the session closes.
+            try withExtendedLifetime(session) {
+                let result = try session.call(call)
+                try result.throwIfError()
+                if try file.write(result, environment: environment) { return }
+                try environment.printResult(result, asJSON: true) { value, _ in value.prettyPrinted() }
+            }
         }
     }
 }

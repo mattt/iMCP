@@ -75,6 +75,14 @@ final class OutputTests: XCTestCase {
         )
     }
 
+    func testListTextEndsWithTheDocumentsOtherMembers() throws {
+        let value = try JSONText(
+            parsing: #"{"@context":"x","@graph":[{"name":"A"}],"@type":"T","attribution":"Weather","truncated":true}"#
+        )
+        XCTAssertEqual(GenericText.format(value), "A\n\nattribution: Weather\ntruncated: true")
+        XCTAssertEqual(GenericText.format(try JSONText(parsing: #"{"@graph":[],"truncated":true}"#)), "truncated: true")
+    }
+
     func testTerminalTextIsAlignedAndCut() throws {
         let value = try JSONText(parsing: #"[{"name":"A","id":"0123456789"},{"name":"Long","id":"2"}]"#)
         XCTAssertEqual(

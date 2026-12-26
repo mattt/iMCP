@@ -186,9 +186,13 @@ final class LineFramer: @unchecked Sendable {
 
     /// Adds `data` and returns the complete, nonblank messages it finishes.
     func append(_ data: Data) throws -> [Data] {
+        // What was pending has no newline, so only the new bytes are searched.
+        // Searching all of a long message again for each chunk takes quadratic time.
+        var searched = pending.count
         pending.append(data)
         var messages: [Data] = []
-        while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
+        while let newline = pending[(pending.startIndex + searched)...].firstIndex(of: UInt8(ascii: "\n")) {
+            searched = 0
             let message = Data(pending[..<newline])
             pending.removeSubrange(...newline)
             guard message.count <= maximumLength else { throw MessageTooLong() }
