@@ -39,7 +39,7 @@ final class ColumnTextTests: XCTestCase {
     /// Checks that the names in each command's ``ToolUse`` are flags or arguments that its help shows.
     func testToolUsesNameFlagsAndArguments() {
         let services = [
-            "mail", "messages",
+            "mail", "messages", "music",
         ]
         for service in services {
             let entries = CommandTable.entries().filter { $0.path.first == service }
@@ -48,9 +48,9 @@ final class ColumnTextTests: XCTestCase {
                 let help = Root.helpMessage(for: entry.command, columns: 1000)
                 for use in entry.command.uses {
                     for name in use.properties.keys {
-                        let isNamed = [" --\(name) ", " --\(name)\n", "/--\(name) ", "<\(name)>"].contains(
-                            where: help.contains
-                        )
+                        let isNamed =
+                            help.contains("<\(name)>")
+                            || help.range(of: "[ /]--\(name)[ /\n]", options: .regularExpression) != nil
                         XCTAssertTrue(isNamed, "\(entry.path) has no \(name):\n\(help)")
                     }
                 }
