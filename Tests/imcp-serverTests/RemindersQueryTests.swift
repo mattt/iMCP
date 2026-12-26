@@ -97,6 +97,20 @@ final class RemindersQueryTests: XCTestCase {
         }
     }
 
+    /// The strings are ISO 8601 dates, whatever calendar the Mac uses.
+    func testDatesAreGregorianOnAMacWithAnotherCalendar() throws {
+        for identifier in [Calendar.Identifier.buddhist, .japanese, .gregorian] {
+            var other = Calendar(identifier: identifier)
+            other.timeZone = calendar.timeZone
+            for (text, hour) in [("2026-05-27 09:30", 9), ("2026-05-27", 0)] {
+                let completed = try RemindersQuery.parseCompletionDate(text, calendar: other)
+                let parts = calendar.dateComponents([.year, .month, .day, .hour], from: completed)
+                XCTAssertEqual(parts, DateComponents(year: 2026, month: 5, day: 27, hour: hour), "\(identifier)")
+                XCTAssertEqual(try RemindersQuery.parseAlarm(text, calendar: other), .absolute(completed))
+            }
+        }
+    }
+
     // MARK: - Priority
 
     func testPriorityNamesAndNumbers() {
