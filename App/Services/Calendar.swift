@@ -271,7 +271,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight.",
+                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day.",
                         format: .dateTime
                     ),
                     "calendar": .string(
@@ -741,7 +741,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight.",
+                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day.",
                         format: .dateTime
                     ),
                     "occurrence": .string(
@@ -1048,6 +1048,7 @@ final class CalendarService: Service {
             }
 
             var newEndDate: Date? = nil
+            var newEndIsDateOnly = false
             switch arguments["end"] {
             case nil: break
             case .string(let endDateString):
@@ -1065,6 +1066,7 @@ final class CalendarService: Service {
                         ]
                     )
                 }
+                newEndIsDateOnly = parsedEnd.isDateOnly
                 newEndDate = Calendar.current.normalizedStartDate(
                     from: parsedEnd.date,
                     isDateOnly: parsedEnd.isDateOnly
@@ -1237,7 +1239,13 @@ final class CalendarService: Service {
             if case .bool(let isAllDay) = arguments["isAllDay"] {
                 newIsAllDay = isAllDay
             }
-            Self.setDates(of: event, start: newStartDate, end: newEndDate, isAllDay: newIsAllDay)
+            Self.setDates(
+                of: event,
+                start: newStartDate,
+                end: newEndDate,
+                endIsDateOnly: newEndIsDateOnly,
+                isAllDay: newIsAllDay
+            )
 
             if let newAlarms {
                 event.alarms = newAlarms
@@ -1257,43 +1265,52 @@ final class CalendarService: Service {
     }
 
     /// Changes when an event happens. A `nil` argument leaves that part of the event as it is.
+    ///
+    /// The last day of an all-day event is the day of a date-only end,
+    /// or the last day that the event reaches into:
+    /// an event that ends at midnight doesn't cover the day that starts then.
     static func setDates(
         of event: EKEvent,
         start: Date?,
         end: Date?,
+        endIsDateOnly: Bool = false,
         isAllDay: Bool?,
         calendar: Calendar = .current
     ) {
-        // EventKit cuts the dates of an all-day event to whole days when they're set.
-        if isAllDay == false {
-            event.isAllDay = false
-        }
-        if let start {
-            event.startDate = start
-        }
-        if let end {
-            event.endDate = end
+        guard isAllDay ?? event.isAllDay else {
+            // EventKit cuts the dates of an all-day event to whole days when they're set.
+            if isAllDay == false {
+                event.isAllDay = false
+            }
+            if let start {
+                event.startDate = start
+            }
+            if let end {
+                event.endDate = end
+            }
+            return
         }
 
-        // Whole-day boundaries follow the event's effective all-day
-        // state — a supplied isAllDay, else the unchanged one — so an
-        // already-all-day event that moves one bound without resending
-        // isAllDay still snaps instead of gaining a local-midnight end.
-        // Mirrors events_create.
-        if isAllDay ?? event.isAllDay {
-            var startComponents = calendar.dateComponents([.year, .month, .day], from: event.startDate)
-            startComponents.hour = 0
-            startComponents.minute = 0
-            startComponents.second = 0
-
-            var endComponents = calendar.dateComponents([.year, .month, .day], from: event.endDate)
-            endComponents.hour = 23
-            endComponents.minute = 59
-            endComponents.second = 59
-
-            event.startDate = calendar.date(from: startComponents)!
-            event.endDate = calendar.date(from: endComponents)!
+        // An already-all-day event that moves one bound without resending
+        // isAllDay still snaps to whole days, as in events_create.
+        let first: Date = start ?? event.startDate
+        var last: Date = end ?? event.endDate
+        if !endIsDateOnly, last > first, last == calendar.startOfDay(for: last) {
+            last = calendar.date(byAdding: .day, value: -1, to: last)!
         }
+
+        var startComponents = calendar.dateComponents([.year, .month, .day], from: first)
+        startComponents.hour = 0
+        startComponents.minute = 0
+        startComponents.second = 0
+
+        var endComponents = calendar.dateComponents([.year, .month, .day], from: last)
+        endComponents.hour = 23
+        endComponents.minute = 59
+        endComponents.second = 59
+
+        event.startDate = calendar.date(from: startComponents)!
+        event.endDate = calendar.date(from: endComponents)!
         if isAllDay == true {
             event.isAllDay = true
         }

@@ -517,9 +517,28 @@ final class CalendarEventDateTests: XCTestCase {
         XCTAssertEqual(event.endDate, date(28, 23, 59, 59))
     }
 
+    /// An event that ends at midnight doesn't reach into the day that starts then.
+    func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
+        let evening = event(from: date(27, 20), to: date(28, 0))
+        CalendarService.setDates(of: evening, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(evening.startDate, date(27, 0))
+        XCTAssertEqual(evening.endDate, date(27, 23, 59, 59))
+
+        let moved = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: moved, start: nil, end: date(29, 0), isAllDay: nil)
+        XCTAssertEqual(moved.startDate, date(27, 0))
+        XCTAssertEqual(moved.endDate, date(28, 23, 59, 59))
+
+        // An event without a length still has its day.
+        let moment = event(from: date(27, 0), to: date(27, 0))
+        CalendarService.setDates(of: moment, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(moment.startDate, date(27, 0))
+        XCTAssertEqual(moment.endDate, date(27, 23, 59, 59))
+    }
+
     func testAnAllDayEventStaysOnWholeDaysWhenOneEndMoves() {
         let event = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
-        CalendarService.setDates(of: event, start: nil, end: date(29, 0), isAllDay: nil)
+        CalendarService.setDates(of: event, start: nil, end: date(29, 0), endIsDateOnly: true, isAllDay: nil)
         XCTAssertTrue(event.isAllDay)
         XCTAssertEqual(event.startDate, date(27, 0))
         XCTAssertEqual(event.endDate, date(29, 23, 59, 59))
