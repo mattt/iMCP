@@ -22,6 +22,11 @@ struct KeychainCredentialStore: CredentialStore {
         }
     }
 
+    /// The Keychain calls that change the item, so that a test can check their order without a Keychain.
+    var add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    var remove: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    var copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { SecItemCopyMatching($0, $1) }
+
     /// The item's service name.
     static let service = "\(LocalSocket.appBundleIdentifier).command-line"
     /// The item's account name.
@@ -40,26 +45,40 @@ struct KeychainCredentialStore: CredentialStore {
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = copy(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw Failure(status: status) }
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Saves the credential in a new item.
+    ///
+    /// Another program can make an item with these names first, with an access list that lets it read the item.
+    /// An update keeps that list, so this deletes the item and never updates it.
+    /// The Keychain gives a new item the default access list, which names only `imcp`.
+    /// If another program adds an item in between, adding fails with `errSecDuplicateItem`.
     func save(_ credential: String) throws {
-        let data = Data(credential.utf8)
-        var status = SecItemUpdate(Self.query as CFDictionary, [kSecValueData: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = Self.query
-            item[kSecValueData] = data
-            item[kSecAttrLabel] = "iMCP Command Line"
-            status = SecItemAdd(item as CFDictionary, nil)
+        let earlier = try? load()
+        try delete()
+        do {
+            try addItem(credential)
+        } catch {
+            // The app keeps the earlier login when this one isn't saved.
+            if let earlier { try? addItem(earlier) }
+            throw error
         }
+    }
+
+    private func addItem(_ credential: String) throws {
+        var item = Self.query
+        item[kSecValueData] = Data(credential.utf8)
+        item[kSecAttrLabel] = "iMCP Command Line"
+        let status = add(item as CFDictionary)
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
     func delete() throws {
-        let status = SecItemDelete(Self.query as CFDictionary)
+        let status = remove(Self.query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }
 }

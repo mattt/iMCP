@@ -598,9 +598,24 @@ final class ServerController: ObservableObject {
         case .coalesced:
             break
         case .rejected:
-            log.notice("Refused a login: too many requests are waiting for approval")
-            finish(.expired)
+            log.notice("Refused a login: one was denied moments ago, or too many requests are waiting")
+            finish(.busy)
         }
+    }
+
+    /// Removes the earlier logins after `imcp` saved the credential of a new one.
+    private func completeCommandLineLogin(credential: String) -> LocalSocketReply {
+        guard let result = credentials.completeLogin(credential: credential, sessions: &credentialSessions) else {
+            return LocalSocketReply(error: LocalSocketReply.failed)
+        }
+        objectWillChange.send()
+        closeConnections(result.removal.connections)
+        if let error = result.removal.error {
+            log.error("Failed to remove an earlier login: \(String(describing: error), privacy: .public)")
+            // The new login works, but the earlier one can too.
+            return LocalSocketReply(error: LocalSocketReply.failed, revoked: false, saved: true)
+        }
+        return LocalSocketReply(revoked: result.removedEarlier, saved: true)
     }
 
     /// Removes the record for the credential that a logout presented.
@@ -689,6 +704,10 @@ final class ServerController: ObservableObject {
                             }
                         }
                     }
+                },
+                completeLogin: { [weak self] credential in
+                    await self?.completeCommandLineLogin(credential: credential)
+                        ?? LocalSocketReply(error: LocalSocketReply.failed)
                 },
                 logout: { [weak self] credential in
                     await self?.logoutCommandLineClient(credential: credential)
@@ -802,9 +821,8 @@ final class ServerController: ObservableObject {
             credentialSessions.approve(connectionID, recordID: record.id)
             recordTrustedClientUse(id: record.id)
             approve(record.admission)
-            // The person hears about any client that connects without a dialog,
-            // except the command line, which connects once for each command.
-            if record.isCommandLine != true {
+            // `record` has the time of the use before this one.
+            if record.isCommandLine != true || CommandLineClient.notifies(for: record) {
                 sendClientConnectionNotification(clientName: record.displayName)
             }
             return
@@ -1161,6 +1179,12 @@ actor ServerNetworkManager {
     typealias LoginHandler = @Sendable (UUID, @escaping @Sendable () -> Bool) async -> CommandLineClient.LoginOutcome
     private var loginHandler: LoginHandler?
 
+    /// Removes earlier logins after `imcp` saved the credential of a new one.
+    typealias CompleteLoginHandler = @Sendable (String) async -> LocalSocketReply
+    private var completeLoginHandler: CompleteLoginHandler?
+    /// The connection whose login is open. There is one at a time.
+    private var loginConnection: UUID?
+
     /// Removes the record for the credential that a logout presented.
     typealias LogoutHandler = @Sendable (String?) async -> LocalSocketReply
     private var logoutHandler: LogoutHandler?
@@ -1191,8 +1215,13 @@ actor ServerNetworkManager {
         self.connectionUsedHandler = handler
     }
 
-    func setCommandLineClientHandlers(login: @escaping LoginHandler, logout: @escaping LogoutHandler) {
+    func setCommandLineClientHandlers(
+        login: @escaping LoginHandler,
+        completeLogin: @escaping CompleteLoginHandler,
+        logout: @escaping LogoutHandler
+    ) {
         loginHandler = login
+        completeLoginHandler = completeLogin
         logoutHandler = logout
     }
 
@@ -1371,7 +1400,7 @@ actor ServerNetworkManager {
         case .session(let sessionPrompts):
             prompts = sessionPrompts
         case .login:
-            await login(connectionID, descriptor: descriptor, replacing: hello.credential)
+            await login(connectionID, descriptor: descriptor)
             return
         case .logout:
             let reply = await logoutHandler?(hello.credential) ?? LocalSocketReply(error: LocalSocketReply.failed)
@@ -1429,16 +1458,40 @@ actor ServerNetworkManager {
 
     /// Runs a login on a connection and closes it.
     ///
-    /// - Parameter previous: The credential that the login presented,
-    ///   whose record is removed when `imcp` has the new credential.
-    private func login(_ connectionID: UUID, descriptor: Int32, replacing previous: String?) async {
-        // iMCP can be turned off while the hello is read.
-        guard isEnabledState, let loginHandler else {
-            log.notice("Denied the login on connection \(connectionID): iMCP is disabled")
+    /// The new credential counts only when `imcp` says that it saved it.
+    /// Until then the earlier login stays, and after a failure the new record is removed.
+    private func login(_ connectionID: UUID, descriptor: Int32) async {
+        let outcome = await loginOutcome(connectionID, descriptor: descriptor)
+        guard case .approved(let credential) = outcome else {
+            log.notice("Login on connection \(connectionID) ended: \(outcome.reply.error ?? "", privacy: .public)")
             unapprovedConnections.remove(connectionID)
-            _ = await Self.finish(descriptor, with: CommandLineClient.LoginOutcome.denied.reply)
+            _ = await Self.finish(descriptor, with: outcome.reply)
             return
         }
+
+        let isSaved = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: CommandLineClient.deliver(credential, to: descriptor))
+            }
+        }
+        loginConnection = nil
+        unapprovedConnections.remove(connectionID)
+        log.notice("Login on connection \(connectionID) approved, saved: \(isSaved)")
+        guard isSaved else {
+            _ = await logoutHandler?(credential)
+            close(descriptor)
+            return
+        }
+        let reply = await completeLoginHandler?(credential) ?? LocalSocketReply(error: LocalSocketReply.failed)
+        _ = await Self.finish(descriptor, with: reply)
+    }
+
+    /// Asks the person about a login. After an approval, ``loginConnection`` stays set.
+    private func loginOutcome(_ connectionID: UUID, descriptor: Int32) async -> CommandLineClient.LoginOutcome {
+        // iMCP can be turned off while the hello is read.
+        guard isEnabledState, let loginHandler else { return .disabled }
+        guard loginConnection == nil else { return .busy }
+        loginConnection = connectionID
 
         // Close the dialog if `imcp` quits, or if the server stops.
         awaitingApproval.insert(connectionID)
@@ -1446,20 +1499,20 @@ actor ServerNetworkManager {
         let monitor = SocketPeerMonitor(descriptor: descriptor) {
             Task { await closedHandler?(connectionID) }
         }
-        let outcome = await loginHandler(connectionID) { LocalSocket.isPeerWaiting(on: descriptor) }
+        var outcome = await loginHandler(connectionID) { LocalSocket.isPeerWaiting(on: descriptor) }
         await monitor.stop()
         awaitingApproval.remove(connectionID)
-        unapprovedConnections.remove(connectionID)
 
-        let isDelivered = await Self.finish(descriptor, with: outcome.reply)
-        log.notice(
-            "Login on connection \(connectionID) ended: \(outcome.reply.error ?? "approved", privacy: .public), delivered: \(isDelivered)"
-        )
-        guard case .approved(let credential) = outcome else { return }
-        // Nobody holds an undelivered credential. After a delivered one, the earlier login is no longer needed.
-        if let unused = isDelivered ? previous : credential {
-            _ = await logoutHandler?(unused)
+        // The person can turn iMCP off while the dialog is open.
+        if !isEnabledState || !isRunningState {
+            if case .approved(let credential) = outcome {
+                _ = await logoutHandler?(credential)
+            }
+            outcome = .disabled
         }
+        if case .approved = outcome { return outcome }
+        loginConnection = nil
+        return outcome
     }
 
     /// Writes `reply` to a connection that asked for a login or a logout, and closes it.
@@ -1729,6 +1782,11 @@ actor ServerNetworkManager {
 
         isEnabledState = enabled
         log.info("iMCP enabled state changed to: \(enabled)")
+
+        // Close the dialog of an open login, which can't be allowed now.
+        if !enabled, let loginConnection {
+            await connectionClosedHandler?(loginConnection)
+        }
 
         // Notify all connected clients that the tool list has changed.
         for (_, connectionManager) in connections {

@@ -733,8 +733,10 @@ final class ClientCredentialStore {
         /// a client could change its name to evade a cooldown,
         /// or claim another client's name to lock that client out.
         /// The limits on open and waiting requests bound such clients instead.
+        ///
+        /// A login has a key of its own: iMCP sets its name, so no other client can use the key.
         var cooldownKey: String? {
-            clientKey
+            isLogin ? "command-line-login" : clientKey
         }
 
         // MARK: Dialog text
@@ -786,7 +788,7 @@ final class ClientCredentialStore {
         var identityNote: String? {
             guard verifiedClient == nil else { return nil }
             if isLogin {
-                return "Commands that you or a script run with imcp connect without asking again."
+                return "It lets imcp use iMCP without asking again."
             }
             if let record {
                 return "It has the credential that iMCP created for “\(record.name)”."
@@ -804,6 +806,7 @@ final class ClientCredentialStore {
         /// An unsandboxed process can also hand an app's connection to another process,
         /// so trusting an app's signature trusts such processes too.
         var sharedAccessNote: String? {
+            if isLogin { return "Other apps and scripts that run imcp get the same access." }
             guard let verifiedClient else { return nil }
             guard verifiedClient.isApplication else {
                 return "Other apps that run it get the same access."

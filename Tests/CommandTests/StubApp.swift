@@ -89,6 +89,10 @@ final class StubApp: @unchecked Sendable {
     @MainActor
     func trusts(_ credential: String?) -> Bool { store.recordWithoutPrompt(credential: credential) != nil }
 
+    /// How many clients the app trusts.
+    @MainActor
+    var trustedCount: Int { store.trustedRecords.count }
+
     private func serve(_ descriptor: Int32) {
         guard let line = try? LocalSocket.readLine(from: descriptor, maximumLength: 1024, timeout: .seconds(5)),
             let hello = try? LocalSocketHello.decode(line)
@@ -102,9 +106,18 @@ final class StubApp: @unchecked Sendable {
                 if case .approved = outcome {
                     outcome = (try? store.login()).map { .approved(credential: $0.credential) } ?? .failed
                 }
-                _ = outcome.reply.write(to: descriptor)
+                guard case .approved(let credential) = outcome else {
+                    _ = outcome.reply.write(to: descriptor)
+                    close(descriptor)
+                    return
+                }
+                let isSaved = await Task.detached { CommandLineClient.deliver(credential, to: descriptor) }.value
+                if isSaved, let result = store.completeLogin(credential: credential, sessions: &sessions) {
+                    _ = LocalSocketReply(revoked: result.removedEarlier, saved: true).write(to: descriptor)
+                } else {
+                    _ = store.logout(credential: credential, sessions: &sessions)
+                }
                 close(descriptor)
-                if case .approved = outcome { _ = store.logout(credential: hello.credential, sessions: &sessions) }
             case .logout:
                 let removal = store.logout(credential: hello.credential, sessions: &sessions)
                 _ = CommandLineClient.logoutReply(revoked: removal != nil, error: nil).write(to: descriptor)

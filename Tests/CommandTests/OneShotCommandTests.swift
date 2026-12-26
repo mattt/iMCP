@@ -140,10 +140,11 @@ final class OneShotCommandTests: XCTestCase {
         let status = await runner.run("auth", "status", "--json")
         XCTAssertEqual(status.text, #"{"approved":true,"credentialSource":"keychain"}"# + "\n")
 
-        // A second login presents the first credential, so that the app removes its record.
+        // The app removes the first login after the second one is saved.
         _ = await runner.run("auth", "login")
-        XCTAssertEqual(app.hellos.last, LocalSocketHello(credential: credential, login: true))
         XCTAssertNotEqual(runner.credentials.credential, credential)
+        XCTAssertFalse(app.trusts(credential))
+        XCTAssertTrue(app.trusts(runner.credentials.credential))
 
         let second = runner.credentials.credential
         let logout = await runner.run("auth", "logout")
@@ -170,13 +171,50 @@ final class OneShotCommandTests: XCTestCase {
     func testLoginThatTheKeychainRefusesLeavesNoTrustedClient() async throws {
         app = try StubApp()
         app.loginOutcome = .approved(credential: "")
-        let runner = CommandRunner(app: app)
+        let earlier = try app.trustedCredential()
+        let runner = CommandRunner(app: app, credential: earlier)
         runner.credentials.failsToSave = true
         let outcome = await runner.run("auth", "login")
         XCTAssertEqual(outcome.exitCode, 1)
-        let logout = try XCTUnwrap(app.hellos.last)
-        XCTAssertEqual(logout.purpose, .logout)
-        XCTAssertFalse(app.trusts(logout.credential))
+        // The app hears of the failure when the connection closes. The earlier login still works.
+        for _ in 0 ..< 200 where app.trustedCount != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(app.trustedCount, 1)
+        XCTAssertTrue(app.trusts(earlier))
+        XCTAssertEqual(runner.credentials.credential, earlier)
+    }
+
+    func testRefusedLogins() async throws {
+        app = try StubApp()
+        let runner = CommandRunner(app: app)
+        app.loginOutcome = .busy
+        let busy = await runner.run("auth", "login")
+        XCTAssertEqual(busy.exitCode, 1)
+        app.loginOutcome = .disabled
+        let disabled = await runner.run("auth", "login")
+        XCTAssertEqual(disabled.exitCode, 3)
+    }
+
+    func testSavingReplacesTheKeychainItemAndNeverUpdatesIt() throws {
+        var steps: [String] = []
+        var store = KeychainCredentialStore()
+        store.copy = { _, _ in errSecItemNotFound }
+        store.remove = { _ in
+            steps.append("delete"); return errSecSuccess
+        }
+        store.add = { item in
+            steps.append("add")
+            XCTAssertNil((item as NSDictionary)[kSecAttrAccess])
+            return errSecSuccess
+        }
+        try store.save("imcp_x")
+        XCTAssertEqual(steps, ["delete", "add"])
+
+        store.remove = { _ in errSecAuthFailed }
+        XCTAssertThrowsError(try store.save("imcp_x"))
+        XCTAssertEqual(steps, ["delete", "add"], "Another program's item is never written to")
+        store.remove = { _ in errSecSuccess }
+        store.add = { _ in errSecDuplicateItem }
+        XCTAssertThrowsError(try store.save("imcp_x"))
     }
 
     func testLogoutKeepsTheCredentialWhenTheAppIsNotRunning() async {

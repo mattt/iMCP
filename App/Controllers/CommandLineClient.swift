@@ -19,6 +19,10 @@ enum CommandLineClient {
         case expired
         /// iMCP couldn't store the record.
         case failed
+        /// Another login is open, or the person denied one moments ago.
+        case busy
+        /// iMCP is turned off.
+        case disabled
 
         /// The line that iMCP writes to `imcp`.
         var reply: LocalSocketReply {
@@ -27,8 +31,40 @@ enum CommandLineClient {
             case .denied: LocalSocketReply(error: LocalSocketReply.denied)
             case .expired: LocalSocketReply(error: LocalSocketReply.expired)
             case .failed: LocalSocketReply(error: LocalSocketReply.failed)
+            case .busy: LocalSocketReply(error: LocalSocketReply.busy)
+            case .disabled: LocalSocketReply(error: LocalSocketReply.disabled)
             }
         }
+    }
+
+    /// How long iMCP waits for `imcp` to say that it saved a new credential.
+    static let saveTimeout: Duration = .seconds(60)
+
+    /// Writes a new credential to `imcp` and waits until `imcp` has saved it.
+    ///
+    /// - Returns: Whether `imcp` saved the credential. If not, the caller removes its record.
+    static func deliver(_ credential: String, to descriptor: Int32, timeout: Duration = saveTimeout) -> Bool {
+        guard LocalSocketReply(credential: credential).write(to: descriptor),
+            let line = try? LocalSocket.readLine(
+                from: descriptor,
+                maximumLength: LocalSocketReply.maximumLength,
+                timeout: timeout
+            ),
+            let answer = try? LocalSocketReply.decode(line)
+        else { return false }
+        return answer.saved == true
+    }
+
+    /// How long the command line has to be unused before its next connection shows a notification.
+    static let notificationInterval: TimeInterval = 10 * 60
+
+    /// Whether a connection of the command line, which `record` approves, shows a notification.
+    ///
+    /// Any program that runs `imcp` gets the access of the login, so the person hears about its use.
+    /// A script connects once for each command, so only the first connection after a pause notifies.
+    static func notifies(for record: ClientRecord, now: Date = Date()) -> Bool {
+        guard let lastUsedAt = record.lastUsedAt else { return true }
+        return now.timeIntervalSince(lastUsedAt) >= notificationInterval
     }
 
     /// Returns the line that iMCP writes after a logout.
@@ -51,8 +87,8 @@ extension ClientCredentialStore {
 
     /// The request that a login puts in the approval dialog.
     ///
-    /// The request names no credential and no signature, so each login gets its own dialog,
-    /// under the same limits as other requests that nothing identifies.
+    /// The request names no credential and no signature, so it shares no dialog with another client.
+    /// After a denial, iMCP refuses logins for a while: see ``Request/cooldownKey``.
     var loginRequest: Request {
         Request(
             claimedName: CommandLineClient.name,
@@ -66,17 +102,40 @@ extension ClientCredentialStore {
 
     /// Issues a trusted credential for the command-line client after the person allowed a login.
     ///
-    /// The record of an earlier login stays until `imcp` has the new credential.
-    /// Then ``logout(credential:sessions:)`` removes the earlier record,
+    /// The record of an earlier login stays until `imcp` has saved the new credential
+    /// and ``completeLogin(credential:sessions:)`` runs,
     /// so that a login that fails on the way leaves the earlier one in place.
     func login() throws -> (credential: String, record: ClientRecord) {
         try issue(name: CommandLineClient.name, trusted: true, isCommandLine: true)
     }
 
-    /// Removes the record for `credential`, which a logout or a later login presented,
-    /// and returns the connections to close, or `nil` if iMCP has no record for it.
+    /// Removes every login of the command line except the one that issued `credential`,
+    /// after `imcp` saved that credential.
+    ///
+    /// - Returns: Whether there was an earlier login, and what removing it did,
+    ///   or `nil` if the new record is gone, for example because the person removed it.
+    func completeLogin(
+        credential: String,
+        sessions: inout CredentialSessions
+    ) -> (removedEarlier: Bool, removal: Removal)? {
+        guard let current = record(for: credential), current.isCommandLine == true else { return nil }
+        let earlier = records.values.filter { $0.isCommandLine == true && $0.id != current.id }
+        var result = Removal(connections: [])
+        for record in earlier {
+            let removal = remove(id: record.id, sessions: &sessions)
+            result.connections.formUnion(removal.connections)
+            result.error = result.error ?? removal.error
+        }
+        return (!earlier.isEmpty, result)
+    }
+
+    /// Removes the record for `credential`, which a logout presented,
+    /// and returns the connections to close, or `nil` if iMCP has no login for it.
+    ///
+    /// A credential that iMCP issued to another client doesn't count:
+    /// a program that can read that client's settings must not remove the client.
     func logout(credential: String?, sessions: inout CredentialSessions) -> Removal? {
-        guard let record = record(for: credential) else { return nil }
+        guard let record = record(for: credential), record.isCommandLine == true else { return nil }
         return remove(id: record.id, sessions: &sessions)
     }
 }

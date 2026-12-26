@@ -161,7 +161,8 @@ final class CommandLineClientTests: XCTestCase {
         XCTAssertEqual(request.claimedName, "Command Line")
         XCTAssertEqual(request.title, "Allow “Command Line” to connect to iMCP?")
         XCTAssertNil(request.alwaysAllowNote)
-        XCTAssertNil(request.cooldownKey)
+        XCTAssertNotNil(request.cooldownKey)
+        XCTAssertEqual(request.sharedAccessNote, "Other apps and scripts that run imcp get the same access.")
         let (first, second) = (UUID(), UUID())
         XCTAssertNotEqual(request.approvalKey(connectionID: first), request.approvalKey(connectionID: second))
     }
@@ -188,23 +189,86 @@ final class CommandLineClientTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(ClientRecord.self, from: Data(old.utf8)).isCommandLine)
     }
 
-    func testSecondLoginRevokesTheFirstRecordOnlyWhenItIsDelivered() throws {
+    func testCompletedLoginRemovesEveryEarlierLoginAndNoOtherClient() throws {
         let store = makeStore()
         var sessions = CredentialSessions()
-        let first = try store.login()
+        let (first, second) = (try store.login(), try store.login())
+        let (other, _) = try store.issue(name: "Command Line", trusted: true)
         let connection = UUID()
         sessions.approve(connection, recordID: first.record.id)
 
-        // The first login still works until `imcp` has the second credential.
-        let second = try store.login()
-        XCTAssertNotEqual(second.credential, first.credential)
+        // The earlier logins work until `imcp` has saved the new credential.
+        let new = try store.login()
         XCTAssertNotNil(store.recordWithoutPrompt(credential: first.credential))
 
-        let removal = try XCTUnwrap(store.logout(credential: first.credential, sessions: &sessions))
-        XCTAssertEqual(removal.connections, [connection])
+        let result = try XCTUnwrap(store.completeLogin(credential: new.credential, sessions: &sessions))
+        XCTAssertTrue(result.removedEarlier)
+        XCTAssertNil(result.removal.error)
+        XCTAssertEqual(result.removal.connections, [connection])
         XCTAssertNil(store.recordWithoutPrompt(credential: first.credential))
-        XCTAssertEqual(store.recordWithoutPrompt(credential: second.credential), second.record)
-        XCTAssertEqual(try storage.loadAll().map(\.id), [second.record.id])
+        XCTAssertNil(store.recordWithoutPrompt(credential: second.credential))
+        XCTAssertNotNil(store.recordWithoutPrompt(credential: new.credential))
+        XCTAssertNotNil(store.recordWithoutPrompt(credential: other))
+        XCTAssertNil(store.completeLogin(credential: other, sessions: &sessions))
+    }
+
+    func testLogoutDoesNotRemoveAnotherClient() throws {
+        let store = makeStore()
+        var sessions = CredentialSessions()
+        let (credential, _) = try store.issue(name: "Client", trusted: true)
+        XCTAssertNil(store.logout(credential: credential, sessions: &sessions))
+        XCTAssertNotNil(store.recordWithoutPrompt(credential: credential))
+    }
+
+    func testDeniedLoginMakesTheNextOneWait() {
+        let request = makeStore().loginRequest
+        var queue = ApprovalQueue<ClientCredentialStore.Request, Int>()
+        let start = ContinuousClock.now
+        func enqueue(_ id: UUID, at now: ContinuousClock.Instant)
+            -> ApprovalQueue<ClientCredentialStore.Request, Int>.Admission
+        {
+            queue.enqueue(
+                key: request.approvalKey(connectionID: id),
+                cooldownKey: request.cooldownKey,
+                request: request,
+                id: id,
+                waiter: 0,
+                now: now
+            )
+        }
+        let first = UUID()
+        _ = enqueue(first, at: start)
+        _ = queue.resolve(key: request.approvalKey(connectionID: first), approved: false, now: start)
+        XCTAssertEqual(enqueue(UUID(), at: start.advanced(by: .seconds(1))), .rejected(.coolingDown))
+        guard case .show = enqueue(UUID(), at: start.advanced(by: .seconds(31))) else {
+            return XCTFail("The wait ends")
+        }
+    }
+
+    func testCredentialIsDeliveredOnlyWhenImcpSaysThatItSavedIt() throws {
+        for (answer, expected) in [("{\"saved\":true}\n", true), ("{\"saved\":false}\n", false), ("", false)] {
+            var descriptors: [Int32] = [0, 0]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors), 0)
+            defer { close(descriptors[0]) }
+            XCTAssertEqual(write(descriptors[1], answer, answer.utf8.count), answer.utf8.count)
+            shutdown(descriptors[1], SHUT_WR)
+            XCTAssertEqual(
+                CommandLineClient.deliver("imcp_x", to: descriptors[0], timeout: .seconds(2)),
+                expected,
+                answer
+            )
+            close(descriptors[1])
+        }
+    }
+
+    func testCommandLineNotifiesAfterAPause() throws {
+        var record = try makeStore().login().record
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(CommandLineClient.notifies(for: record, now: now))
+        record.lastUsedAt = now.addingTimeInterval(-30)
+        XCTAssertFalse(CommandLineClient.notifies(for: record, now: now))
+        record.lastUsedAt = now.addingTimeInterval(-CommandLineClient.notificationInterval)
+        XCTAssertTrue(CommandLineClient.notifies(for: record, now: now))
     }
 
     func testPeerMonitorReportsThatImcpQuit() async throws {

@@ -34,24 +34,36 @@ struct AuthCommand: ParsableCommand {
         func run() throws {
             try reportingFailures { environment in
                 try environment.requireNoEnvironmentCredential()
-                let previous = try environment.storedCredential()
                 environment.printMessage("Allow \"Command Line\" in the iMCP window to continue.")
-                let reply = try ToolSession.exchange(
-                    LocalSocketHello(credential: previous, login: true),
-                    environment: environment,
-                    timeout: Self.timeout
-                )
-                switch (reply.credential, reply.error) {
-                case (let credential?, nil):
+                let reply = try ToolSession.login(environment: environment, timeout: Self.timeout) { credential in
                     try store(credential, environment: environment)
+                }
+                switch reply.error {
+                case nil where reply.saved == true:
                     environment.printMessage("Logged in. Commands can now connect to iMCP.")
-                case (_, LocalSocketReply.denied):
-                    throw CommandFailure(code: .cancelled, message: "The login wasn't allowed.")
-                case (_, LocalSocketReply.expired):
+                    environment.printMessage("Other apps and scripts that run imcp get the same access.")
+                case _ where reply.saved == true:
                     throw CommandFailure(
                         code: .failure,
-                        message: "Nobody answered the dialog in time, or too many requests were waiting. Try again."
+                        message: """
+                            Logged in, but iMCP couldn't remove the earlier login. \
+                            Remove it from the trusted clients in iMCP's settings.
+                            """
                     )
+                case LocalSocketReply.denied:
+                    throw CommandFailure(code: .cancelled, message: "The login wasn't allowed.")
+                case LocalSocketReply.expired:
+                    throw CommandFailure(code: .failure, message: "Nobody answered the dialog in time. Try again.")
+                case LocalSocketReply.busy:
+                    throw CommandFailure(
+                        code: .failure,
+                        message: """
+                            iMCP doesn't take another login now, because one is open or was denied moments ago. \
+                            Wait 30 seconds and try again.
+                            """
+                    )
+                case LocalSocketReply.disabled:
+                    throw CommandFailure(code: .unavailable, message: "iMCP's server is off. Turn it on and try again.")
                 default:
                     throw CommandFailure(code: .failure, message: "iMCP couldn't save the login. Try again.")
                 }
@@ -62,12 +74,6 @@ struct AuthCommand: ParsableCommand {
             do {
                 try environment.credentials.save(credential)
             } catch {
-                // Don't leave a trusted client whose credential nobody keeps.
-                _ = try? ToolSession.exchange(
-                    LocalSocketHello(credential: credential, logout: true),
-                    environment: environment,
-                    timeout: .seconds(10)
-                )
                 throw CommandFailure(
                     code: .failure,
                     message: "Couldn't save the credential in your Keychain: \(error.localizedDescription)"

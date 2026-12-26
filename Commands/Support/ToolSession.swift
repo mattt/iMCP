@@ -96,6 +96,46 @@ final class ToolSession {
         }
     }
 
+    /// Asks the app for a login, and saves the credential that it issues.
+    ///
+    /// The app removes the earlier login only after `save` returns and it hears about it.
+    /// If `save` throws, the app removes the new credential.
+    ///
+    /// - Returns: The app's last line, or its refusal.
+    static func login(
+        environment: CommandEnvironment,
+        timeout: Duration,
+        save: (String) throws -> Void
+    ) throws -> LocalSocketReply {
+        let descriptor = try connect(environment)
+        defer { close(descriptor) }
+        func readReply(timeout: Duration, or message: String) throws -> LocalSocketReply {
+            do {
+                let line = try LocalSocket.readLine(
+                    from: descriptor,
+                    maximumLength: LocalSocketReply.maximumLength,
+                    timeout: timeout
+                )
+                return try LocalSocketReply.decode(line)
+            } catch {
+                throw CommandFailure(code: .unavailable, message: message)
+            }
+        }
+        // If the app closed the connection already, there is no reply to read.
+        try? writeAll(LocalSocketHello(login: true).encoded(), to: descriptor)
+        let reply = try readReply(
+            timeout: timeout,
+            or: "iMCP closed the connection without an answer. Check that its server is on and it's up to date."
+        )
+        guard let credential = reply.credential, reply.error == nil else { return reply }
+        try save(credential)
+        try? writeAll(LocalSocketReply(saved: true).encoded(), to: descriptor)
+        return try readReply(
+            timeout: .seconds(10),
+            or: "iMCP didn't confirm the login. Run \"imcp auth login\" again."
+        )
+    }
+
     // MARK: - Requests
 
     /// Calls a tool and returns its result, which can be a tool error.

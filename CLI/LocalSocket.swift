@@ -729,8 +729,11 @@ struct LocalSocketHello: Codable, Equatable {
     }
 }
 
-/// The one line that the app writes in answer to a hello that asks for a login or a logout,
-/// before it closes the connection.
+/// A line that the app writes in answer to a hello that asks for a login or a logout.
+///
+/// A logout gets one line. After a login's line with a credential, `imcp` saves the credential
+/// and answers with ``saved``. The app then removes the earlier login and writes a last line.
+/// Without that answer, the app removes the new credential, and the earlier login stays.
 struct LocalSocketReply: Codable, Equatable {
     /// The longest reply that `imcp` reads, excluding the newline.
     static let maximumLength = 1024
@@ -739,15 +742,22 @@ struct LocalSocketReply: Codable, Equatable {
     static let denied = "denied"
     /// Nobody answered the login's dialog in time, or too many requests were waiting.
     static let expired = "expired"
+    /// Another login is open, or the person denied one moments ago.
+    static let busy = "busy"
+    /// iMCP is turned off.
+    static let disabled = "disabled"
     /// The app couldn't store or remove the record.
     static let failed = "failed"
 
     /// The credential that the app issued for a login.
     var credential: String?
-    /// Why the app refused: ``denied``, ``expired``, or ``failed``.
+    /// Why the app refused, such as ``denied`` or ``expired``.
     var error: String?
     /// For a logout, whether the app had a record for the credential and removed it.
+    /// For a saved login, whether the app removed an earlier login.
     var revoked: Bool?
+    /// Sent by `imcp`: whether it saved the credential of a login.
+    var saved: Bool?
 
     /// Returns the reply as a line of JSON.
     func encoded() throws -> Data {
@@ -787,8 +797,9 @@ enum CodeRequirement {
 
     /// The signing identifier of the tool before it was renamed.
     ///
-    /// The app accepts it for one release,
-    /// so that an app and a tool from either side of an update accept each other.
+    /// This app accepts it for one release, so an earlier tool can connect to this app.
+    /// An app from before the rename doesn't accept the present identifier,
+    /// so this tool can't connect to an earlier app that is still running after an update.
     static let legacyServerSigningIdentifier = "imcp-server"
 
     /// The signing identifiers that the app accepts in the process that connects to it.
