@@ -165,6 +165,13 @@ final class FilesCommandTests: XCTestCase {
             ToolCall(tool: "files_set_tags", arguments: ["path": "D/a", "tags": [], "mode": "replace"])
         )
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "tags", "edit", "D/a"]))
+        XCTAssertEqual(
+            try parsedCall("files", "tags", "edit", "D/a", "--tag", "Status:red:none", "--mode", "remove"),
+            ToolCall(
+                tool: "files_set_tags",
+                arguments: ["path": "D/a", "tags": [["name": "Status:red", "color": "none"]], "mode": "remove"]
+            )
+        )
     }
 
     func testFolderCommands() throws {

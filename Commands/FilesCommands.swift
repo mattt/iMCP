@@ -427,6 +427,7 @@ struct FilesCommand: ServiceCommand {
                     This changes files, without asking first. With --mode replace, the tags that a file has now are lost,
                     and without --tag, that removes them all.
                     A tag without a color takes the color that it has in Finder.
+                    If a tag's own name ends in a colon and a color, add another color, such as --tag Status:red:none.
 
                     Tool: files_set_tags
                     """
