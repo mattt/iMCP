@@ -9,7 +9,7 @@ struct VoiceMemosCommand: ServiceCommand {
         subcommands: [List.self, Transcript.self, Audio.self]
     )
 
-    struct List: ToolCommand {
+    struct List: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List recordings, newest first.",
             discussion: """
@@ -67,7 +67,6 @@ struct VoiceMemosCommand: ServiceCommand {
             guard let recordings = result["itemListElement"]?.elements else {
                 return GenericText.format(result, style: style)
             }
-            defer { ColumnText.printNextPage(flag: "--cursor", value: result["nextCursor"]) }
             return ColumnText.format(
                 recordings.map { recording in
                     [
@@ -76,11 +75,18 @@ struct VoiceMemosCommand: ServiceCommand {
                         recording["date"]?.scalarText ?? "",
                         recording["duration"]?.scalarText ?? "",
                         recording["transcribed"] == .bool(true) ? "transcribed" : "",
+                        recording["hasAudio"] == .bool(false) ? "no audio" : "",
                         recording["@id"]?.scalarText ?? "",
                     ]
                 },
+                cutting: 2,
                 style: style
             )
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            ResultNote.empty(result["itemListElement"])
+                + ResultNote.nextPage(flag: "--cursor", value: result["nextCursor"])
         }
     }
 
@@ -89,8 +95,8 @@ struct VoiceMemosCommand: ServiceCommand {
             abstract: "Show the transcript that Voice Memos made of a recording.",
             discussion: """
                 Examples:
-                  imcp voice-memos transcript 1A2B3C4D-0000-0000-0000-000000000000
-                  imcp voice-memos transcript 1A2B3C4D-0000-0000-0000-000000000000 --timestamps
+                  imcp voice-memos transcript 42
+                  imcp voice-memos transcript 42 --timestamps
 
                 If iMCP can't read Voice Memos yet, it opens a window on the Mac to ask for access.
 
@@ -130,7 +136,7 @@ struct VoiceMemosCommand: ServiceCommand {
             abstract: "Save the audio of a recording to a file.",
             discussion: """
                 Examples:
-                  imcp voice-memos audio 1A2B3C4D-0000-0000-0000-000000000000 -o interview.m4a
+                  imcp voice-memos audio 42 -o interview.m4a
 
                 If iMCP can't read Voice Memos yet, it opens a window on the Mac to ask for access.
 
@@ -147,6 +153,10 @@ struct VoiceMemosCommand: ServiceCommand {
 
         @OptionGroup var file: FileOptions
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try rejectJSON()
+        }
 
         func call() -> ToolCall {
             Self.use.call(["id": id, "max-bytes": maxBytes])

@@ -33,7 +33,7 @@ struct MailCommand: ServiceCommand {
             subcommands: [List.self]
         )
 
-        struct List: ToolCommand {
+        struct List: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List the mailboxes that Mail has on this Mac.",
                 discussion: """
@@ -61,17 +61,23 @@ struct MailCommand: ServiceCommand {
                     mailboxes.map { mailbox in
                         [
                             mailbox["name"]?.scalarText ?? mailbox["url"]?.scalarText ?? "",
-                            mailbox["account"]?["email"]?.scalarText ?? "",
+                            // Mail doesn't know the address of every account.
+                            mailbox["account"]?["email"]?.scalarText ?? mailbox["account"]?["@id"]?.scalarText ?? "",
                             mailbox["@id"]?.scalarText ?? "",
                         ]
                     },
+                    cutting: 2,
                     style: style
                 )
+            }
+
+            static func notes(for result: JSONText) -> [String] {
+                ResultNote.empty(result["itemListElement"])
             }
         }
     }
 
-    struct Search: ToolCommand {
+    struct Search: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Search messages by sender, subject, mailbox, and date.",
             discussion: """
@@ -134,19 +140,31 @@ struct MailCommand: ServiceCommand {
             guard let messages = result["itemListElement"]?.elements else {
                 return GenericText.format(result, style: style)
             }
-            defer { ColumnText.printNextPage(flag: "--cursor", value: result["nextCursor"]) }
             return ColumnText.format(
                 messages.map { message in
-                    [
-                        message["subject"]?.scalarText ?? "(no subject)",
+                    let subject = message["subject"]?.scalarText ?? ""
+                    return [
+                        subject.isEmpty ? "(no subject)" : subject,
                         message["sender"]?["email"]?.scalarText ?? "",
                         message["dateReceived"]?.scalarText ?? "",
                         message["isRead"] == .bool(false) ? "unread" : "",
                         message["@id"]?.scalarText ?? "",
                     ]
                 },
+                cutting: 2,
                 style: style
             )
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            // The tool explains why a mailbox that Mail hasn't indexed has no results.
+            if let index = result["localIndex"], index["indexedMessageCount"]?.scalarText == "0",
+                let description = index["description"]?.scalarText
+            {
+                return [description]
+            }
+            return ResultNote.empty(result["itemListElement"])
+                + ResultNote.nextPage(flag: "--cursor", value: result["nextCursor"])
         }
     }
 
@@ -193,13 +211,14 @@ struct MailCommand: ServiceCommand {
         }
     }
 
-    struct Compose: ToolCommand {
+    struct Compose: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Open a window with a new message in your email app.",
             discussion: """
                 Examples:
-                  imcp mail compose --to ann@example.com --subject "Lunch" --body "At noon?"
-                  imcp mail compose --to ann@example.com --to bo@example.com --input draft.txt
+                  imcp mail compose --to ann@example.com --subject Lunch --body "At noon?"
+                  imcp mail compose --to ann@example.com --to bo@example.com \\
+                    --input draft.txt
 
                 This opens a window on the Mac's screen. It doesn't save or send the message.
 
@@ -222,10 +241,11 @@ struct MailCommand: ServiceCommand {
         @Option(help: ArgumentHelp("An address to copy without showing it. Repeat it for more.", valueName: "address"))
         var bcc: [String] = []
 
-        @Option(help: "The subject.")
+        @Option(parsing: .unconditional, help: "The subject.")
         var subject: String?
 
-        @Option(help: "The message, as plain text.")
+        // The text can start with a dash.
+        @Option(parsing: .unconditional, help: "The message, as plain text.")
         var body: String?
 
         /// A file with the message.

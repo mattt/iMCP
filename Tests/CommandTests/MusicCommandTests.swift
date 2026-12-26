@@ -157,6 +157,10 @@ final class MusicCommandTests: XCTestCase {
             playing 1:01 of 9:22
             """
         )
+        let radio = try JSONText(
+            parsing: #"{"state":"playing","title":"Radio","artist":"","duration":0,"position":80}"#
+        )
+        XCTAssertEqual(MusicCommand.Status.text(for: radio, style: .plain), "Radio\nplaying 1:20")
         let stopped = try JSONText(parsing: #"{"state":"stopped","title":"","duration":0,"position":0}"#)
         XCTAssertEqual(MusicCommand.Status.text(for: stopped, style: .plain), "Nothing is playing.")
         let play: any ToolCommand.Type = MusicCommand.Play.self

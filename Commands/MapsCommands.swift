@@ -104,7 +104,7 @@ struct MapsCommand: ServiceCommand {
             discussion: """
                 Examples:
                   imcp maps explore cafe --latitude 45.52 --longitude -122.68
-                  imcp maps explore museum --latitude 45.52 --longitude -122.68 --radius 2000 --limit 5
+                  imcp maps explore park --latitude 45.52 --longitude -122.68 --limit 5
 
                 Tool: maps_explore
                 """
@@ -147,7 +147,8 @@ struct MapsCommand: ServiceCommand {
             abstract: "Show the steps of a route.",
             discussion: """
                 Examples:
-                  imcp maps directions --origin-address "Portland, OR" --destination-address "Salem, OR"
+                  imcp maps directions --origin-address "Portland, OR" \\
+                    --destination-address "Salem, OR"
                   imcp maps directions --origin-coordinates 45.52,-122.68 \\
                     --destination-address "Powell's Books" --transport-type walking
 
@@ -238,7 +239,8 @@ struct MapsCommand: ServiceCommand {
             discussion: """
                 Examples:
                   imcp maps eta --origin-latitude 45.52 --origin-longitude -122.68 \\
-                    --destination-latitude 45.59 --destination-longitude -122.60 --transport-type transit
+                    --destination-latitude 45.59 --destination-longitude -122.60 \\
+                    --transport-type transit
 
                 Tool: maps_eta
                 """
@@ -299,7 +301,8 @@ struct MapsCommand: ServiceCommand {
                   imcp maps image --latitude 45.52 --longitude -122.68 \\
                     --latitude-delta 0.05 --longitude-delta 0.05 -o portland.png
                   imcp maps image --latitude 45.52 --longitude -122.68 \\
-                    --latitude-delta 0.01 --longitude-delta 0.01 --point-of-interest cafe -o cafes.png
+                    --latitude-delta 0.01 --longitude-delta 0.01 \\
+                    --point-of-interest cafe -o cafes.png
 
                 Tool: maps_generate
                 """
@@ -351,6 +354,7 @@ struct MapsCommand: ServiceCommand {
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
+            try rejectJSON()
             guard !showPointsOfInterest || pointOfInterest.isEmpty else {
                 throw ValidationError("Give --show-points-of-interest or --point-of-interest, not both.")
             }
@@ -386,6 +390,7 @@ struct MapsCommand: ServiceCommand {
                     coordinates(of: place) ?? "",
                 ]
             },
+            cutting: 2,
             style: style
         )
     }

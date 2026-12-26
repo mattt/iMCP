@@ -10,7 +10,7 @@ struct MessagesCommand: ServiceCommand {
         subcommands: [List.self, Chats.self, Attachment.self]
     )
 
-    struct List: ToolCommand {
+    struct List: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List messages, with their text.",
             discussion: """
@@ -76,7 +76,6 @@ struct MessagesCommand: ServiceCommand {
         /// Prints each message as a line with its sender, date, and conversation, and then its whole text.
         static func text(for result: JSONText, style: TextStyle) -> String {
             guard let messages = result["hasPart"]?.elements else { return GenericText.format(result, style: style) }
-            guard !messages.isEmpty else { return ColumnText.format([], style: style) }
 
             // Only the first message of a conversation has the conversation's name and participants.
             var titles: [String: String] = [:]
@@ -98,6 +97,10 @@ struct MessagesCommand: ServiceCommand {
                 let files = (message["attachment"]?.elements ?? []).map(attachmentLine)
                 return ([heading] + (text.isEmpty ? [] : body.map { "  \($0)" }) + files).joined(separator: "\n")
             }.joined(separator: "\n\n")
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            ResultNote.empty(result["hasPart"])
         }
 
         private static func attachmentLine(_ attachment: JSONText) -> String {
@@ -124,14 +127,15 @@ struct MessagesCommand: ServiceCommand {
             subcommands: [List.self]
         )
 
-        struct List: ToolCommand {
+        struct List: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List conversations.",
                 discussion: """
                     Examples:
                       imcp messages chats list --limit 10
                       imcp messages chats list --query family
-                      imcp messages chats list --participant +15551234567 --participant ann@example.com
+                      imcp messages chats list --participant +15551234567 \\
+                        --participant ann@example.com
 
                     The conversation with the latest message comes first.
                     Each line ends with the identifier that "imcp messages list --chat-id" takes.
@@ -168,11 +172,6 @@ struct MessagesCommand: ServiceCommand {
                 guard let chats = GenericText.listElements(of: result) else {
                     return GenericText.format(result, style: style)
                 }
-                if result["truncated"] == .bool(true) {
-                    CommandEnvironment.current.printMessage(
-                        "The search covered only the conversations with the latest messages."
-                    )
-                }
                 return ColumnText.format(
                     chats.map { chat in
                         let id = chat["@id"]?.scalarText ?? ""
@@ -180,6 +179,11 @@ struct MessagesCommand: ServiceCommand {
                     },
                     style: style
                 )
+            }
+
+            static func notes(for result: JSONText) -> [String] {
+                guard result["truncated"] == .bool(true) else { return [] }
+                return ["The search covered only the conversations with the latest messages."]
             }
         }
     }

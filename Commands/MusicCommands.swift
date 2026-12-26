@@ -39,7 +39,9 @@ struct MusicCommand: ServiceCommand {
             guard let state = result["state"]?.scalarText else { return GenericText.format(result, style: style) }
             guard state != "stopped" else { return "Nothing is playing." }
             func line(_ key: String) -> String { TextStyle.singleLine(result[key]?.scalarText ?? "") }
-            let times = [time(result["position"]), time(result["duration"])].compactMap { $0 }
+            // The tool says 0 when Music doesn't know the duration, as for a radio station.
+            let duration = time(result["duration"]).flatMap { $0 == "0:00" ? nil : $0 }
+            let times = [time(result["position"]), duration].compactMap { $0 }
             return [
                 style.bold(line("title")),
                 [line("artist"), line("album")].filter { !$0.isEmpty }.joined(separator: " - "),
@@ -225,6 +227,7 @@ extension MusicCommand {
             guard let items = result.elements else { return GenericText.format(result, style: style) }
             return ColumnText.format(
                 items.map { item in ["title", "artistName", "type", "id"].map { item[$0]?.scalarText ?? "" } },
+                cutting: 2,
                 style: style
             )
         }
@@ -266,7 +269,7 @@ extension MusicCommand {
             }
         }
 
-        struct View: ToolCommand {
+        struct View: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List the tracks of a playlist.",
                 discussion: """
@@ -301,6 +304,10 @@ extension MusicCommand {
             static func text(for result: JSONText, style: TextStyle) -> String {
                 MusicCommand.trackText(for: result, style: style)
             }
+
+            static func notes(for result: JSONText) -> [String] {
+                MusicCommand.trackNotes(for: result)
+            }
         }
     }
 
@@ -310,7 +317,7 @@ extension MusicCommand {
             subcommands: [List.self]
         )
 
-        struct List: ToolCommand {
+        struct List: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Show your playlists in their folders, as a tree.",
                 discussion: """
@@ -333,7 +340,12 @@ extension MusicCommand {
                     let playlists = result["topLevelPlaylists"]?.elements
                 else { return GenericText.format(result, style: style) }
                 let lines = folders.flatMap { tree($0, indentation: "", style: style) } + playlists.map(line)
-                return lines.isEmpty ? ColumnText.format([], style: style) : lines.joined(separator: "\n")
+                return lines.joined(separator: "\n")
+            }
+
+            static func notes(for result: JSONText) -> [String] {
+                let folders = ResultNote.empty(result["folders"])
+                return folders.isEmpty ? [] : ResultNote.empty(result["topLevelPlaylists"])
             }
 
             private static func tree(_ folder: JSONText, indentation: String, style: TextStyle) -> [String] {
@@ -357,7 +369,7 @@ extension MusicCommand {
             subcommands: [List.self, Add.self]
         )
 
-        struct List: ToolCommand {
+        struct List: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List the songs in your library, newest first.",
                 discussion: """
@@ -435,20 +447,26 @@ extension MusicCommand {
             static func text(for result: JSONText, style: TextStyle) -> String {
                 MusicCommand.trackText(for: result, style: style)
             }
+
+            static func notes(for result: JSONText) -> [String] {
+                MusicCommand.trackNotes(for: result)
+            }
         }
 
-        struct Add: ToolCommand {
+        struct Add: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Add songs, albums, playlists, or music videos from Apple Music to your library.",
                 discussion: """
                     Examples:
                       imcp music library add 1440650428 --type album
                       imcp music library add 1440650711 1440650712 --type song
-                      echo '[{"id":"1440650428","type":"album"}]' | imcp music library add --input -
+                      imcp music library add --input items.json
 
                     This changes your library, on every device that syncs it. iMCP can't remove what it adds.
                     "imcp music search" shows the identifiers. The command adds at most 50 items.
-                    Items of several types come from --input, as a JSON array of objects with "id" and "type".
+                    The first use can show a window that asks for access to Apple Music.
+                    Items of several types come from --input, as a JSON array, such as
+                    [{"id": "1440650428", "type": "album"}, {"id": "1440650711", "type": "song"}].
 
                     Tool: music_library_add
                     """
@@ -511,10 +529,14 @@ extension MusicCommand {
     /// Returns the text for a page of tracks.
     fileprivate static func trackText(for result: JSONText, style: TextStyle) -> String {
         guard let tracks = result["tracks"]?.elements else { return GenericText.format(result, style: style) }
-        defer { ColumnText.printNextPage(flag: "--offset", value: result["nextOffset"]) }
         return ColumnText.format(
             tracks.map { track in ["name", "artist", "album", "id"].map { track[$0]?.scalarText ?? "" } },
+            cutting: 3,
             style: style
         )
+    }
+
+    fileprivate static func trackNotes(for result: JSONText) -> [String] {
+        ResultNote.empty(result["tracks"]) + ResultNote.nextPage(flag: "--offset", value: result["nextOffset"])
     }
 }

@@ -15,7 +15,7 @@ struct PhoneCommand: ServiceCommand {
             subcommands: [List.self]
         )
 
-        struct List: ToolCommand {
+        struct List: NotedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List calls.",
                 discussion: """
@@ -83,6 +83,10 @@ struct PhoneCommand: ServiceCommand {
                     },
                     style: style
                 )
+            }
+
+            static func notes(for result: JSONText) -> [String] {
+                ResultNote.empty(result["itemListElement"])
             }
         }
     }

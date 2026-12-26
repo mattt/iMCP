@@ -20,6 +20,10 @@ final class ShortcutsCommandTests: XCTestCase {
             try parsedCall("shortcuts", "run", "Translate", "--text", "Good morning").arguments,
             ["name": "Translate", "input": "Good morning"]
         )
+        XCTAssertEqual(
+            try parsedCall("shortcuts", "run", "Convert", "--text", "-5 degrees").arguments,
+            ["name": "Convert", "input": "-5 degrees"]
+        )
         XCTAssertThrowsError(try Root.parseAsRoot(["shortcuts", "run", "Translate", "--text", "a", "--input", "b"]))
         let help = Root.helpMessage(for: ShortcutsCommand.Run.self)
         XCTAssertTrue(help.contains("change or delete things"))

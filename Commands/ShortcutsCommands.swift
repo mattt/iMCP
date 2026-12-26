@@ -28,7 +28,7 @@ struct ShortcutsCommand: ServiceCommand {
         }
     }
 
-    struct Run: ToolCommand {
+    struct Run: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Run a shortcut, after you approve it on the Mac's screen.",
             discussion: """
@@ -49,7 +49,8 @@ struct ShortcutsCommand: ServiceCommand {
         @Argument(help: "The shortcut's name.")
         var name: String
 
-        @Option(help: "Text to give to the shortcut.")
+        // The text can start with a dash.
+        @Option(parsing: .unconditional, help: "Text to give to the shortcut.")
         var text: String?
 
         /// A file with text for the shortcut.

@@ -9,7 +9,7 @@ struct VoicemailCommand: ServiceCommand {
         subcommands: [List.self, Transcript.self, Audio.self]
     )
 
-    struct List: ToolCommand {
+    struct List: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List voicemails, newest first.",
             discussion: """
@@ -74,17 +74,24 @@ struct VoicemailCommand: ServiceCommand {
             }
             return ColumnText.format(
                 voicemails.map { voicemail in
-                    [
+                    let mailbox = voicemail["mailbox"]?.scalarText ?? ""
+                    return [
                         voicemail["sender"]?.scalarText ?? "",
                         voicemail["date"]?.scalarText ?? "",
                         voicemail["duration"]?.scalarText ?? "",
                         voicemail["isRead"] == .bool(false) ? "unread" : "",
                         voicemail["transcribed"] == .bool(true) ? "transcribed" : "",
+                        voicemail["hasAudio"] == .bool(false) ? "no audio" : "",
+                        mailbox == "inbox" ? "" : mailbox,
                         voicemail["@id"]?.scalarText ?? "",
                     ]
                 },
                 style: style
             )
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            ResultNote.empty(result["itemListElement"])
         }
     }
 
@@ -136,6 +143,10 @@ struct VoicemailCommand: ServiceCommand {
 
         @OptionGroup var file: FileOptions
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try rejectJSON()
+        }
 
         func call() -> ToolCall {
             Self.use.call(["id": id])

@@ -41,6 +41,7 @@ final class VoicemailCommandTests: XCTestCase {
             try parsedCall("voicemail", "audio", "42", "-o", "a.amr"),
             ToolCall(tool: "voicemail_audio_fetch", arguments: ["id": "42"])
         )
+        XCTAssertThrowsError(try Root.parseAsRoot(["voicemail", "audio", "42", "--json"]))
     }
 
     func testText() throws {
@@ -48,12 +49,17 @@ final class VoicemailCommandTests: XCTestCase {
             parsing: #"""
                 {"name":"Voicemails","itemListElement":[
                 {"@id":"42","sender":"+1555","date":"2026-12-01T12:00:00Z","duration":"12s","isRead":false,
-                "transcribed":true,"hasAudio":true,"type":"carrierVoicemail","mailbox":"inbox"}]}
+                "transcribed":true,"hasAudio":true,"type":"carrierVoicemail","mailbox":"inbox"},
+                {"@id":"41","sender":"+1666","date":"2026-12-01T11:00:00Z","duration":"3s","isRead":true,
+                "transcribed":false,"hasAudio":false,"type":"carrierVoicemail","mailbox":"deleted"}]}
                 """#
         )
         XCTAssertEqual(
             VoicemailCommand.List.text(for: list, style: .plain),
-            "+1555  2026-12-01T12:00:00Z  12s  unread  transcribed  42"
+            """
+            +1555  2026-12-01T12:00:00Z  12s  unread  transcribed  42
+            +1666  2026-12-01T11:00:00Z  3s  no audio  deleted  41
+            """
         )
         let transcript = try JSONText(
             parsing: #"{"@id":"42","text":"Call me.\nBye.","confidence":0.9,"segment":[{"text":"Call"}]}"#

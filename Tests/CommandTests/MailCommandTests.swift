@@ -76,6 +76,7 @@ final class MailCommandTests: XCTestCase {
                 ]
             )
         )
+        XCTAssertEqual(try parsedCall("mail", "compose", "--body", "- milk").arguments, ["body": "- milk"])
         XCTAssertThrowsError(try Root.parseAsRoot(["mail", "compose", "--body", "a", "--input", "b"]))
     }
 
@@ -97,7 +98,8 @@ final class MailCommandTests: XCTestCase {
             parsing: #"""
                 {"@type":"ItemList","itemListElement":[
                 {"@id":"V10:1","name":"INBOX","url":"imap://x","account":{"@id":"A","email":"me@example.com"}},
-                {"@id":"V10:2","name":null,"url":"local://y","account":null}]}
+                {"@id":"V10:2","name":null,"url":"local://y","account":null},
+                {"@id":"V10:3","name":"INBOX","url":"ews://z","account":{"@id":"B","email":null}}]}
                 """#
         )
         XCTAssertEqual(
@@ -105,6 +107,7 @@ final class MailCommandTests: XCTestCase {
             """
             INBOX  me@example.com  V10:1
             local://y  V10:2
+            INBOX  B  V10:3
             """
         )
     }
@@ -116,7 +119,8 @@ final class MailCommandTests: XCTestCase {
                 {"@id":"V10:1:2","subject":"Lunch","sender":{"email":"ann@example.com"},
                 "dateReceived":"2026-12-01T12:00:00Z","isRead":false},
                 {"@id":"V10:1:1","subject":null,"sender":{"email":null},
-                "dateReceived":"2026-11-30T12:00:00Z","isRead":true}],
+                "dateReceived":"2026-11-30T12:00:00Z","isRead":true},
+                {"@id":"V10:1:0","subject":"","sender":{"email":"bo@example.com"}}],
                 "nextCursor":null}
                 """#
         )
@@ -125,8 +129,16 @@ final class MailCommandTests: XCTestCase {
             """
             Lunch  ann@example.com  2026-12-01T12:00:00Z  unread  V10:1:2
             (no subject)  2026-11-30T12:00:00Z  V10:1:1
+            (no subject)  bo@example.com  V10:1:0
             """
         )
+        let unindexed = try JSONText(
+            parsing: #"""
+                {"itemListElement":[],"nextCursor":null,
+                "localIndex":{"indexedMessageCount":0,"description":"Nothing is indexed."}}
+                """#
+        )
+        XCTAssertEqual(MailCommand.Search.notes(for: unindexed), ["Nothing is indexed."])
     }
 
     func testMessageText() throws {
@@ -179,5 +191,49 @@ final class MailCommandOutputTests: XCTestCase {
         let json = await runner.run("mail", "search", "--subject", "empty", "--json")
         XCTAssertEqual(json.text, #"{"itemListElement":[],"nextCursor":null}"# + "\n")
         XCTAssertEqual(json.errors, "")
+    }
+
+    /// Checks the lists that `printResult` knows and the ones that only the command knows.
+    func testEmptyListsSaySoOnce() async throws {
+        let app = try StubApp { call in
+            let text =
+                switch call.name {
+                case "messages_chats": #"{"@graph":[]}"#
+                case "messages_fetch": #"{"hasPart":[]}"#
+                case "music_folders_list": #"{"folders":[],"topLevelPlaylists":[]}"#
+                case "music_library_tracks": #"{"tracks":[],"nextOffset":null}"#
+                case "music_catalog_search", "maps_search", "shortcuts_list": "[]"
+                default: #"{"itemListElement":[]}"#
+                }
+            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+        }
+        defer { app.stop() }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let outcomes = [
+            await runner.run("messages", "chats", "list"), await runner.run("messages", "list"),
+            await runner.run("music", "folders", "list"), await runner.run("music", "library", "list"),
+            await runner.run("music", "search", "x"), await runner.run("maps", "search", "x"),
+            await runner.run("shortcuts", "list"), await runner.run("mail", "mailboxes", "list"),
+            await runner.run("phone", "calls", "list"), await runner.run("voicemail", "list"),
+            await runner.run("voice-memos", "list"),
+        ]
+        for (index, outcome) in outcomes.enumerated() {
+            XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+            XCTAssertEqual(outcome.text, "", "\(index)")
+            XCTAssertEqual(outcome.errors, "No results.\n", "\(index)")
+        }
+    }
+
+    func testInputThatCannotBeReadIsAFailureWithAMessage() async {
+        let path = "/tmp/\(UUID().uuidString)"
+        let runner = CommandRunner()
+        for outcome in [
+            await runner.run("mail", "compose", "--input", path),
+            await runner.run("shortcuts", "run", "x", "--input", path),
+            await runner.run("music", "library", "add", "--input", path),
+        ] {
+            XCTAssertEqual(outcome.exitCode, 1)
+            XCTAssertTrue(outcome.errors.hasPrefix("imcp: Couldn't read \(path): "), outcome.errors)
+        }
     }
 }
