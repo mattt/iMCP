@@ -139,6 +139,10 @@ extension NotesCommand {
 
         @OptionGroup var output: OutputOptions
 
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit)
+        }
+
         func call() -> ToolCall {
             Self.use.call([
                 "query": query,
@@ -163,8 +167,8 @@ extension NotesCommand {
             let text = NoteText.list(result, style: style) { note in
                 OrganizerText.Row(
                     name: note["name"]?.scalarText ?? "",
+                    when: note["dateModified"]?.scalarText.map { OrganizerText.date($0) },
                     details: [
-                        note["dateModified"]?.scalarText.map { OrganizerText.date($0) },
                         note["isPartOf"]?["name"]?.scalarText,
                         note["isPinned"] == .bool(true) ? "pinned" : nil,
                         note["isLocked"] == .bool(true) ? "locked" : nil,
@@ -174,6 +178,9 @@ extension NotesCommand {
             }
             // What the search left out, which a person can't tell from the list.
             if let description = result["description"]?.scalarText { OrganizerText.note(description) }
+            if let ids = result["unreadableNoteIDs"]?.elements?.compactMap(\.scalarText), !ids.isEmpty {
+                OrganizerText.note("unreadableNoteIDs: \(ids.joined(separator: ", "))")
+            }
             if let cursor = result["nextCursor"]?.scalarText {
                 OrganizerText.note("More notes can match. Use --cursor \(cursor) to see the next ones.")
             }

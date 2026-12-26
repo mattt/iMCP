@@ -108,7 +108,12 @@ extension CalendarCommand.Events {
             )
         ]
 
-        @Option(help: ArgumentHelp("The start of the range. The default is now.", valueName: "date"))
+        @Option(
+            help: ArgumentHelp(
+                "The start of the range. The default is now, or the day of --end when that has no time.",
+                valueName: "date"
+            )
+        )
         var start: String?
 
         @Option(
@@ -163,8 +168,8 @@ extension CalendarCommand.Events {
             let rows = events.map { event in
                 OrganizerText.Row(
                     name: event["name"]?.scalarText ?? "",
+                    when: EventText.time(of: event),
                     details: [
-                        EventText.time(of: event),
                         event["calendar"]?.scalarText,
                         event["location"]?.scalarText,
                         event["eventStatus"]?.scalarText == "EventCancelled" ? "canceled" : nil,

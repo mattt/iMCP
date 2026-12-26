@@ -37,6 +37,7 @@ final class NotesCommandTests: OrganizerCommandTestCase {
             )
         )
         assertUsageError("notes", "list", "--has", "music")
+        assertUsageError("notes", "list", "--limit", "0")
     }
 
     func testReading() throws {
@@ -199,7 +200,7 @@ final class NotesOneShotTests: XCTestCase {
         let app = try StubApp { _ in
             let text = #"""
                 {"description":"The search stopped early.","itemListElement":[{"@id":"n1","name":"Plan"}],
-                "nextCursor":"c1"}
+                "nextCursor":"c1","unreadableNoteIDs":["n2","n3"]}
                 """#
             return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
         }
@@ -210,7 +211,7 @@ final class NotesOneShotTests: XCTestCase {
         XCTAssertEqual(outcome.text, "Plan  n1\n")
         XCTAssertEqual(
             outcome.errors,
-            "The search stopped early.\nMore notes can match. Use --cursor c1 to see the next ones.\n"
+            "The search stopped early.\nunreadableNoteIDs: n2, n3\nMore notes can match. Use --cursor c1 to see the next ones.\n"
         )
     }
 }

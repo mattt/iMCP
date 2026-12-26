@@ -77,6 +77,7 @@ struct ContactsCommand: ServiceCommand {
             guard name != nil || phone != nil || email != nil else {
                 throw ValidationError("Give at least one of --name, --phone, and --email.")
             }
+            try OrganizerInput.validatePage(limit: limit)
         }
 
         func call() -> ToolCall {
@@ -111,6 +112,10 @@ struct ContactsCommand: ServiceCommand {
         var offset: Int?
 
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit, offset: offset)
+        }
 
         func call() -> ToolCall {
             Self.use.call(["limit": limit, "offset": offset])
@@ -232,15 +237,31 @@ extension ContactsCommand {
             try Labeled.validate(email, flag: "--email")
         }
 
-        func inputs() throws -> [String: (any ToolInput)?] {
-            let addresses = try input.value()
-            if let addresses {
-                guard case .object(let labels) = addresses,
-                    labels.values.allSatisfy({ if case .object = $0 { true } else { false } })
-                else {
-                    throw ValidationError("The input isn't a JSON object with an address for each label.")
+        /// Throws unless `addresses` is an object with an address for each label.
+        ///
+        /// The tool ignores a key that it doesn't know, and would replace the contact's address with an empty one.
+        private static func validate(addresses: Value) throws {
+            let keys: Set<String> = ["street", "city", "state", "postalCode", "country"]
+            guard case .object(let labels) = addresses else {
+                throw ValidationError("The input isn't a JSON object with an address for each label.")
+            }
+            for (label, address) in labels {
+                guard case .object(let parts) = address, !parts.isEmpty else {
+                    throw ValidationError("The address \"\(label)\" isn't a JSON object with parts.")
+                }
+                for (key, part) in parts {
+                    guard keys.contains(key), case .string = part else {
+                        throw ValidationError(
+                            "The address \"\(label)\" can have only a street, city, state, postalCode, and country, each a string. \"\(key)\" isn't one."
+                        )
+                    }
                 }
             }
+        }
+
+        func inputs() throws -> [String: (any ToolInput)?] {
+            let addresses = try input.value()
+            if let addresses { try Self.validate(addresses: addresses) }
             return [
                 "family-name": familyName,
                 "organization-name": organizationName,

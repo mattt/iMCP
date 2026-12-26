@@ -172,6 +172,10 @@ extension RemindersCommand {
 
         @OptionGroup var output: OutputOptions
 
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit, offset: offset)
+        }
+
         func call() -> ToolCall {
             Self.use.call([
                 "query": query,
@@ -459,7 +463,7 @@ extension RemindersCommand {
 
                 This command changes your reminders, up to 50 at a time.
                 A reminder that repeats moves to its next date.
-                The command fails if any reminder didn't change as asked, and prints what happened to each one.
+                The command fails if any reminder may not have changed, and prints what happened to each one.
 
                 Tool: reminders_complete
                 """
@@ -528,12 +532,18 @@ extension RemindersCommand {
             try ReminderBatch.validate(id)
         }
 
+        /// The identifiers without repeats, in the order given.
+        private var unique: [String] {
+            var seen: Set<String> = []
+            return id.filter { seen.insert($0).inserted }
+        }
+
         var question: String {
-            id.count == 1 ? "Delete the reminder \"\(id[0])\"?" : "Delete \(id.count) reminders?"
+            unique.count == 1 ? "Delete the reminder \"\(unique[0])\"?" : "Delete \(unique.count) reminders?"
         }
 
         func call() -> ToolCall {
-            id.count == 1 ? Self.one.call(["id": id[0]]) : Self.several.call(["id": id])
+            unique.count == 1 ? Self.one.call(["id": unique[0]]) : Self.several.call(["id": unique])
         }
     }
 }
@@ -578,7 +588,7 @@ enum ReminderBatch {
         guard let status = result["status"]?.scalarText, status != "completed" else { return nil }
         let results = result["results"]?.elements ?? []
         let failures = results.filter { !["succeeded", "unchanged"].contains($0["status"]?.scalarText) }
-        return "\(failures.count) of \(results.count) reminders didn't change as asked."
+        return "\(failures.count) of \(results.count) reminders failed, were skipped, or may not have changed."
     }
 
     static func text(for result: JSONText, style: TextStyle) -> String {
@@ -857,8 +867,8 @@ enum ReminderText {
         let rows = reminders.map { reminder in
             OrganizerText.Row(
                 name: title(of: reminder) ?? "",
+                when: due(of: reminder),
                 details: [
-                    due(of: reminder),
                     list(of: reminder),
                     priority(of: reminder).map { "\($0) priority" },
                     isCompleted(reminder) ? "completed" : nil,

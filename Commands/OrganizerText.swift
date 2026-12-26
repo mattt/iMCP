@@ -9,7 +9,10 @@ enum OrganizerText {
     /// One line of a list: a name, some details, and the identifier that other commands take.
     struct Row {
         var name: String
+        /// A date and time, which is never cut.
+        var when: String?
         var details: [String?] = []
+        /// The identifier, which is never cut.
         var id: String?
     }
 
@@ -19,45 +22,39 @@ enum OrganizerText {
 
     /// Returns one line for each row, or an empty string for none.
     ///
-    /// On a terminal, the names and details are aligned, and cut when a line is too long.
-    /// The identifier is never cut, because it's what the other commands need.
+    /// On a terminal, the columns are aligned.
+    /// If the lines are too long, the name is cut first, and then the details from the last to the first.
+    /// If they would be too long even then, nothing is cut, and the terminal wraps them.
     static func list(_ rows: [Row], style: TextStyle) -> String {
         let cells = rows.map { row in
-            ([row.name] + row.details).map { TextStyle.singleLine($0 ?? "") }
+            ([row.name, row.when] + row.details + [row.id]).map { TextStyle.singleLine($0 ?? "") }
         }
-        let ids = rows.map { TextStyle.singleLine($0.id ?? "") }
         guard let width = style.width else {
-            return zip(cells, ids).map { cells, id in
-                (cells + [id]).filter { !$0.isEmpty }.joined(separator: "  ")
-            }.joined(separator: "\n")
+            return cells.map { $0.filter { !$0.isEmpty }.joined(separator: "  ") }.joined(separator: "\n")
         }
 
-        let columnCount = cells.map(\.count).max() ?? 0
-        var widths = (0 ..< columnCount).map { column in
-            cells.map { column < $0.count ? $0[column].count : 0 }.max() ?? 0
-        }
-        let gaps = 2 * widths.dropFirst().count { $0 > 0 }
-        let idWidth = ids.map(\.count).max().map { $0 > 0 ? $0 + 2 : 0 } ?? 0
-        var excess = widths.reduce(gaps + idWidth, +) - width
-        for column in widths.indices where excess > 0 {
+        // Every row of a list has the same number of details.
+        let count = cells.map(\.count).max() ?? 0
+        let natural = (0 ..< count).map { column in cells.map { $0[column].count }.max() ?? 0 }
+        var widths = natural
+        var excess = natural.reduce(0, +) + 2 * natural.dropFirst().count { $0 > 0 } - width
+        let details = 2 ..< max(count - 1, 2)
+        for column in [0] + details.reversed() where excess > 0 && column < count {
             let minimum = column == 0 ? minimumNameWidth : minimumDetailWidth
             let cut = min(excess, max(widths[column] - minimum, 0))
             widths[column] -= cut
             excess -= cut
         }
+        if excess > 0 { widths = natural }
 
-        return zip(cells, ids).map { cells, id in
+        return cells.map { cells in
             // Pad the text before adding color, because color has no width.
-            var columns: [(text: String, padding: Int)] = []
-            for (column, width) in widths.enumerated() where column == 0 || width > 0 {
-                let text = TextStyle.truncated(column < cells.count ? cells[column] : "", to: width)
-                columns.append((column == 0 ? style.bold(text) : text, width - text.count))
-            }
-            if !id.isEmpty { columns.append((id, 0)) }
-            while columns.count > 1, columns.last?.text.isEmpty == true { columns.removeLast() }
-            return columns.enumerated().map { index, column in
-                index == columns.count - 1
-                    ? column.text : column.text + String(repeating: " ", count: column.padding + 2)
+            let columns = zip(cells, widths).enumerated().filter { $0.offset == 0 || $0.element.1 > 0 }
+            let last = columns.last { !$0.element.0.isEmpty }?.offset ?? 0
+            return columns.filter { $0.offset <= last }.map { offset, column in
+                let text = TextStyle.truncated(column.0, to: column.1)
+                let padding = offset == last ? "" : String(repeating: " ", count: column.1 - text.count + 2)
+                return (offset == 0 ? style.bold(text) : text) + padding
             }.joined()
         }.joined(separator: "\n")
     }
@@ -79,6 +76,8 @@ enum OrganizerText {
 
     /// Returns `key: value` lines for an object: `first` in its order, and then the object's other members.
     ///
+    /// Nothing is cut, because this is where a person looks for the whole of something.
+    ///
     /// - Parameter shown: The object's keys that `first` shows in its own form.
     static func object(
         _ object: JSONText,
@@ -86,6 +85,7 @@ enum OrganizerText {
         shown: Set<String>,
         style: TextStyle
     ) -> String {
+        let style = TextStyle(usesColor: style.usesColor)
         guard case .object(let members) = object else { return GenericText.format(object, style: style) }
         let leading = first.compactMap { key, value -> JSONText.Member? in
             guard let value, !value.isEmpty else { return nil }
@@ -153,6 +153,12 @@ enum OrganizerInput {
             throw ValidationError("The input isn't a JSON array of alarms.")
         }
         return value
+    }
+
+    /// Throws a usage error for a page that a tool would ignore or change.
+    static func validatePage(limit: Int?, offset: Int? = nil) throws {
+        guard limit.map({ $0 >= 1 }) ?? true else { throw ValidationError("--limit must be at least 1.") }
+        guard offset.map({ $0 >= 0 }) ?? true else { throw ValidationError("--offset can't be negative.") }
     }
 
     /// Returns `call`, or throws a usage error if it would change nothing.

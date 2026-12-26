@@ -24,6 +24,9 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
         )
         assertUsageError("contacts", "search")
         assertUsageError("contacts", "search", "--limit", "3")
+        assertUsageError("contacts", "search", "--name", "Jane", "--limit", "0")
+        assertUsageError("contacts", "list", "--limit", "0")
+        assertUsageError("contacts", "list", "--offset=-1")
     }
 
     func testCreate() throws {
@@ -88,7 +91,9 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
             try toolCall("contacts", "edit", "c1", "--input", file.path).arguments,
             ["identifier": "c1", "postalAddresses": ["home": ["street": "1 Main St", "city": "Portland"]]]
         )
-        for text in ["[]", #"{"home":"1 Main St"}"#] {
+        for text in [
+            "[]", #"{"home":"1 Main St"}"#, #"{"home":{}}"#, #"{"home":{"streetAddress":"1 Main St"}}"#,
+        ] {
             try Data(text.utf8).write(to: file)
             assertUsageError("contacts", "edit", "c1", "--input", file.path)
         }
@@ -124,6 +129,16 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
         XCTAssertEqual(
             ContactsCommand.Me.text(for: contact, style: .plain),
             "name: Jane Doe\nid: c1\nbirthDate: 1990-04-15\nemail: j@example.com"
+        )
+    }
+
+    func testAnAddressIsWholeOnATerminal() throws {
+        let contact = try JSONText(
+            parsing: #"{"address":[{"addressLocality":"Portland","streetAddress":"123 Main Street"}],"name":"Acme"}"#
+        )
+        XCTAssertEqual(
+            ContactsCommand.Me.text(for: contact, style: TextStyle(width: 20)),
+            "name: Acme\naddress:\n  addressLocality: Portland  streetAddress: 123 Main Street"
         )
     }
 }
