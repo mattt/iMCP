@@ -727,6 +727,42 @@ final class HomeHelperPairingTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    /// A call that is in flight when the helper closes the connection, as when it quits, ends with an error.
+    func testACallEndsWhenTheHelperClosesTheConnection() async throws {
+        let key = HomeHelperPairing.generateKey()
+        let backend = WaitingHomeBackend()
+        let server = HelperServer(backend: backend, credential: .key(key))
+        let port = try await server.start()
+        let connection = NWConnection(
+            host: .ipv4(.loopback),
+            port: port,
+            using: HomeHelperPairing.parameters(key: key)
+        )
+        let client = MCP.Client(name: "iMCP", version: "1")
+        _ = try await client.connect(transport: HomeHelperTransport(connection: connection))
+
+        let ended = expectation(description: "The call ends")
+        let call = Task {
+            defer { ended.fulfill() }
+            return try await HomeService().forward(client, over: connection, "homes_list", [:])
+        }
+        await backend.waitUntilCalled()
+        XCTAssertEqual(connection.state, .ready)
+        await server.stop()
+        await fulfillment(of: [ended], timeout: 10)
+
+        // Disconnecting ends the call if the lost connection didn't.
+        await client.disconnect()
+        do {
+            _ = try await call.value
+            XCTFail("A call whose connection is lost must fail.")
+        } catch {
+            // `HomeService` reports any other error as a lost connection, and a `HomeError` as the helper's answer.
+            XCTAssertFalse(error is HomeError, "\(error)")
+        }
+        XCTAssertEqual(connection.state, .cancelled)
+    }
+
     /// A Home tool call that the client cancels gets no response, not a late error result.
     func testACancelledToolCallGetsNoResponse() async throws {
         let key = HomeHelperPairing.generateKey()
