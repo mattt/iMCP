@@ -56,7 +56,7 @@ struct ContactsCommand: ServiceCommand {
             )
         ]
 
-        @Option(help: "The name to find.")
+        @Option(parsing: .unconditional, help: "The name to find.")
         var name: String?
 
         @Option(help: ArgumentHelp("The phone number to find.", valueName: "number"))
@@ -78,6 +78,7 @@ struct ContactsCommand: ServiceCommand {
             guard name != nil || phone != nil || email != nil else {
                 throw ValidationError("Give at least one of --name, --phone, and --email.")
             }
+            try OrganizerInput.validatePage(limit: limit)
         }
 
         func call() -> ToolCall {
@@ -113,6 +114,10 @@ struct ContactsCommand: ServiceCommand {
         var offset: Int?
 
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit, offset: offset)
+        }
 
         func call() -> ToolCall {
             Self.use.call(["limit": limit, "offset": offset])
@@ -197,13 +202,13 @@ extension ContactsCommand {
             "birthday": "birthday",
         ]
 
-        @Option(help: "The person's family name.")
+        @Option(parsing: .unconditional, help: "The person's family name.")
         var familyName: String?
 
-        @Option(help: "The name of the person's organization.")
+        @Option(parsing: .unconditional, help: "The name of the person's organization.")
         var organizationName: String?
 
-        @Option(help: "The person's job title.")
+        @Option(parsing: .unconditional, help: "The person's job title.")
         var jobTitle: String?
 
         @Option(
@@ -234,15 +239,31 @@ extension ContactsCommand {
             try Labeled.validate(email, flag: "--email")
         }
 
-        func inputs() throws -> [String: (any ToolInput)?] {
-            let addresses = try input.value()
-            if let addresses {
-                guard case .object(let labels) = addresses,
-                    labels.values.allSatisfy({ if case .object = $0 { true } else { false } })
-                else {
-                    throw ValidationError("The input isn't a JSON object with an address for each label.")
+        /// Throws unless `addresses` is an object with an address for each label.
+        ///
+        /// The tool ignores a key that it doesn't know, and would replace the contact's address with an empty one.
+        private static func validate(addresses: Value) throws {
+            let keys: Set<String> = ["street", "city", "state", "postalCode", "country"]
+            guard case .object(let labels) = addresses else {
+                throw ValidationError("The input isn't a JSON object with an address for each label.")
+            }
+            for (label, address) in labels {
+                guard case .object(let parts) = address, !parts.isEmpty else {
+                    throw ValidationError("The address \"\(label)\" isn't a JSON object with parts.")
+                }
+                for (key, part) in parts {
+                    guard keys.contains(key), case .string = part else {
+                        throw ValidationError(
+                            "The address \"\(label)\" can have only a street, city, state, postalCode, and country, each a string. \"\(key)\" isn't one."
+                        )
+                    }
                 }
             }
+        }
+
+        func inputs() throws -> [String: (any ToolInput)?] {
+            let addresses = try input.value()
+            if let addresses { try Self.validate(addresses: addresses) }
             return [
                 "family-name": familyName,
                 "organization-name": organizationName,
@@ -275,7 +296,7 @@ extension ContactsCommand {
             ToolUse("contacts_create", Fields.properties.merging(["given-name": "givenName"]) { $1 })
         ]
 
-        @Option(help: "The person's given name.")
+        @Option(parsing: .unconditional, help: "The person's given name.")
         var givenName: String
 
         @OptionGroup var fields: Fields
@@ -301,6 +322,8 @@ extension ContactsCommand {
                 This command changes your contacts. Properties without a flag stay as they are.
                 --phone replaces every phone number of the contact, --email every email address,
                 and --input every postal address, so give the ones to keep too.
+                iMCP keeps one value for each label, and its results don't show labels,
+                so look at the contact in the Contacts app first.
                 For postal addresses, --input reads a JSON object with an address for each label.
                 An address has a street, city, state, postalCode, and country.
 
@@ -317,7 +340,7 @@ extension ContactsCommand {
         @Argument(help: "The contact's identifier, from \"imcp contacts search\".")
         var id: String
 
-        @Option(help: "The person's given name.")
+        @Option(parsing: .unconditional, help: "The person's given name.")
         var givenName: String?
 
         @OptionGroup var fields: Fields

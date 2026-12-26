@@ -78,6 +78,19 @@ final class CalendarCommandTests: OrganizerCommandTestCase {
         assertUsageError("calendar", "events", "create", "--title", "Lunch")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall(
+                ["calendar", "events", "edit", "a", "--title", "- Trip", "--location", "- Here", "--notes", "- Milk"]
+            ).arguments,
+            ["identifier": "a", "title": "- Trip", "location": "- Here", "notes": "- Milk"]
+        )
+        XCTAssertEqual(
+            try toolCall("calendar", "events", "list", "--query", "-1").arguments,
+            ["query": "-1"]
+        )
+    }
+
     func testAlarmsFromAFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -251,18 +264,24 @@ final class CalendarCommandTests: OrganizerCommandTestCase {
         )
     }
 
-    func testRowsCutTheNameAndKeepTheIdentifier() {
+    func testRowsAreCutToTheTerminalButKeepDatesAndIdentifiers() {
         let rows = [
-            OrganizerText.Row(name: "A name that is much too long to fit", details: ["Tomorrow"], id: "0123456789"),
-            OrganizerText.Row(name: "B", details: [nil], id: nil),
+            OrganizerText.Row(
+                name: "A name that is much too long to fit",
+                when: "2026-12-26 09:30",
+                details: ["Personal calendar", "Conference room"],
+                id: "0123456789"
+            ),
+            OrganizerText.Row(name: "B", details: [nil, nil]),
         ]
         XCTAssertEqual(
-            OrganizerText.list(rows, style: TextStyle(width: 40)),
-            "A name that is mu…  Tomorrow  0123456789\nB"
+            OrganizerText.list(rows, style: TextStyle(width: 80)),
+            "A name that is …  2026-12-26 09:30  Personal calendar  Conference r…  0123456789\nB"
         )
         XCTAssertEqual(
-            OrganizerText.list(rows, style: TextStyle(width: 10)),
-            "A name that is …  Tomorrow  0123456789\nB"
+            OrganizerText.list(rows, style: TextStyle(width: 40)),
+            OrganizerText.list(rows, style: .plain),
+            "Lines that can't fit are whole"
         )
         XCTAssertEqual(OrganizerText.list([], style: TextStyle(width: 10)), "")
     }

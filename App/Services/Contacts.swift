@@ -105,6 +105,13 @@ final class ContactsService: Service {
         )
     }
 
+    /// The contacts that every one of `results` has, in the order of the first result.
+    static func contactsInEveryResult(_ results: [[CNContact]]) -> [CNContact] {
+        guard let first = results.first else { return [] }
+        let others = results.dropFirst().map { Set($0.map(\.identifier)) }
+        return first.filter { contact in others.allSatisfy { $0.contains(contact.identifier) } }
+    }
+
     var isActivated: Bool {
         get async {
             let status = CNContactStore.authorizationStatus(for: .contacts)
@@ -221,15 +228,12 @@ final class ContactsService: Service {
                 )
             }
 
-            let finalPredicate =
-                predicates.count == 1
-                ? predicates[0]
-                : NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
-
+            // Contacts doesn't support compound predicates, so search with each one.
             let contacts = try await self.runContactStore {
-                try self.contactStore.unifiedContacts(
-                    matching: finalPredicate,
-                    keysToFetch: contactKeys
+                Self.contactsInEveryResult(
+                    try predicates.map {
+                        try self.contactStore.unifiedContacts(matching: $0, keysToFetch: contactKeys)
+                    }
                 )
             }
 

@@ -80,7 +80,10 @@ extension NotesCommand {
             )
         ]
 
-        @Option(help: ArgumentHelp("Only notes with this text in the title or contents.", valueName: "text"))
+        @Option(
+            parsing: .unconditional,
+            help: ArgumentHelp("Only notes with this text in the title or contents.", valueName: "text")
+        )
         var query: String?
 
         @Option(
@@ -131,13 +134,21 @@ extension NotesCommand {
         @Flag(help: "Include notes in Recently Deleted.")
         var includeRecentlyDeleted = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most notes to print.", transform: PositiveNumber.parse)
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most notes to print, up to 100. The default is 30.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "Continue after an earlier list, with the cursor that it printed and the same flags.")
         var cursor: String?
 
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit)
+        }
 
         func call() -> ToolCall {
             Self.use.call([
@@ -163,8 +174,8 @@ extension NotesCommand {
             NoteText.list(result, style: style) { note in
                 OrganizerText.Row(
                     name: note["name"]?.scalarText ?? "",
+                    when: note["dateModified"]?.scalarText.map { LocalTime.text($0) },
                     details: [
-                        note["dateModified"]?.scalarText.map { LocalTime.text($0) },
                         note["isPartOf"]?["name"]?.scalarText,
                         note["isPinned"] == .bool(true) ? "pinned" : nil,
                         note["isLocked"] == .bool(true) ? "locked" : nil,
@@ -175,9 +186,12 @@ extension NotesCommand {
         }
 
         static func notes(for result: JSONText) -> [String] {
-            // The description is what the search left out, which a person can't tell from the list.
-            [result["description"]?.scalarText].compactMap { $0 }
-                + ResultNote.nextPage(flag: "--cursor", value: result["nextCursor"])
+            // What the search left out, which a person can't tell from the list.
+            var notes = [result["description"]?.scalarText].compactMap { $0 }
+            if let ids = result["unreadableNoteIDs"]?.elements?.compactMap(\.scalarText), !ids.isEmpty {
+                notes.append("unreadableNoteIDs: \(ids.joined(separator: ", "))")
+            }
+            return notes + ResultNote.nextPage(flag: "--cursor", value: result["nextCursor"])
         }
     }
 
@@ -241,6 +255,7 @@ extension NotesCommand {
                 This command adds a note through the Notes app, which opens if it isn't open.
                 The first time, macOS asks at the Mac whether iMCP can control Notes.
                 It needs "Allow tools that make changes" for Notes in iMCP's settings.
+                For text that starts with three or more hyphens, use --body="---" or --input.
 
                 Tool: notes_create
                 """
@@ -260,10 +275,10 @@ extension NotesCommand {
             )
         ]
 
-        @Option(help: "The note's title, which is its first line.")
+        @Option(parsing: .unconditional, help: "The note's title, which is its first line.")
         var title: String
 
-        @Option(help: "The note's text after the title.")
+        @Option(parsing: .unconditional, help: "The note's text after the title.")
         var body: String?
 
         @OptionGroup var input: InputOptions
@@ -411,7 +426,7 @@ extension NotesCommand {
                 ToolUse("notes_create_folder", ["name": "name", "parent": "parent", "account": "account"])
             ]
 
-            @Option(help: "The folder's name.")
+            @Option(parsing: .unconditional, help: "The folder's name.")
             var name: String
 
             @Option(

@@ -882,7 +882,8 @@ and checks the other's code signature.
 The CLI accepts only an app signed by team `TTY35UM57S`
 with the identifier `co.dododo.iMCP`,
 and the app accepts only a CLI signed by the same team
-with the identifier `imcp-server`.
+with the identifier `imcp`,
+or `imcp-server` for a CLI from an earlier release.
 Requests from MCP clients are read by the CLI from `stdin`
 and relayed to the app;
 responses from the app are received by the CLI and written to `stdout`.

@@ -61,6 +61,7 @@ final class RemindersCommandTests: OrganizerCommandTestCase {
             )
         )
         assertUsageError("reminders", "search")
+        assertUsageError("reminders", "search", "milk", "--limit", "0")
     }
 
     func testViewAndLocate() throws {
@@ -150,6 +151,32 @@ final class RemindersCommandTests: OrganizerCommandTestCase {
         assertUsageError("reminders", "edit", "r1", "--no-alarms", "--alarm", "1d")
     }
 
+    func testTextCanStartWithAHyphen() throws {
+        XCTAssertEqual(
+            try toolCall("reminders", "create", "--title", "- Trip", "--notes", "- passport").arguments,
+            ["title": "- Trip", "notes": "- passport"]
+        )
+        XCTAssertEqual(
+            try toolCall("reminders", "lists", "rename", "--name", "- Old", "--title", "- New").arguments,
+            ["name": "- Old", "title": "- New"]
+        )
+    }
+
+    func testAlarmsFromAFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"[{"type":"proximity","address":"1 Main St, Portland"}]"#.utf8).write(to: file)
+        let alarms: Value = [["type": "proximity", "address": "1 Main St, Portland"]]
+        XCTAssertEqual(
+            try toolCall("reminders", "create", "--title", "Milk", "--input", file.path).arguments,
+            ["title": "Milk", "alarms": alarms]
+        )
+        XCTAssertEqual(
+            try toolCall("reminders", "edit", "r1", "--input", file.path).arguments,
+            ["identifier": "r1", "alarms": alarms]
+        )
+    }
+
     func testCompleteAndDelete() throws {
         XCTAssertEqual(
             try toolCall("reminders", "complete", "r1", "r2", "--completion-date", "2026-12-24"),
@@ -170,6 +197,11 @@ final class RemindersCommandTests: OrganizerCommandTestCase {
             try toolCall("reminders", "delete", "r1", "r2"),
             ToolCall(tool: "reminders_delete_batch", arguments: ["identifiers": ["r1", "r2"]])
         )
+        XCTAssertEqual(
+            try toolCall("reminders", "delete", "r1", "r1"),
+            ToolCall(tool: "reminders_delete", arguments: ["identifier": "r1"])
+        )
+        XCTAssertEqual(try RemindersCommand.Delete.parse(["r1", "r2", "r1"]).question, "Delete 2 reminders?")
         XCTAssertEqual(try RemindersCommand.Delete.parse(["r1"]).question, #"Delete the reminder "r1"?"#)
         XCTAssertEqual(try RemindersCommand.Delete.parse(["r1", "r2"]).question, "Delete 2 reminders?")
         assertUsageError("reminders", "complete")
@@ -300,7 +332,7 @@ final class RemindersOneShotTests: XCTestCase {
         let outcome = await runner.run("reminders", "complete", "r1", "r2")
         XCTAssertEqual(outcome.exitCode, 1)
         XCTAssertEqual(outcome.text, "Milk  completed  r1\nfailed  No reminder found.  r2\n")
-        XCTAssertEqual(outcome.errors, "imcp: 1 of 2 reminders didn't change as asked.\n")
+        XCTAssertEqual(outcome.errors, "imcp: 1 of 2 reminders failed, were skipped, or may not have changed.\n")
 
         let json = await runner.run("reminders", "complete", "r1", "r2", "--json")
         XCTAssertEqual(json.exitCode, 1)

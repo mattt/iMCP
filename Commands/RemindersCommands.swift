@@ -87,7 +87,10 @@ extension RemindersCommand {
         @Option(help: ArgumentHelp("Only reminders in this list. Repeat the flag for more.", valueName: "title"))
         var list: [String] = []
 
-        @Option(help: ArgumentHelp("Only reminders with this text in the title.", valueName: "text"))
+        @Option(
+            parsing: .unconditional,
+            help: ArgumentHelp("Only reminders with this text in the title.", valueName: "text")
+        )
         var query: String?
 
         @OptionGroup var output: OutputOptions
@@ -172,6 +175,10 @@ extension RemindersCommand {
         var offset: Int?
 
         @OptionGroup var output: OutputOptions
+
+        func validate() throws {
+            try OrganizerInput.validatePage(limit: limit, offset: offset)
+        }
 
         func call() -> ToolCall {
             Self.use.call([
@@ -263,7 +270,7 @@ extension RemindersCommand {
             "input": "alarms",
         ]
 
-        @Option(help: "The reminder's notes.")
+        @Option(parsing: .unconditional, help: "The reminder's notes.")
         var notes: String?
 
         @Option(help: "A URL for the reminder.")
@@ -279,7 +286,7 @@ extension RemindersCommand {
 
         @Option(
             help: ArgumentHelp(
-                "When the reminder is due: a date, such as 2026-12-28, or a date and time, such as \"2026-12-28 09:00\".",
+                "When the reminder is due: a date, such as 2026-12-28, or a date and time, such as \"2026-12-28 09:00\". A reminder due at 00:00 is printed as a date only, except by view and search.",
                 valueName: "date"
             )
         )
@@ -353,7 +360,7 @@ extension RemindersCommand {
             ToolUse("reminders_create", Fields.properties.merging(["title": "title"]) { $1 })
         ]
 
-        @Option(help: "The reminder's title.")
+        @Option(parsing: .unconditional, help: "The reminder's title.")
         var title: String
 
         @OptionGroup var fields: Fields
@@ -402,7 +409,7 @@ extension RemindersCommand {
         @Argument(help: "The reminder's identifier, from \"imcp reminders list\".")
         var id: String
 
-        @Option(help: "The reminder's new title.")
+        @Option(parsing: .unconditional, help: "The reminder's new title.")
         var title: String?
 
         @Flag(inversion: .prefixedNo, help: "Whether the reminder is completed.")
@@ -461,7 +468,7 @@ extension RemindersCommand {
 
                 This command changes your reminders, up to 50 at a time.
                 A reminder that repeats moves to its next date.
-                The command fails if any reminder didn't change as asked, and prints what happened to each one.
+                The command fails if any reminder may not have changed, and prints what happened to each one.
 
                 Tool: reminders_complete
                 """
@@ -530,12 +537,18 @@ extension RemindersCommand {
             try ReminderBatch.validate(id)
         }
 
+        /// The identifiers without repeats, in the order given.
+        private var unique: [String] {
+            var seen: Set<String> = []
+            return id.filter { seen.insert($0).inserted }
+        }
+
         var question: String {
-            id.count == 1 ? "Delete the reminder \"\(id[0])\"?" : "Delete \(id.count) reminders?"
+            unique.count == 1 ? "Delete the reminder \"\(unique[0])\"?" : "Delete \(unique.count) reminders?"
         }
 
         func call() -> ToolCall {
-            id.count == 1 ? Self.one.call(["id": id[0]]) : Self.several.call(["id": id])
+            unique.count == 1 ? Self.one.call(["id": unique[0]]) : Self.several.call(["id": unique])
         }
     }
 }
@@ -580,7 +593,7 @@ enum ReminderBatch {
         guard let status = result["status"]?.scalarText, status != "completed" else { return nil }
         let results = result["results"]?.elements ?? []
         let failures = results.filter { !["succeeded", "unchanged"].contains($0["status"]?.scalarText) }
-        return "\(failures.count) of \(results.count) reminders didn't change as asked."
+        return "\(failures.count) of \(results.count) reminders failed, were skipped, or may not have changed."
     }
 
     static func text(for result: JSONText, style: TextStyle) -> String {
@@ -622,7 +635,10 @@ extension RemindersCommand {
             @Argument(help: "The list's identifier, from \"imcp reminders lists list\".")
             var id: String?
 
-            @Option(help: ArgumentHelp("The list's title now, in place of its identifier.", valueName: "title"))
+            @Option(
+                parsing: .unconditional,
+                help: ArgumentHelp("The list's title now, in place of its identifier.", valueName: "title")
+            )
             var name: String?
 
             func validate() throws {
@@ -711,7 +727,7 @@ extension RemindersCommand.Lists {
         )
         static let uses = [ToolUse("reminders_lists_create", ["title": "title", "color": "color"])]
 
-        @Option(help: "The list's title.")
+        @Option(parsing: .unconditional, help: "The list's title.")
         var title: String
 
         @Option(
@@ -753,7 +769,7 @@ extension RemindersCommand.Lists {
 
         @OptionGroup var selector: Selector
 
-        @Option(help: "The list's new title.")
+        @Option(parsing: .unconditional, help: "The list's new title.")
         var title: String?
 
         @Option(
@@ -798,7 +814,7 @@ extension RemindersCommand.Lists {
 
         @OptionGroup var selector: Selector
 
-        @Option(help: "The list's new title.")
+        @Option(parsing: .unconditional, help: "The list's new title.")
         var title: String
 
         @OptionGroup var output: OutputOptions
@@ -859,8 +875,8 @@ enum ReminderText {
         let rows = reminders.map { reminder in
             OrganizerText.Row(
                 name: title(of: reminder) ?? "",
+                when: due(of: reminder),
                 details: [
-                    due(of: reminder),
                     list(of: reminder),
                     priority(of: reminder).map { "\($0) priority" },
                     isCompleted(reminder) ? "completed" : nil,
