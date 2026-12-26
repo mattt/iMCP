@@ -222,6 +222,26 @@ final class FilesCommandTests: XCTestCase {
         )
     }
 
+    func testWriteAndAppendKeepAByteOrderMark() async throws {
+        var runner = try runner { _ in Self.text("{}") }
+        let marked = Data([0xEF, 0xBB, 0xBF]) + Data("a,b\n".utf8)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try marked.write(to: url)
+        runner.input = marked
+        for arguments in [
+            ["write", "D/a", "--input", url.path], ["write", "D/a"], ["append", "D/a", "--input", "-"],
+        ] {
+            let outcome =
+                arguments.count == 2
+                ? await runner.run("files", arguments[0], arguments[1])
+                : await runner.run("files", arguments[0], arguments[1], arguments[2], arguments[3])
+            XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+            let content = app.calls.last?.arguments?["content"]?.stringValue
+            XCTAssertEqual(content.map { Data($0.utf8) }, marked, "\(arguments)")
+        }
+    }
+
     func testWriteWithoutTextNeverCallsTheTool() async throws {
         var runner = try runner { _ in Self.text("{}") }
         let missing = await runner.run("files", "write", "D/a", "--input", "/nonexistent/file")

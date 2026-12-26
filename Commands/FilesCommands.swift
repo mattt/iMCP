@@ -480,12 +480,12 @@ struct FilesCommand: ServiceCommand {
         var content = ""
         // `call()` runs before the command reports its failures, so this reports a file that can't be read.
         try command.reportingFailures { environment in
-            if let text = try input.text() { return content = text }
-            guard !environment.isInputTerminal else {
+            guard input.path != nil || !environment.isInputTerminal else {
                 throw ValidationError("Give the text with --input <file>, or send it to standard input.")
             }
-            guard let text = String(data: try environment.readFile("-"), encoding: .utf8) else {
-                throw ValidationError("Standard input isn't UTF-8 text.")
+            // `InputOptions.text()` drops a byte order mark, which is a part of the file.
+            guard let text = String(validating: try environment.readFile(input.path ?? "-"), as: UTF8.self) else {
+                throw ValidationError("\(input.path ?? "Standard input") isn't UTF-8 text.")
             }
             content = text
         }
