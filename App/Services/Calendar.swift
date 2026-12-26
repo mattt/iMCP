@@ -1282,6 +1282,15 @@ final class CalendarService: Service {
         isAllDay: Bool?,
         calendar: Calendar = .current
     ) {
+        // EventKit removes or moves alarms, in place, when isAllDay changes.
+        let wasAllDay = event.isAllDay
+        let alarms = event.alarms?.compactMap { $0.copy() as? EKAlarm }
+        defer {
+            if event.isAllDay != wasAllDay, let alarms {
+                event.alarms = alarms
+            }
+        }
+
         guard isAllDay ?? event.isAllDay else {
             // EventKit cuts the dates of an all-day event to whole days when they're set.
             if isAllDay == false {

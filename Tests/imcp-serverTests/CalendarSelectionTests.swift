@@ -540,6 +540,21 @@ final class CalendarEventDateTests: XCTestCase {
         }
     }
 
+    /// EventKit removes or moves the alarms of an event when `isAllDay` changes.
+    func testAlarmsStayWhenIsAllDayChanges() {
+        let offsets: [TimeInterval] = [-86400, -3600, -600]
+
+        let timed = event(from: date(27, 9), to: date(27, 10))
+        timed.alarms = offsets.map { EKAlarm(relativeOffset: $0) }
+        CalendarService.setDates(of: timed, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(timed.alarms?.map(\.relativeOffset).sorted(), offsets)
+
+        let allDay = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        allDay.alarms = offsets.map { EKAlarm(relativeOffset: $0) }
+        CalendarService.setDates(of: allDay, start: date(28, 9), end: date(28, 10), isAllDay: false)
+        XCTAssertEqual(allDay.alarms?.map(\.relativeOffset).sorted(), offsets)
+    }
+
     /// An event that ends at midnight doesn't reach into the day that starts then.
     func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
         let evening = event(from: date(27, 20), to: date(28, 0))
