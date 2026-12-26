@@ -1074,18 +1074,13 @@ final class CalendarService: Service {
 
             // An inverted range only fails at save, after the shared EKEvent
             // has been mutated; check the effective bounds first.
-            let effectiveStart = newStartDate ?? event.startDate
-            let effectiveEnd = newEndDate ?? event.endDate
-            if let effectiveStart, let effectiveEnd, effectiveEnd < effectiveStart {
-                let formatter = ISO8601DateFormatter()
-                formatter.timeZone = .current
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            "End date \(formatter.string(from: effectiveEnd)) is before start date \(formatter.string(from: effectiveStart))."
-                    ]
+            if let effectiveStart = newStartDate ?? event.startDate,
+                let effectiveEnd = newEndDate ?? event.endDate
+            {
+                try Self.requireOrder(
+                    start: effectiveStart,
+                    end: effectiveEnd,
+                    isAllDay: arguments["isAllDay"]?.boolValue ?? event.isAllDay
                 )
             }
 
@@ -1252,6 +1247,26 @@ final class CalendarService: Service {
             result.identifier = event.eventIdentifier
             return result
         }
+    }
+
+    /// Throws an error for an end before the start.
+    ///
+    /// Only the days count for an all-day event,
+    /// so a date-only end can be the day of a start that has a time.
+    static func requireOrder(start: Date, end: Date, isAllDay: Bool, calendar: Calendar = .current) throws {
+        let first = isAllDay ? calendar.startOfDay(for: start) : start
+        guard end < first else { return }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        throw NSError(
+            domain: "CalendarError",
+            code: 2,
+            userInfo: [
+                NSLocalizedDescriptionKey:
+                    "End date \(formatter.string(from: end)) is before start date \(formatter.string(from: start))."
+            ]
+        )
     }
 
     /// Changes when an event happens. A `nil` argument leaves that part of the event as it is.

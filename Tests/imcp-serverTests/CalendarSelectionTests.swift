@@ -570,6 +570,12 @@ final class CalendarEventDateTests: XCTestCase {
         XCTAssertEqual(timed.endDate, date(29, 0))
     }
 
+    func testAnAllDayEventCanEndOnTheDayOfATimedStart() {
+        XCTAssertNoThrow(try CalendarService.requireOrder(start: date(27, 9), end: date(27, 0), isAllDay: true))
+        XCTAssertThrowsError(try CalendarService.requireOrder(start: date(27, 9), end: date(26, 0), isAllDay: true))
+        XCTAssertThrowsError(try CalendarService.requireOrder(start: date(27, 9), end: date(27, 0), isAllDay: false))
+    }
+
     /// An event that ends at midnight doesn't reach into the day that starts then.
     func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
         let evening = event(from: date(27, 20), to: date(28, 0))
