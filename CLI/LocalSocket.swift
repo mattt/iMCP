@@ -540,9 +540,11 @@ enum LocalSocket {
                 tv_sec: Int(seconds),
                 tv_usec: max(1, Int32(attoseconds / 1_000_000_000_000))
             )
+            // After the peer closes the socket, macOS refuses the option with `EINVAL`.
+            // The line that the peer sent before it closed is still there, and a read can't block.
             guard
                 setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &interval, socklen_t(MemoryLayout<timeval>.size))
-                    == 0
+                    == 0 || errno == EINVAL
             else {
                 throw Error.posix(call: "setsockopt(SO_RCVTIMEO)", code: errno)
             }

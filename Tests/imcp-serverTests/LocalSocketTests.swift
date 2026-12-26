@@ -377,6 +377,22 @@ final class LocalSocketTests: XCTestCase {
         }
     }
 
+    func testReadLineReturnsALineFromAPeerThatClosed() throws {
+        var descriptors: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors), 0)
+        defer { close(descriptors[0]) }
+        XCTAssertEqual(write(descriptors[1], "reply\npart", 10), 10)
+        close(descriptors[1])
+
+        XCTAssertEqual(
+            try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2)),
+            Data("reply".utf8)
+        )
+        XCTAssertThrowsError(try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2))) {
+            XCTAssertEqual(($0 as? LocalSocket.Error)?.code, ECONNRESET)
+        }
+    }
+
     func testReadLineDeadlineCoversWholeLine() throws {
         let (reader, writer) = try socketPair()
         defer {
