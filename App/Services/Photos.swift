@@ -28,11 +28,11 @@ private let analyzeRequestTimeout: Duration = .seconds(10)
 /// Many clients end a tool call after 60 seconds,
 /// so a photo that isn't started by then gets an error and the call returns the others.
 private let analyzeBudget: Duration = .seconds(40)
-/// The longest edge of the image that `photos_analyze` loads for labels and animals.
-private let analyzeLabelDimension = 240
-/// The longest edge of the image that `photos_analyze` loads for text,
-/// which Vision often can't read in a smaller image.
-private let analyzeTextDimension = 1024
+/// The longest edge of the image that `photos_analyze` loads.
+/// Vision often can't read text in a smaller image.
+/// It also gives an image other labels at another size,
+/// so the size is the same whichever features the call asks for.
+private let analyzeDimension = 1024
 /// The most characters of text that `photos_analyze` returns for one photo,
 /// so that 30 photos of documents don't make a result too large for a client.
 private let maxAnalyzedTextLength = 2000
@@ -353,7 +353,9 @@ final class PhotosService: Service {
                 It can have mistakes or miss small print, \
                 and textTruncated is true when it was cut at \(maxAnalyzedTextLength) characters. \
                 For a video, only the still frame that Photos shows is analyzed. \
-                A photo that cannot be loaded or analyzed has an error instead of results.
+                A photo that cannot be loaded or analyzed has an error instead of results. \
+                A photo can still be downloading from iCloud; \
+                when its error says so, or says that the photo was not analyzed, call again with that id.
                 """,
             inputSchema: .object(
                 properties: [
@@ -364,10 +366,8 @@ final class PhotosService: Service {
                         maxItems: maxAnalyzeCount
                     ),
                     "features": .array(
-                        description: """
-                            What to find: labels, text, or animals; all three when absent. \
-                            text needs a larger image of each photo and takes longest.
-                            """,
+                        description:
+                            "What to find: labels, text, or animals; all three when absent. text takes longest.",
                         items: .string(enum: AnalysisFeature.allCases.map { .string($0.rawValue) }),
                         minItems: 1
                     ),
@@ -1649,11 +1649,6 @@ final class PhotosService: Service {
     struct AnalysisRequest: Equatable {
         var ids: [String]
         var features = Set(AnalysisFeature.allCases)
-
-        /// The longest edge of the image to load, which is larger when the request reads text.
-        var maxDimension: Int {
-            features.contains(.text) ? analyzeTextDimension : analyzeLabelDimension
-        }
     }
 
     static func analysisRequest(from arguments: [String: Value]) throws -> AnalysisRequest {
@@ -1879,7 +1874,7 @@ final class PhotosService: Service {
                 targetSize: Self.targetSize(
                     width: asset.pixelWidth,
                     height: asset.pixelHeight,
-                    maxDimension: request.maxDimension
+                    maxDimension: analyzeDimension
                 ),
                 contentMode: .aspectFit,
                 original: false,

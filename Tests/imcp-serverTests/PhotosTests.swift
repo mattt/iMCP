@@ -685,12 +685,10 @@ final class PhotosTests: XCTestCase {
     func testAnalysisArguments() throws {
         let defaults = try PhotosService.analysisRequest(from: ["ids": ["A"]])
         XCTAssertEqual(defaults.features, [.labels, .text, .animals])
-        XCTAssertEqual(defaults.maxDimension, 1024)
 
         let request = try PhotosService.analysisRequest(from: ["ids": ["B", "A"], "features": ["labels", "animals"]])
         XCTAssertEqual(request.ids, ["B", "A"])
         XCTAssertEqual(request.features, [.labels, .animals])
-        XCTAssertEqual(request.maxDimension, 240)
 
         let ids = (0 ..< 30).map { Value.string("\($0)") }
         XCTAssertEqual(try PhotosService.analysisRequest(from: ["ids": .array(ids)]).ids.count, 30)
@@ -827,6 +825,7 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(analysis.animals, [])
 
         let labels = try await PhotosService.analyze(sign, features: [.labels])
+        XCTAssertEqual(labels.labels, analysis.labels)
         XCTAssertNil(labels.text)
         XCTAssertNil(labels.animals)
     }
