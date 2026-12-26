@@ -118,7 +118,7 @@ extension CalendarCommand.Events {
 
         @Option(
             help: ArgumentHelp(
-                "The end of the range. A date without a time includes that day. The default is a week after the start, or a day when the start has no time.",
+                "The end of the range. A date without a time includes that day, and without --start, the list has only that day. The default is a week after the start, or a day when the start has no time.",
                 valueName: "date"
             )
         )
