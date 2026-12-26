@@ -240,6 +240,91 @@ final class MessagesFetchTests: XCTestCase {
         XCTAssertNil(try conversations(["query": "group 2001"], adding: oneFewer)["truncated"])
     }
 
+    func testMessagesOlderThanTheFirstPageAreFound() throws {
+        let sql = readMessages(3000)
+        let found = try search("from alice", adding: sql)
+        XCTAssertEqual(found.texts, ["Hello from Alice"])
+        XCTAssertFalse(found.truncated)
+
+        let unread = try search(nil, isRead: false, adding: sql)
+        XCTAssertEqual(
+            unread.texts,
+            ["Hello from someone else", "Hello from Carol", "Hello from Bob", "Hello from Alice"]
+        )
+        XCTAssertFalse(unread.truncated)
+    }
+
+    func testPagesNeitherRepeatNorSkipMessages() throws {
+        let found = try search("News", limit: 5000, adding: readMessages(3000))
+        XCTAssertEqual(found.texts, (1 ... 3000).reversed().map { "News \($0)" })
+        let everyTenth = try search("0", limit: 5000, adding: readMessages(3000)).texts
+        XCTAssertEqual(everyTenth.count, Set(everyTenth).count)
+        XCTAssertEqual(everyTenth, (1 ... 3000).reversed().map { "News \($0)" }.filter { $0.contains("0") })
+    }
+
+    func testMessageSearchSaysWhenItLeftSomeOut() throws {
+        let sql = readMessages(3000)
+        let cut = try search("from alice", maxScanned: 2000, adding: sql)
+        XCTAssertEqual(cut.texts, [])
+        XCTAssertTrue(cut.truncated)
+
+        // A full page isn't cut, and neither is a search that read the last message.
+        XCTAssertFalse(try search("News", maxScanned: 2000, adding: sql).truncated)
+        XCTAssertFalse(try search("nothing", maxScanned: 3006, adding: sql).truncated)
+    }
+
+    func testATruncatedSearchSaysWhereToGoOn() throws {
+        // Bob's messages are a second apart, and the others are older.
+        let database = try makeDatabase(
+            adding: readMessages(3000) + "UPDATE message SET date = date * 1000000000 WHERE ROWID > 100;"
+        )
+        func search(before end: Date?) throws -> [String: Value] {
+            try MessageService.messages(
+                matching: end.map { .dateRange(Date(timeIntervalSinceReferenceDate: -1) ..< $0) } ?? .all,
+                query: "from alice",
+                isRead: nil,
+                limit: 30,
+                maxScanned: 2000,
+                in: database,
+                attachments: { _ in [:] }
+            )
+        }
+        let first = try search(before: nil)
+        XCTAssertEqual(first["hasPart"], [])
+        XCTAssertEqual(first["truncated"], true)
+        // The last message read, 1001, is at 11,001 seconds.
+        let end = try XCTUnwrap(first["searchedBackTo"]?.stringValue)
+        XCTAssertEqual(end, Date(timeIntervalSinceReferenceDate: 11_002).formatted(.iso8601))
+
+        let second = try search(before: try Date(end, strategy: .iso8601))
+        XCTAssertEqual(second["hasPart"]?.arrayValue?.count, 1)
+        XCTAssertNil(second["truncated"])
+        XCTAssertNil(second["searchedBackTo"])
+    }
+
+    func testMessagesDeletedDuringASearchDoNotHideOthers() throws {
+        let database = try makeDatabase(adding: readMessages(3000))
+        var pages = 0
+        let result = try MessageService.messages(
+            matching: .all,
+            query: "News 1900",
+            isRead: nil,
+            limit: 30,
+            in: database,
+            attachments: { _ in
+                pages += 1
+                if pages == 1 {
+                    // The first page ends at 1977, so 1900 moves from the second page's place into the first's.
+                    sqlite3_exec(database.db, "DELETE FROM message WHERE ROWID > 2900", nil, nil, nil)
+                }
+                return [:]
+            }
+        )
+        XCTAssertEqual(result["hasPart"], [])
+        XCTAssertEqual(result["truncated"], true)
+        XCTAssertNotNil(result["searchedBackTo"])
+    }
+
     func testConversationArgumentsThatAreWrongAreRejected() {
         for (arguments, message) in [
             (["query": 5], "query has the wrong type"),
@@ -378,6 +463,36 @@ final class MessagesFetchTests: XCTestCase {
     private func chats(_ arguments: [String: Value], adding sql: String = "") throws -> [String] {
         let graph = try XCTUnwrap(conversations(arguments, adding: sql)["@graph"]?.arrayValue)
         return graph.compactMap { $0.objectValue?["@id"]?.stringValue }
+    }
+
+    /// The texts of the messages that `messages_fetch` returns, and whether it says that it left some out.
+    private func search(
+        _ query: String?,
+        isRead: Bool? = nil,
+        limit: Int = 30,
+        maxScanned: Int = 50_000,
+        adding sql: String
+    ) throws -> (texts: [String], truncated: Bool) {
+        let result = try MessageService.messages(
+            matching: .all,
+            query: query,
+            isRead: isRead,
+            limit: limit,
+            maxScanned: maxScanned,
+            in: makeDatabase(adding: sql),
+            attachments: { _ in [:] }
+        )
+        let messages = try XCTUnwrap(result["hasPart"]?.arrayValue)
+        return (messages.compactMap { $0.objectValue?["text"]?.stringValue }, result["truncated"] == true)
+    }
+
+    /// Adds read messages from Bob, newer than the others.
+    private func readMessages(_ count: Int) -> String {
+        """
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(count))
+        INSERT INTO message SELECT 100 + i, 'new-' || i, 'News ' || i, NULL, 2, 10000 + i, 0, 20000, 'iMessage' FROM n;
+        INSERT INTO chat_message_join SELECT 2, ROWID FROM message WHERE ROWID > 100;
+        """
     }
 
     /// Counts the queries that look up the handles of a requested participant.
