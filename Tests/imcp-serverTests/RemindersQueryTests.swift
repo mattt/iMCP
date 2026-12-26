@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 import XCTest
 
@@ -93,6 +94,20 @@ final class RemindersQueryTests: XCTestCase {
         XCTAssertEqual(calendar.component(.hour, from: midnight), 0)
         XCTAssertThrowsError(try RemindersQuery.parseCompletionDate("soon", calendar: calendar)) {
             XCTAssertEqual(($0 as? RemindersInputError)?.code, "invalid_completion_date")
+        }
+    }
+
+    /// The strings are ISO 8601 dates, whatever calendar the Mac uses.
+    func testDatesAreGregorianOnAMacWithAnotherCalendar() throws {
+        for identifier in [Calendar.Identifier.buddhist, .japanese, .gregorian] {
+            var other = Calendar(identifier: identifier)
+            other.timeZone = calendar.timeZone
+            for (text, hour) in [("2026-05-27 09:30", 9), ("2026-05-27", 0)] {
+                let completed = try RemindersQuery.parseCompletionDate(text, calendar: other)
+                let parts = calendar.dateComponents([.year, .month, .day, .hour], from: completed)
+                XCTAssertEqual(parts, DateComponents(year: 2026, month: 5, day: 27, hour: hour), "\(identifier)")
+                XCTAssertEqual(try RemindersQuery.parseAlarm(text, calendar: other), .absolute(completed))
+            }
         }
     }
 
@@ -644,5 +659,68 @@ final class RemindersQueryTests: XCTestCase {
         }
         UserDefaults.standard.set(try JSONEncoder().encode(tools), forKey: "disabledTools")
         try await body()
+    }
+}
+
+/// Tests how `reminders_update` changes the dates of a reminder, with reminders that are never saved.
+final class ReminderDateTests: XCTestCase {
+    private let store = EKEventStore()
+
+    private func components(_ day: Int, _ hour: Int? = nil, _ minute: Int? = nil) -> DateComponents {
+        DateComponents(
+            calendar: Calendar(identifier: .gregorian),
+            timeZone: hour == nil ? nil : .current,
+            year: 2026,
+            month: 5,
+            day: day,
+            hour: hour,
+            minute: minute
+        )
+    }
+
+    private func reminder(due: DateComponents) -> EKReminder {
+        let reminder = EKReminder(eventStore: store)
+        reminder.dueDateComponents = due
+        return reminder
+    }
+
+    /// EventKit makes the whole reminder all-day when its start has no time.
+    func testADateOnlyStartKeepsTheTimeOfTheDueDate() {
+        let reminder = reminder(due: components(27, 9, 30))
+        RemindersService.setDates(of: reminder, start: .set(components(1)), due: .absent)
+        XCTAssertEqual(reminder.startDateComponents?.day, 1)
+        XCTAssertEqual(reminder.dueDateComponents?.day, 27)
+        XCTAssertEqual(reminder.dueDateComponents?.hour, 9)
+        XCTAssertEqual(reminder.dueDateComponents?.minute, 30)
+    }
+
+    /// EventKit drops the time of the due date again when a date-only start gets a time.
+    func testATimedStartAfterADateOnlyStartKeepsTheTimeOfTheDueDate() {
+        let reminder = reminder(due: components(27, 9, 30))
+        RemindersService.setDates(of: reminder, start: .set(components(1)), due: .absent)
+        RemindersService.setDates(of: reminder, start: .set(components(2, 8, 0)), due: .absent)
+        XCTAssertEqual(reminder.startDateComponents?.day, 2)
+        XCTAssertEqual(reminder.startDateComponents?.hour, 8)
+        XCTAssertEqual(reminder.dueDateComponents?.day, 27)
+        XCTAssertEqual(reminder.dueDateComponents?.hour, 9)
+        XCTAssertEqual(reminder.dueDateComponents?.minute, 30)
+    }
+
+    func testAStartDoesNotAddATimeToADateOnlyDueDate() {
+        let reminder = reminder(due: components(27))
+        RemindersService.setDates(of: reminder, start: .set(components(1)), due: .absent)
+        XCTAssertEqual(reminder.dueDateComponents?.day, 27)
+        XCTAssertNil(reminder.dueDateComponents?.hour)
+    }
+
+    func testANewDueDateReplacesTheOldOne() {
+        let reminder = reminder(due: components(27, 9, 30))
+        RemindersService.setDates(of: reminder, start: .set(components(1)), due: .set(components(28)))
+        XCTAssertEqual(reminder.dueDateComponents?.day, 28)
+        XCTAssertNil(reminder.dueDateComponents?.hour)
+
+        RemindersService.setDates(of: reminder, start: .set(components(2)), due: .clear)
+        XCTAssertEqual(reminder.startDateComponents?.day, 2)
+        XCTAssertNil(reminder.dueDateComponents)
     }
 }
