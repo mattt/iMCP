@@ -26,6 +26,12 @@ struct ShortcutsCommand: ServiceCommand {
         func call() -> ToolCall {
             Self.use.call()
         }
+
+        /// Prints each name whole, because the name is what "imcp shortcuts run" takes.
+        static func text(for result: JSONText, style: TextStyle) -> String {
+            guard let names = result.elements else { return GenericText.format(result, style: style) }
+            return names.map { TextStyle.printable($0.scalarText ?? "") }.joined(separator: "\n")
+        }
     }
 
     struct Run: NotedToolCommand {

@@ -119,7 +119,7 @@ struct MailCommand: ServiceCommand {
 
         @OptionGroup var read: ReadFilter
 
-        @Option(name: [.customShort("L"), .long], help: "The most messages to show, from 1 to 100.")
+        @Option(name: [.customShort("L"), .long], help: "The most messages to show, from 1 to 100. Without it, 30.")
         var limit: Int?
 
         @Option(help: "Where to continue, as the last search with the same flags said.")
@@ -146,7 +146,7 @@ struct MailCommand: ServiceCommand {
                     return [
                         subject.isEmpty ? "(no subject)" : subject,
                         message["sender"]?["email"]?.scalarText ?? "",
-                        message["dateReceived"]?.scalarText ?? "",
+                        message["dateReceived"]?.scalarText.map { LocalTime.text($0) } ?? "",
                         message["isRead"] == .bool(false) ? "unread" : "",
                         message["@id"]?.scalarText ?? "",
                     ]

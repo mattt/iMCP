@@ -235,3 +235,48 @@ final class MusicCommandTests: XCTestCase {
         )
     }
 }
+
+/// Runs the commands against the stub app.
+@MainActor
+final class MusicCommandOutputTests: XCTestCase {
+    func testLibraryAddFailsWhenAnItemIsNotAdded() async throws {
+        let app = try StubApp { call in
+            let id = call.arguments?["items"]?.arrayValue?.first?.objectValue?["id"]?.stringValue ?? ""
+            let text = #"[{"id":"1","type":"song","status":"added"},{"id":"2","type":"song","status":"\#(id)"}]"#
+            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+        }
+        defer { app.stop() }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        for (status, code) in ["alreadyInLibrary": 0, "failed": 1, "unconfirmed": 1, "notSent": 1] as [String: Int32] {
+            let text = await runner.run("music", "library", "add", status, "--type", "song")
+            let json = await runner.run("music", "library", "add", status, "--type", "song", "--json")
+            for outcome in [text, json] {
+                XCTAssertEqual(outcome.exitCode, code, status)
+                XCTAssertTrue(outcome.text.contains(status), "The result is printed first")
+            }
+        }
+    }
+
+    func testListsSayWhenTheyReachTheLimit() async throws {
+        let app = try StubApp { call in
+            let count = call.arguments?["limit"]?.intValue ?? 10
+            let items = (0 ..< count).map { #"{"id":"\#($0)","type":"song","title":"A"}"# }
+            let text = "[\(items.joined(separator: ",")),{\"id\":\"x\",\"type\":\"album\"}]"
+            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: false)
+        }
+        defer { app.stop() }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let byDefault = await runner.run("music", "search", "x")
+        XCTAssertEqual(
+            byDefault.errors,
+            "There can be more results, because the limit is 10. Use a larger --limit to see them.\n"
+        )
+        let most = await runner.run("music", "search", "x", "--limit", "50")
+        XCTAssertEqual(most.errors, "There can be more results, because the limit is 50.\n")
+        let json = await runner.run("music", "search", "x", "--json")
+        XCTAssertEqual(json.errors, "")
+        let list = JSONText.object([.init(key: "itemListElement", value: .array([.null, .null]))])
+        let calls = try XCTUnwrap(try Root.parseAsRoot(["phone", "calls", "list"]) as? PhoneCommand.Calls.List)
+        XCTAssertNil(calls.limitNote(for: list))
+    }
+}

@@ -57,8 +57,8 @@ final class VoicemailCommandTests: XCTestCase {
         XCTAssertEqual(
             VoicemailCommand.List.text(for: list, style: .plain),
             """
-            +1555  2026-12-01T12:00:00Z  12s  unread  transcribed  42
-            +1666  2026-12-01T11:00:00Z  3s  no audio  deleted  41
+            +1555  \(LocalTime.text("2026-12-01T12:00:00Z"))  12s  unread  transcribed  42
+            +1666  \(LocalTime.text("2026-12-01T11:00:00Z"))  3s  no audio  deleted  41
             """
         )
         let transcript = try JSONText(

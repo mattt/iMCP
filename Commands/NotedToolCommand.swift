@@ -26,9 +26,42 @@ extension NotedToolCommand {
             try result.throwIfError()
             try environment.printResult(result, asJSON: output.json, text: Self.text)
             guard let value = try? JSONText(parsing: result.text) else { return }
-            if !output.json { Self.notes(for: value).forEach(environment.printMessage) }
+            if !output.json {
+                Self.notes(for: value).forEach(environment.printMessage)
+                if let note = (self as? any LimitedToolCommand)?.limitNote(for: value) {
+                    environment.printMessage(note)
+                }
+            }
             if let failure = Self.failure(in: value) { throw failure }
         }
+    }
+}
+
+/// A command whose tool stops at a limit and doesn't say whether there is more.
+protocol LimitedToolCommand: NotedToolCommand {
+    var limit: Int? { get }
+
+    /// The limit that the tool uses without the flag.
+    static var defaultLimit: Int { get }
+
+    /// The largest limit that the tool takes, or `nil` if it has none.
+    static var maximumLimit: Int? { get }
+
+    /// Returns the number of results that the limit counts.
+    static func count(in result: JSONText) -> Int
+}
+
+extension LimitedToolCommand {
+    static var maximumLimit: Int? { nil }
+
+    /// Says that the result can be a part of what there is, if it has as many elements as the limit allows.
+    func limitNote(for result: JSONText) -> String? {
+        let limit = limit ?? Self.defaultLimit
+        let count = Self.count(in: result)
+        guard count > 0, count >= limit else { return nil }
+        let note = "There can be more results, because the limit is \(limit)."
+        if let maximum = Self.maximumLimit, limit >= maximum { return note }
+        return note + " Use a larger --limit to see them."
     }
 }
 

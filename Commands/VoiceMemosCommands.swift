@@ -48,7 +48,7 @@ struct VoiceMemosCommand: ServiceCommand {
         @Flag(help: "Show the recordings in Recently Deleted instead.")
         var recentlyDeleted = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most recordings to show.")
+        @Option(name: [.customShort("L"), .long], help: "The most recordings to show. Without it, 30.")
         var limit: Int?
 
         @Option(help: "Where to continue, as the last list with the same flags said.")
@@ -72,7 +72,7 @@ struct VoiceMemosCommand: ServiceCommand {
                     [
                         recording["title"]?.scalarText ?? "(no title)",
                         recording["folder"]?.scalarText ?? "",
-                        recording["date"]?.scalarText ?? "",
+                        recording["date"]?.scalarText.map { LocalTime.text($0) } ?? "",
                         recording["duration"]?.scalarText ?? "",
                         recording["transcribed"] == .bool(true) ? "transcribed" : "",
                         recording["hasAudio"] == .bool(false) ? "no audio" : "",
@@ -137,6 +137,9 @@ struct VoiceMemosCommand: ServiceCommand {
             discussion: """
                 Examples:
                   imcp voice-memos audio 42 -o interview.m4a
+
+                The audio is usually MPEG-4, for a name that ends in .m4a.
+                A recording that Voice Memos keeps as a QuickTime file is for a name that ends in .qta.
 
                 If iMCP can't read Voice Memos yet, it opens a window on the Mac to ask for access.
 

@@ -59,7 +59,7 @@ final class VoiceMemosCommandTests: XCTestCase {
         XCTAssertEqual(
             VoiceMemosCommand.List.text(for: result, style: .plain),
             """
-            Interview  Work  2026-12-01T12:00:00Z  1m 5s  transcribed  A
+            Interview  Work  \(LocalTime.text("2026-12-01T12:00:00Z"))  1m 5s  transcribed  A
             (no title)  no audio  B
             """
         )

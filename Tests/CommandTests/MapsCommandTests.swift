@@ -167,8 +167,8 @@ final class MapsCommandTests: XCTestCase {
         XCTAssertEqual(
             MapsCommand.ETA.text(for: result, style: .plain),
             """
-            Departure: 2026-12-01T12:00:00Z
-            Arrival: 2026-12-01T12:30:00Z
+            Departure: \(LocalTime.text("2026-12-01T12:00:00Z"))
+            Arrival: \(LocalTime.text("2026-12-01T12:30:00Z"))
             """
         )
     }

@@ -36,7 +36,7 @@ struct MapsCommand: ServiceCommand {
         var toolValue: Value? { ["latitude": .double(latitude), "longitude": .double(longitude)] }
     }
 
-    struct Search: ToolCommand {
+    struct Search: LimitedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Search for places and addresses.",
             discussion: """
@@ -72,7 +72,7 @@ struct MapsCommand: ServiceCommand {
         @Option(help: "The distance from that place to search in, in meters. Without it, 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show.")
+        @Option(name: [.customShort("L"), .long], help: "The most places to show. Without it, 30.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -93,12 +93,18 @@ struct MapsCommand: ServiceCommand {
             return Self.use.call(["query": query, "latitude": region.map(Value.object), "limit": limit])
         }
 
+        static let defaultLimit = 30
+
+        static func count(in result: JSONText) -> Int {
+            result.elements?.count ?? 0
+        }
+
         static func text(for result: JSONText, style: TextStyle) -> String {
             MapsCommand.placeText(for: result, style: style)
         }
     }
 
-    struct Explore: ToolCommand {
+    struct Explore: LimitedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Find places of one kind near a location.",
             discussion: """
@@ -126,7 +132,7 @@ struct MapsCommand: ServiceCommand {
         @Option(help: "The distance to search in, in meters. Without it, 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show.")
+        @Option(name: [.customShort("L"), .long], help: "The most places to show. Without it, 10.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -135,6 +141,12 @@ struct MapsCommand: ServiceCommand {
             Self.use.call(
                 coordinate.inputs.merging(["category": category.rawValue, "radius": radius, "limit": limit]) { $1 }
             )
+        }
+
+        static let defaultLimit = 10
+
+        static func count(in result: JSONText) -> Int {
+            result.elements?.count ?? 0
         }
 
         static func text(for result: JSONText, style: TextStyle) -> String {
@@ -289,7 +301,7 @@ struct MapsCommand: ServiceCommand {
             guard let departure = result["departureTime"]?.scalarText, let arrival = result["arrivalTime"]?.scalarText
             else { return GenericText.format(result, style: style) }
             return [("Departure:", departure), ("Arrival:", arrival)]
-                .map { "\(style.bold($0.0)) \(TextStyle.singleLine($0.1))" }.joined(separator: "\n")
+                .map { "\(style.bold($0.0)) \(TextStyle.singleLine(LocalTime.text($0.1)))" }.joined(separator: "\n")
         }
     }
 
