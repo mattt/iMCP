@@ -760,7 +760,9 @@ final class ClientCredentialStore {
                 return "Allow “\(verifiedClient.signature.identifier)” to connect to iMCP?"
             }
             if isLogin {
-                // iMCP checked the signature of its own tool, and gives the client this name itself.
+                // iMCP gives the client this name itself. The name doesn't show who asked:
+                // a program can send the login and then become the genuine `imcp` with `exec`,
+                // so the signature check passes. See ``identityNote``.
                 return "Allow “\(claimedName)” to connect to iMCP?"
             }
             return "Allow an unverified app to connect to iMCP?"
@@ -788,7 +790,7 @@ final class ClientCredentialStore {
         var identityNote: String? {
             guard verifiedClient == nil else { return nil }
             if isLogin {
-                return "It lets imcp use iMCP without asking again."
+                return "iMCP can’t tell which program asked. Allow this only if you just ran “imcp auth login”."
             }
             if let record {
                 return "It has the credential that iMCP created for “\(record.name)”."

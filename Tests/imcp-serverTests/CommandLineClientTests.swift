@@ -162,6 +162,10 @@ final class CommandLineClientTests: XCTestCase {
         XCTAssertEqual(request.title, "Allow “Command Line” to connect to iMCP?")
         XCTAssertNil(request.alwaysAllowNote)
         XCTAssertNotNil(request.cooldownKey)
+        XCTAssertEqual(
+            request.identityNote,
+            "iMCP can’t tell which program asked. Allow this only if you just ran “imcp auth login”."
+        )
         XCTAssertEqual(request.sharedAccessNote, "Other apps and scripts that run imcp get the same access.")
         let (first, second) = (UUID(), UUID())
         XCTAssertNotEqual(request.approvalKey(connectionID: first), request.approvalKey(connectionID: second))
