@@ -186,6 +186,18 @@ final class ToolArgumentsTests: XCTestCase {
         XCTAssertNil(rule.recurrenceEnd)
     }
 
+    /// EventKit raises an exception for an interval that doesn't fit in 32 bits, which ends the app.
+    func testRecurrenceIntervalHasAnUpperBound() throws {
+        for interval in [0, 1000, 2_147_483_648] {
+            XCTAssertThrowsError(
+                try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": .int(interval)]),
+                "\(interval)"
+            )
+        }
+        let rule = try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": 999])
+        XCTAssertEqual(rule?.interval, 999)
+    }
+
     func testEventWithoutRecurrenceDoesNotRepeat() throws {
         for value: Value? in [nil, .null, "none"] {
             XCTAssertNil(try CalendarService.recurrenceRule(from: value))

@@ -42,7 +42,8 @@ func recurrenceRuleSchema(for noun: String, description: String) -> JSONSchema {
             "interval": .integer(
                 description: "Repeat every N units of the frequency",
                 default: .int(1),
-                minimum: 1
+                minimum: 1,
+                maximum: 999
             ),
             "daysOfTheWeek": .array(
                 description:
@@ -2322,12 +2323,12 @@ final class RemindersService: Service {
         var interval = 1
         if let intervalValue = config["interval"] {
             interval = try Self.integerValue(intervalValue, description: "Recurrence interval")
-            guard interval >= 1 else {
+            guard (1 ... 999).contains(interval) else {
                 throw NSError(
                     domain: "RemindersError",
                     code: 2,
                     userInfo: [
-                        NSLocalizedDescriptionKey: "Recurrence interval must be at least 1."
+                        NSLocalizedDescriptionKey: "Recurrence interval must be 1 to 999."
                     ]
                 )
             }
