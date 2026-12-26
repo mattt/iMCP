@@ -134,7 +134,7 @@ extension NotesCommand {
         @Flag(help: "Include notes in Recently Deleted.")
         var includeRecentlyDeleted = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most notes to print.")
+        @Option(name: [.customShort("L"), .long], help: "The most notes to print, up to 100. The default is 30.")
         var limit: Int?
 
         @Option(help: "Continue after an earlier list, with the cursor that it printed and the same flags.")
@@ -251,6 +251,7 @@ extension NotesCommand {
                 This command adds a note through the Notes app, which opens if it isn't open.
                 The first time, macOS asks at the Mac whether iMCP can control Notes.
                 It needs "Allow tools that make changes" for Notes in iMCP's settings.
+                For text that starts with two or more hyphens, use --body="---" or --input.
 
                 Tool: notes_create
                 """

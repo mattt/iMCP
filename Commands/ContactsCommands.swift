@@ -320,6 +320,8 @@ extension ContactsCommand {
                 This command changes your contacts. Properties without a flag stay as they are.
                 --phone replaces every phone number of the contact, --email every email address,
                 and --input every postal address, so give the ones to keep too.
+                iMCP keeps one value for each label, and its results don't show labels,
+                so look at the contact in the Contacts app first.
                 For postal addresses, --input reads a JSON object with an address for each label.
                 An address has a street, city, state, postalCode, and country.
 

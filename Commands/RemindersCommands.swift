@@ -284,7 +284,7 @@ extension RemindersCommand {
 
         @Option(
             help: ArgumentHelp(
-                "When the reminder is due: a date, such as 2026-12-28, or a date and time, such as \"2026-12-28 09:00\".",
+                "When the reminder is due: a date, such as 2026-12-28, or a date and time, such as \"2026-12-28 09:00\". A reminder due at 00:00 is printed as a date only, except by view and search.",
                 valueName: "date"
             )
         )
