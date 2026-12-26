@@ -457,28 +457,13 @@ final class CalendarService: Service {
                 isDateOnly: parsedEnd.isDateOnly
             )
 
-            // For all-day events, ensure we use local midnight
-            if case .bool(true) = arguments["isAllDay"] {
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: startDate
-                )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents([.year, .month, .day], from: endDate)
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
-                event.isAllDay = true
-            } else {
-                event.startDate = startDate
-                event.endDate = endDate
-            }
+            Self.setDates(
+                of: event,
+                start: startDate,
+                end: endDate,
+                endIsDateOnly: parsedEnd.isDateOnly,
+                isAllDay: arguments["isAllDay"]?.boolValue
+            )
 
             let selection = self.calendarSelectionStore.selection
             let target =

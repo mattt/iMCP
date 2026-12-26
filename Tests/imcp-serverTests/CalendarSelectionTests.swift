@@ -555,6 +555,21 @@ final class CalendarEventDateTests: XCTestCase {
         XCTAssertEqual(allDay.alarms?.map(\.relativeOffset).sorted(), offsets)
     }
 
+    /// `events_create` sets the dates of an event that has none.
+    func testANewEventGetsItsDates() {
+        let allDay = EKEvent(eventStore: store)
+        CalendarService.setDates(of: allDay, start: date(28, 0), end: date(29, 0), isAllDay: true)
+        XCTAssertTrue(allDay.isAllDay)
+        XCTAssertEqual(allDay.startDate, date(28, 0))
+        XCTAssertEqual(allDay.endDate, date(28, 23, 59, 59))
+
+        let timed = EKEvent(eventStore: store)
+        CalendarService.setDates(of: timed, start: date(28, 9), end: date(29, 0), isAllDay: nil)
+        XCTAssertFalse(timed.isAllDay)
+        XCTAssertEqual(timed.startDate, date(28, 9))
+        XCTAssertEqual(timed.endDate, date(29, 0))
+    }
+
     /// An event that ends at midnight doesn't reach into the day that starts then.
     func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
         let evening = event(from: date(27, 20), to: date(28, 0))
