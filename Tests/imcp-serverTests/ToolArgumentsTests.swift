@@ -459,6 +459,21 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    // MARK: - capture_take_screenshot
+
+    /// Core Graphics numbers displays and windows with 32 bits.
+    func testDisplayAndWindowIDs() throws {
+        XCTAssertNil(try [:].unsignedInteger32("windowId"))
+        XCTAssertEqual(try ["windowId": 42].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 42.0].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 4_294_967_295].unsignedInteger32("windowId"), .max)
+        for id in [-1, 4_294_967_296, .min, .max] {
+            assertInvalid("windowId must be from 0 to 4294967295", "\(id)") {
+                try ["windowId": .int(id)].unsignedInteger32("windowId")
+            }
+        }
+    }
+
     /// The schemas of a tool's arguments, or of the properties of one of its object arguments.
     private func properties(of tool: Tool, in object: String? = nil) throws -> [String: [String: Any]] {
         let data = try JSONEncoder().encode(tool.inputSchema)
