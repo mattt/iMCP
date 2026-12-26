@@ -171,7 +171,7 @@ extension MusicCommand {
 // MARK: - Catalog
 
 extension MusicCommand {
-    struct Search: ToolCommand {
+    struct Search: LimitedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Search the Apple Music catalog.",
             discussion: """
@@ -205,7 +205,10 @@ extension MusicCommand {
         @Option(help: "What to search for. Repeat it for more. Without it: songs, albums, artists, and playlists.")
         var type: [Kind] = []
 
-        @Option(name: [.customShort("L"), .long], help: "The most results to show of each type, from 1 to 50.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most results to show of each type, from 1 to 50. Without it, 10."
+        )
         var limit: Int?
 
         @Option(help: "The number of results of each type to skip.")
@@ -221,6 +224,15 @@ extension MusicCommand {
                 "term": term, "type": type.map(\.rawValue), "limit": limit, "offset": offset,
                 "include-top-results": includeTopResults ? true : nil,
             ])
+        }
+
+        static let defaultLimit = 10
+        static let maximumLimit: Int? = 50
+
+        /// Returns the most results of one type, because the limit is for each type.
+        static func count(in result: JSONText) -> Int {
+            let types = (result.elements ?? []).map { $0["type"]?.scalarText ?? "" }
+            return Dictionary(grouping: types) { $0 }.values.map(\.count).max() ?? 0
         }
 
         static func text(for result: JSONText, style: TextStyle) -> String {
@@ -289,7 +301,7 @@ extension MusicCommand {
             @Argument(help: "The playlist's identifier, from \"imcp music playlists list\".")
             var id: String
 
-            @Option(name: [.customShort("L"), .long], help: "The most tracks to show, from 1 to 500.")
+            @Option(name: [.customShort("L"), .long], help: "The most tracks to show, from 1 to 500. Without it, 100.")
             var limit: Int?
 
             @Option(help: "The number of tracks to skip.")
@@ -427,7 +439,7 @@ extension MusicCommand {
             @Flag(help: "Include songs that are in playlists but not in the library.")
             var includePlaylistOnly = false
 
-            @Option(name: [.customShort("L"), .long], help: "The most songs to show, from 1 to 1000.")
+            @Option(name: [.customShort("L"), .long], help: "The most songs to show, from 1 to 1000. Without it, 100.")
             var limit: Int?
 
             @Option(help: "The number of songs to skip.")
@@ -465,6 +477,7 @@ extension MusicCommand {
                     This changes your library, on every device that syncs it. iMCP can't remove what it adds.
                     "imcp music search" shows the identifiers. The command adds at most 50 items.
                     The first use can show a window that asks for access to Apple Music.
+                    The exit code is 1 if any item failed, wasn't sent, or has an unknown outcome.
                     Items of several types come from --input, as a JSON array, such as
                     [{"id": "1440650428", "type": "album"}, {"id": "1440650711", "type": "song"}].
 
@@ -502,6 +515,16 @@ extension MusicCommand {
                 }
                 let type = Value.string(type?.rawValue ?? "")
                 return Self.use.call(["id": ids.map { Value.object(["id": .string($0), "type": type]) }])
+            }
+
+            static func failure(in result: JSONText) -> CommandFailure? {
+                let items = result.elements ?? []
+                let done = items.filter { ["added", "alreadyInLibrary"].contains($0["status"]?.scalarText) }.count
+                guard done < items.count else { return nil }
+                return CommandFailure(
+                    code: .failure,
+                    message: "Couldn't confirm \(items.count - done) of \(items.count) items in your library."
+                )
             }
 
             /// Prints a line for each item with what happened to it, and the whole of any error under it.

@@ -10,7 +10,7 @@ struct MessagesCommand: ServiceCommand {
         subcommands: [List.self, Chats.self, Attachment.self]
     )
 
-    struct List: NotedToolCommand {
+    struct List: LimitedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List messages, with their text.",
             discussion: """
@@ -18,6 +18,10 @@ struct MessagesCommand: ServiceCommand {
                   imcp messages list --unread
                   imcp messages list --participant +15551234567 --start 2026-12-01
                   imcp messages list --query dinner --attachments --limit 10
+                  imcp messages list --chat-id "iMessage;-;+15551234567"
+
+                --query, --read, and --unread look only at the newest messages that match the other flags,
+                1024 or --limit if that is more. Use --start and --end to look at older ones.
 
                 If iMCP can't read Messages yet, it opens a window on the Mac to ask for access.
 
@@ -56,7 +60,7 @@ struct MessagesCommand: ServiceCommand {
 
         @OptionGroup var read: MailCommand.ReadFilter
 
-        @Option(name: [.customShort("L"), .long], help: "The most messages to show.")
+        @Option(name: [.customShort("L"), .long], help: "The most messages to show. Without it, 30.")
         var limit: Int?
 
         @Flag(help: "List attachments, and include messages that have no text.")
@@ -85,7 +89,7 @@ struct MessagesCommand: ServiceCommand {
                 if titles[id] == nil { titles[id] = conversation.flatMap(title) }
 
                 let sender = message["sender"]?["@id"]?.scalarText ?? "unknown"
-                var details = [message["createdAt"]?.scalarText ?? ""]
+                var details = [message["createdAt"]?.scalarText.map { LocalTime.text($0) } ?? ""]
                 // Skip a conversation that says no more than its sender does.
                 if let title = titles[id] ?? (id.isEmpty ? nil : id), title != sender { details.append("in \(title)") }
                 if sender != "me", message["isRead"] == .bool(false) { details.append("unread") }
@@ -97,6 +101,12 @@ struct MessagesCommand: ServiceCommand {
                 let files = (message["attachment"]?.elements ?? []).map(attachmentLine)
                 return ([heading] + (text.isEmpty ? [] : body.map { "  \($0)" }) + files).joined(separator: "\n")
             }.joined(separator: "\n\n")
+        }
+
+        static let defaultLimit = 30
+
+        static func count(in result: JSONText) -> Int {
+            result["hasPart"]?.elements?.count ?? 0
         }
 
         static func notes(for result: JSONText) -> [String] {
@@ -127,7 +137,7 @@ struct MessagesCommand: ServiceCommand {
             subcommands: [List.self]
         )
 
-        struct List: NotedToolCommand {
+        struct List: LimitedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List conversations.",
                 discussion: """
@@ -139,6 +149,7 @@ struct MessagesCommand: ServiceCommand {
 
                     The conversation with the latest message comes first.
                     Each line ends with the identifier that "imcp messages list --chat-id" takes.
+                    Put it in quotes, because it can have semicolons.
                     If iMCP can't read Messages yet, it opens a window on the Mac to ask for access.
 
                     Tool: messages_chats
@@ -159,7 +170,10 @@ struct MessagesCommand: ServiceCommand {
             )
             var participant: [String] = []
 
-            @Option(name: [.customShort("L"), .long], help: "The most conversations to show, from 1 to 200.")
+            @Option(
+                name: [.customShort("L"), .long],
+                help: "The most conversations to show, from 1 to 200. Without it, 30."
+            )
             var limit: Int?
 
             @OptionGroup var output: OutputOptions
@@ -175,10 +189,20 @@ struct MessagesCommand: ServiceCommand {
                 return ColumnText.format(
                     chats.map { chat in
                         let id = chat["@id"]?.scalarText ?? ""
-                        return [title(of: chat) ?? "(no name)", chat["lastMessageDate"]?.scalarText ?? "", id]
+                        return [
+                            title(of: chat) ?? "(no name)",
+                            chat["lastMessageDate"]?.scalarText.map { LocalTime.text($0) } ?? "", id,
+                        ]
                     },
                     style: style
                 )
+            }
+
+            static let defaultLimit = 30
+            static let maximumLimit: Int? = 200
+
+            static func count(in result: JSONText) -> Int {
+                GenericText.listElements(of: result)?.count ?? 0
             }
 
             static func notes(for result: JSONText) -> [String] {

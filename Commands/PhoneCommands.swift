@@ -15,7 +15,7 @@ struct PhoneCommand: ServiceCommand {
             subcommands: [List.self]
         )
 
-        struct List: NotedToolCommand {
+        struct List: LimitedToolCommand {
             static let configuration = CommandConfiguration(
                 abstract: "List calls.",
                 discussion: """
@@ -54,7 +54,7 @@ struct PhoneCommand: ServiceCommand {
             @Option(help: "Show only calls of this type.")
             var callType: CallType?
 
-            @Option(name: [.customShort("L"), .long], help: "The most calls to show.")
+            @Option(name: [.customShort("L"), .long], help: "The most calls to show. Without it, 30.")
             var limit: Int?
 
             @OptionGroup var output: OutputOptions
@@ -76,13 +76,19 @@ struct PhoneCommand: ServiceCommand {
                         return [
                             call["name"]?.scalarText ?? number,
                             call["callType"]?.scalarText ?? "",
-                            call["date"]?.scalarText ?? "",
+                            call["date"]?.scalarText.map { LocalTime.text($0) } ?? "",
                             call["duration"]?.scalarText ?? "",
                             number,
                         ]
                     },
                     style: style
                 )
+            }
+
+            static let defaultLimit = 30
+
+            static func count(in result: JSONText) -> Int {
+                result["itemListElement"]?.elements?.count ?? 0
             }
 
             static func notes(for result: JSONText) -> [String] {

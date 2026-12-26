@@ -77,15 +77,15 @@ final class MessagesCommandTests: XCTestCase {
         XCTAssertEqual(
             MessagesCommand.List.text(for: result, style: .plain),
             """
-            +1555  2026-12-01T12:00:00Z  in Family  unread
+            +1555  \(LocalTime.text("2026-12-01T12:00:00Z"))  in Family  unread
               One
               Two
               Attachment: a.heic  image/heic  12 bytes  A1
 
-            me  2026-12-01T11:00:00Z  in Family
+            me  \(LocalTime.text("2026-12-01T11:00:00Z"))  in Family
               Hi[2J
 
-            +1666  2026-12-01T10:00:00Z
+            +1666  \(LocalTime.text("2026-12-01T10:00:00Z"))
               Yo
             """
         )
@@ -102,7 +102,7 @@ final class MessagesCommandTests: XCTestCase {
         XCTAssertEqual(
             MessagesCommand.Chats.List.text(for: result, style: .plain),
             """
-            Family  2026-12-01T12:00:00Z  c1
+            Family  \(LocalTime.text("2026-12-01T12:00:00Z"))  c1
             +1555, +1666  c2
             """
         )

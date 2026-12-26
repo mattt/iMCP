@@ -127,8 +127,8 @@ final class MailCommandTests: XCTestCase {
         XCTAssertEqual(
             MailCommand.Search.text(for: result, style: .plain),
             """
-            Lunch  ann@example.com  2026-12-01T12:00:00Z  unread  V10:1:2
-            (no subject)  2026-11-30T12:00:00Z  V10:1:1
+            Lunch  ann@example.com  \(LocalTime.text("2026-12-01T12:00:00Z"))  unread  V10:1:2
+            (no subject)  \(LocalTime.text("2026-11-30T12:00:00Z"))  V10:1:1
             (no subject)  bo@example.com  V10:1:0
             """
         )

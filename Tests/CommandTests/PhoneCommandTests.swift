@@ -53,8 +53,8 @@ final class PhoneCommandTests: XCTestCase {
         XCTAssertEqual(
             PhoneCommand.Calls.List.text(for: result, style: .plain),
             """
-            Ann  missed  2026-12-01T12:00:00Z  0s  +1555
-            +1666  incoming  2026-12-01T11:00:00Z  1m 5s  +1666
+            Ann  missed  \(LocalTime.text("2026-12-01T12:00:00Z"))  0s  +1555
+            +1666  incoming  \(LocalTime.text("2026-12-01T11:00:00Z"))  1m 5s  +1666
             """
         )
     }

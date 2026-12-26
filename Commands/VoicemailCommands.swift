@@ -9,7 +9,7 @@ struct VoicemailCommand: ServiceCommand {
         subcommands: [List.self, Transcript.self, Audio.self]
     )
 
-    struct List: NotedToolCommand {
+    struct List: LimitedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List voicemails, newest first.",
             discussion: """
@@ -56,7 +56,7 @@ struct VoicemailCommand: ServiceCommand {
         @Option(help: "The mailbox to read. Without it, the inbox.")
         var mailbox: Mailbox?
 
-        @Option(name: [.customShort("L"), .long], help: "The most voicemails to show.")
+        @Option(name: [.customShort("L"), .long], help: "The most voicemails to show. Without it, 30.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -77,7 +77,7 @@ struct VoicemailCommand: ServiceCommand {
                     let mailbox = voicemail["mailbox"]?.scalarText ?? ""
                     return [
                         voicemail["sender"]?.scalarText ?? "",
-                        voicemail["date"]?.scalarText ?? "",
+                        voicemail["date"]?.scalarText.map { LocalTime.text($0) } ?? "",
                         voicemail["duration"]?.scalarText ?? "",
                         voicemail["isRead"] == .bool(false) ? "unread" : "",
                         voicemail["transcribed"] == .bool(true) ? "transcribed" : "",
@@ -88,6 +88,12 @@ struct VoicemailCommand: ServiceCommand {
                 },
                 style: style
             )
+        }
+
+        static let defaultLimit = 30
+
+        static func count(in result: JSONText) -> Int {
+            result["itemListElement"]?.elements?.count ?? 0
         }
 
         static func notes(for result: JSONText) -> [String] {
@@ -131,6 +137,9 @@ struct VoicemailCommand: ServiceCommand {
                 Examples:
                   imcp voicemail audio 42 -o voicemail.amr
 
+                The audio of a carrier's voicemail is usually AMR, for a name that ends in .amr.
+                Other audio is MPEG-4, for a name that ends in .m4a.
+
                 If iMCP can't read voicemail yet, it opens a window on the Mac to ask for access.
 
                 Tool: voicemail_audio_fetch
@@ -145,7 +154,7 @@ struct VoicemailCommand: ServiceCommand {
         @OptionGroup var output: OutputOptions
 
         func validate() throws {
-            try rejectJSON()
+            try refuseJSON()
         }
 
         func call() -> ToolCall {

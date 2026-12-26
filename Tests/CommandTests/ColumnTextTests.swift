@@ -45,6 +45,14 @@ final class ColumnTextTests: XCTestCase {
         XCTAssertTrue(ColumnText.format([[long, id]], style: TextStyle(width: 10)).hasSuffix(id))
     }
 
+    func testTimesAreLocal() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        XCTAssertEqual(LocalTime.text("2026-12-26T03:12:00Z", timeZone: zone), "2026-12-25 19:12")
+        XCTAssertEqual(LocalTime.text("2026-12-25T19:12:00-08:00", timeZone: zone), "2026-12-25 19:12")
+        XCTAssertEqual(LocalTime.text("2026-12-25", timeZone: zone), "2026-12-25")
+        XCTAssertEqual(LocalTime.text("soon", timeZone: zone), "soon")
+    }
+
     /// Checks that a terminal 80 columns wide doesn't wrap an example, which would break a copy of it.
     func testExamplesFitATerminal() {
         for entry in CommandTable.entries() where services.contains(entry.path[0]) {
