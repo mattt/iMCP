@@ -9,6 +9,9 @@ final class ShortcutsCommandTests: XCTestCase {
             ShortcutsCommand.List.text(for: .array([.string("Resize"), .string("Translate")]), style: .plain),
             "Resize\nTranslate"
         )
+        // The name is the identifier, so a terminal shows all of it.
+        let long = "Convert Selected Photos to JPEG and Email Them to Me"
+        XCTAssertEqual(ShortcutsCommand.List.text(for: .array([.string(long)]), style: TextStyle(width: 40)), long)
     }
 
     func testRun() throws {
