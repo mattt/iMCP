@@ -3,6 +3,10 @@ import MCP
 import XCTest
 
 final class MessagesCommandTests: XCTestCase {
+    func testCommandsMatchTheTools() throws {
+        try assertCommands(of: MessagesCommand.self, match: MessageService.shared.tools)
+    }
+
     // MARK: - Parsing
 
     func testList() throws {
@@ -88,6 +92,27 @@ final class MessagesCommandTests: XCTestCase {
             +1666  \(LocalTime.text("2026-12-01T10:00:00Z"))
               Yo
             """
+        )
+    }
+
+    func testTruncatedSearchSaysHowFarBackItRead() throws {
+        func notes(_ json: String) throws -> [String] {
+            MessagesCommand.List.notes(for: try JSONText(parsing: json))
+        }
+        let date = "2026-11-01T12:00:00Z"
+        let note = "The search read back only to \(LocalTime.text(date)). Add --end \(date) to search older messages."
+        XCTAssertEqual(try notes(#"{"hasPart":[{"@id":"1"}]}"#), [])
+        XCTAssertEqual(
+            try notes(#"{"hasPart":[{"@id":"1"}],"truncated":true,"searchedBackTo":"\#(date)"}"#),
+            [note]
+        )
+        XCTAssertEqual(
+            try notes(#"{"hasPart":[],"truncated":true,"searchedBackTo":"\#(date)"}"#),
+            ["No results.", note]
+        )
+        XCTAssertEqual(
+            try notes(#"{"hasPart":[{"@id":"1"}],"truncated":true}"#),
+            ["The search covered only the newest messages."]
         )
     }
 

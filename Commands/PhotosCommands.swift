@@ -8,7 +8,7 @@ struct PhotosCommand: ServiceCommand {
     static let configuration = CommandConfiguration(
         commandName: "photos",
         abstract: "Find, see, and save photos and videos in the Photos library.",
-        subcommands: [Albums.self, List.self, Image.self, ContactSheet.self, Pick.self, Save.self]
+        subcommands: [Albums.self, List.self, Image.self, ContactSheet.self, Analyze.self, Pick.self, Save.self]
     )
 
     enum MediaType: String, CaseIterable, ExpressibleByArgument {
@@ -331,6 +331,89 @@ struct PhotosCommand: ServiceCommand {
 
         func call() -> ToolCall {
             Self.use.call(["id": id])
+        }
+    }
+
+    // MARK: - Analysis
+
+    struct Analyze: NotedToolCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Find the objects, text, cats, and dogs in photos.",
+            discussion: """
+                Examples:
+                  imcp photos analyze 0A1B2C3D-0000-0000-0000-000000000000/L0/001
+                  imcp photos analyze 0A1B2C3D-0000-0000-0000-000000000000/L0/001 --feature text
+                  imcp photos analyze 0A1B2C3D-0000-0000-0000-000000000000/L0/001 \\
+                    4E5F6A7B-0000-0000-0000-000000000000/L0/001 --feature labels --feature animals
+
+                "imcp photos list" shows identifiers. One command takes up to 30 photos.
+                The number after a label or an animal is the confidence, from 0 to 1.
+                For a video, this looks only at the still frame that Photos shows.
+                The analysis runs on this Mac. It can take a minute or more the first time that it reads text.
+                The text can include private information that a photo shows.
+
+                Tool: photos_analyze
+                """
+        )
+        static let uses = [ToolUse("photos_analyze", ["id": "ids", "feature": "features"])]
+
+        enum Feature: String, CaseIterable, ExpressibleByArgument {
+            case labels, text, animals
+        }
+
+        @Argument(help: "The photos' identifiers.")
+        var id: [String]
+
+        @Option(help: "What to find. Repeat it for more. Without it, the command finds all three.")
+        var feature: [Feature] = []
+
+        @OptionGroup var output: OutputOptions
+
+        func call() -> ToolCall {
+            Self.use.call(["id": id, "feature": feature.map(\.rawValue)])
+        }
+
+        /// Prints a block for each photo: its identifier, and then what is in it, or why there is no result.
+        static func text(for result: JSONText, style: TextStyle) -> String {
+            guard let photos = result["itemListElement"]?.elements else {
+                return GenericText.format(result, style: style)
+            }
+            return photos.map { photo in
+                let id = style.bold(TextStyle.singleLine(photo["@id"]?.scalarText ?? ""))
+                let heading = photo["@type"]?.scalarText == "VideoObject" ? "\(id)  video" : id
+                if let error = photo["error"]?.scalarText {
+                    return "\(heading)\n  Error: \(TextStyle.singleLine(error))"
+                }
+                let lines = [
+                    photo["labels"].map { "  Labels: \(names(in: $0))" },
+                    photo["animals"].map { "  Animals: \(names(in: $0))" },
+                    photo["text"]?.scalarText.map { textLines($0, isCut: photo["textTruncated"] == .bool(true)) },
+                ]
+                return ([heading] + lines.compactMap { $0 }).joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        }
+
+        /// Exits with a failure if there is a photo without a result.
+        static func failure(in result: JSONText) -> CommandFailure? {
+            let photos = result["itemListElement"]?.elements ?? []
+            let count = photos.filter { $0["error"] != nil }.count
+            guard count > 0 else { return nil }
+            return CommandFailure(code: .failure, message: "There is no result for \(count) of \(photos.count) photos.")
+        }
+
+        private static func names(in list: JSONText) -> String {
+            let names = (list.elements ?? []).map { item in
+                [item["name"], item["confidence"]].compactMap { $0?.scalarText }.map(TextStyle.singleLine)
+                    .joined(separator: " ")
+            }
+            return names.isEmpty ? "none" : names.joined(separator: ", ")
+        }
+
+        private static func textLines(_ text: String, isCut: Bool) -> String {
+            guard !text.isEmpty else { return "  Text: none" }
+            let lines = TextStyle.printable(text).split(separator: "\n", omittingEmptySubsequences: false)
+            return ([isCut ? "  Text, cut because it is long:" : "  Text:"] + lines.map { "    \($0)" })
+                .joined(separator: "\n")
         }
     }
 

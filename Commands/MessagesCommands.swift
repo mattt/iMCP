@@ -21,9 +21,9 @@ struct MessagesCommand: ServiceCommand {
                   imcp messages list --chat-id "iMessage;-;+15551234567"
 
                 --query, --read, and --unread look only at the newest messages that match the other flags,
-                1024 or --limit if that is more. Use --start and --end to look at older ones.
+                50,000 or --limit if that is more. Use --end to look at older ones.
 
-                If iMCP can't read Messages yet, it opens a window on the Mac to ask for access.
+                If iMCP can't read Messages yet, turn on Messages in the iMCP menu to give it access.
 
                 Tool: messages_fetch
                 """
@@ -114,7 +114,16 @@ struct MessagesCommand: ServiceCommand {
         }
 
         static func notes(for result: JSONText) -> [String] {
-            ResultNote.empty(result["hasPart"])
+            ResultNote.empty(result["hasPart"]) + truncationNote(for: result)
+        }
+
+        /// Says how far back the search read, if it stopped before the oldest message.
+        private static func truncationNote(for result: JSONText) -> [String] {
+            guard result["truncated"] == .bool(true) else { return [] }
+            guard let end = result["searchedBackTo"]?.scalarText.map(TextStyle.singleLine) else {
+                return ["The search covered only the newest messages."]
+            }
+            return ["The search read back only to \(LocalTime.text(end)). Add --end \(end) to search older messages."]
         }
 
         private static func attachmentLine(_ attachment: JSONText) -> String {
@@ -154,7 +163,7 @@ struct MessagesCommand: ServiceCommand {
                     The conversation with the latest message comes first.
                     Each line ends with the identifier that "imcp messages list --chat-id" takes.
                     Put it in quotes, because it can have semicolons.
-                    If iMCP can't read Messages yet, it opens a window on the Mac to ask for access.
+                    If iMCP can't read Messages yet, turn on Messages in the iMCP menu to give it access.
 
                     Tool: messages_chats
                     """
@@ -226,7 +235,7 @@ struct MessagesCommand: ServiceCommand {
 
                 "imcp messages list --attachments" lists the identifiers.
                 With --json, the command prints the tool's result, which has the file in base64.
-                If iMCP can't read Messages yet, it opens a window on the Mac to ask for access.
+                If iMCP can't read Messages yet, turn on Messages in the iMCP menu to give it access.
 
                 Tool: messages_attachment_read
                 """

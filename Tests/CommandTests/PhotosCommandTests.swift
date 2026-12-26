@@ -29,6 +29,10 @@ final class PhotosCommandTests: XCTestCase {
             PhotosCommand.Albums.List.Kind.allCases.map(\.rawValue),
             try schemaChoices("kind", of: "photos_albums_list", in: tools)
         )
+        XCTAssertEqual(
+            PhotosCommand.Analyze.Feature.allCases.map(\.rawValue),
+            try schemaChoices("features", of: "photos_analyze", in: tools)
+        )
         XCTAssertEqual(PhotosCommand.Save.maximumDataLength, maxSaveDataBytes)
     }
 
@@ -115,6 +119,19 @@ final class PhotosCommandTests: XCTestCase {
             ToolCall(tool: "photos_pick", arguments: ["query": "dog", "limit": 5, "mediaType": "video"])
         )
         XCTAssertTrue(PhotosCommand.Pick.configuration.discussion.contains("shows a window"))
+    }
+
+    func testAnalyze() throws {
+        XCTAssertEqual(
+            try parsedCall("photos", "analyze", "A/L0/001"),
+            ToolCall(tool: "photos_analyze", arguments: ["ids": ["A/L0/001"]])
+        )
+        XCTAssertEqual(
+            try parsedCall("photos", "analyze", "B", "A", "--feature", "text", "--feature", "animals"),
+            ToolCall(tool: "photos_analyze", arguments: ["ids": ["B", "A"], "features": ["text", "animals"]])
+        )
+        XCTAssertThrowsError(try Root.parseAsRoot(["photos", "analyze"]))
+        XCTAssertThrowsError(try Root.parseAsRoot(["photos", "analyze", "A", "--feature", "faces"]))
     }
 
     func testImagesAlwaysComeBackInTheResult() throws {
@@ -219,6 +236,48 @@ final class PhotosCommandTests: XCTestCase {
         XCTAssertTrue(terminal[0].hasSuffix("…  \(id)"), "\(terminal[0])")
         XCTAssertTrue(terminal.allSatisfy { $0.count <= 80 })
         XCTAssertEqual(PhotosCommand.List.notes(for: value), ["There are more results. Add --cursor x_y to see them."])
+    }
+
+    func testAnalysisText() async throws {
+        let json =
+            #"{"@type":"ItemList","itemListElement":["#
+            + #"{"@id":"A","@type":"ImageObject","animals":[],"labels":[{"confidence":0.99,"name":"eagle"},"#
+            + #"{"confidence":0.5,"name":"sky"}],"text":"PLATFORM 4\nDeparts\u001b 14:32"},"#
+            + #"{"@id":"B","error":"No photo or video has the identifier B"},"#
+            + #"{"@id":"C","@type":"VideoObject","animals":[{"confidence":0.9,"name":"cat"}],"text":""},"#
+            + #"{"@id":"D","@type":"ImageObject","text":"Long","textTruncated":true}],"numberOfItems":4}"#
+        app = try StubApp { _ in
+            CallTool.Result(content: [.text(text: json, annotations: nil, _meta: nil)], isError: false)
+        }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let text = await runner.run("photos", "analyze", "A", "B", "C", "D")
+        XCTAssertEqual(
+            text.text,
+            """
+            A
+              Labels: eagle 0.99, sky 0.5
+              Animals: none
+              Text:
+                PLATFORM 4
+                Departs 14:32
+
+            B
+              Error: No photo or video has the identifier B
+
+            C  video
+              Animals: cat 0.9
+              Text: none
+
+            D
+              Text, cut because it is long:
+                Long
+
+            """
+        )
+        XCTAssertEqual(text.exitCode, 1)
+        XCTAssertEqual(text.errors, "imcp: There is no result for 1 of 4 photos.\n")
+        let raw = await runner.run("photos", "analyze", "A", "B", "C", "D", "--json")
+        XCTAssertEqual(raw.text, json + "\n")
     }
 
     func testCancelledPickExitsAsCancelled() async throws {
