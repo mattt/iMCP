@@ -120,12 +120,16 @@ final class MCPServiceLoopTests: XCTestCase {
     }
 
     /// A session of `imcp-server` between an MCP client and the app, both played by the test.
-    /// The client keeps stdin open and reads nothing.
+    /// The client keeps stdin open and reads nothing unless the test does so.
     private final class Session: @unchecked Sendable {
+        /// The size of the line that `fillOutput()` sends, which is more than a pipe holds.
+        static let lineLength = 256 * 1024
+
         let app: Int32
         private let socket: Int32
         private let input: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
         private let output: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+        private var isInputClosed = false
 
         init() throws {
             var sockets: [Int32] = [-1, -1]
@@ -136,6 +140,7 @@ final class MCPServiceLoopTests: XCTestCase {
             output = try FileDescriptor.pipe()
             _ = fcntl(app, F_SETFL, O_NONBLOCK)
             _ = fcntl(app, F_SETNOSIGPIPE, 1)
+            _ = fcntl(output.readEnd.rawValue, F_SETFL, O_NONBLOCK)
             _ = fcntl(output.writeEnd.rawValue, F_SETNOSIGPIPE, 1)
         }
 
@@ -178,15 +183,15 @@ final class MCPServiceLoopTests: XCTestCase {
             XCTFail("The session sent no hello")
         }
 
-        /// Sends more from the app than a pipe holds, and waits for the pipe to fill.
+        /// Sends a line from the app that is longer than a pipe holds, and waits for the pipe to fill.
         func fillOutput() async throws {
-            let message = [UInt8](repeating: UInt8(ascii: "x"), count: 4096)
+            let line = [UInt8](repeating: UInt8(ascii: "x"), count: Self.lineLength - 1) + [UInt8(ascii: "\n")]
             var sent = 0
-            for _ in 0 ..< 500 where sent < 256 * 1024 {
-                let count = write(app, message, message.count)
+            for _ in 0 ..< 500 where sent < line.count {
+                let count = line[sent...].withUnsafeBytes { write(app, $0.baseAddress, min($0.count, 4096)) }
                 if count > 0 { sent += count } else { try await Task.sleep(for: .milliseconds(10)) }
             }
-            XCTAssertGreaterThanOrEqual(sent, 256 * 1024)
+            XCTAssertEqual(sent, line.count)
             // The pipe is full when the number of bytes in it stays the same.
             let bytesInPipe: UInt = 0x4004_667F  // FIONREAD, a macro that Swift doesn't import
             var last: Int32 = 0
@@ -199,6 +204,31 @@ final class MCPServiceLoopTests: XCTestCase {
                 last = count
             }
             XCTAssertEqual(unchanged, 20, "The pipe didn't fill")
+        }
+
+        /// Reads stdout as a client does, until a line ends or nothing arrives for half a second.
+        func readLine() async throws -> [UInt8] {
+            var line: [UInt8] = []
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            var emptyReads = 0
+            while line.last != UInt8(ascii: "\n"), emptyReads < 50 {
+                let count = read(output.readEnd.rawValue, &buffer, buffer.count)
+                if count > 0 {
+                    line += buffer[..<count]
+                    emptyReads = 0
+                } else {
+                    emptyReads += 1
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            return line
+        }
+
+        /// Closes stdin, as a client does when it ends a session.
+        func closeInput() {
+            guard !isInputClosed else { return }
+            isInputClosed = true
+            try? input.writeEnd.close()
         }
 
         /// Reads what is left on the socket, and returns whether `imcp-server` closed its end within two seconds.
@@ -214,7 +244,7 @@ final class MCPServiceLoopTests: XCTestCase {
 
         /// Ends the session as an MCP client does, and closes the test's descriptors.
         func close() {
-            try? input.writeEnd.close()
+            closeInput()
             try? output.readEnd.close()
             Darwin.close(app)
         }
@@ -277,6 +307,43 @@ final class MCPServiceLoopTests: XCTestCase {
         } cleanup: {
             let isClosed = try await session.isClosed()
             XCTAssertTrue(isClosed)
+            session.close()
+        }
+    }
+
+    /// A client can close stdin before it has read the whole result.
+    func testClosingStdinDeliversTheRestOfAResult() async throws {
+        let session = try Session()
+        let run = Task { try await session.service.run() }
+        try await session.waitUntilOpen()
+        try await session.fillOutput()
+
+        session.closeInput()
+        // The session handles the end of stdin while the pipe is still full.
+        try await Task.sleep(for: .milliseconds(200))
+        let line = try await session.readLine()
+        XCTAssertEqual(line.count, Session.lineLength)
+        XCTAssertEqual(line.last, UInt8(ascii: "\n"))
+
+        try await run.value
+        session.close()
+    }
+
+    /// A client can send SIGTERM before it has read the whole result.
+    func testShutdownDeliversTheRestOfAResult() async throws {
+        let session = try Session()
+        var reader: Task<[UInt8], Error>?
+        try await assertShutdownEnds(session.service) {
+            try await session.waitUntilOpen()
+            try await session.fillOutput()
+            reader = Task {
+                try await Task.sleep(for: .milliseconds(200))
+                return try await session.readLine()
+            }
+        } cleanup: {
+            let line = try await reader?.value
+            XCTAssertEqual(line?.count, Session.lineLength)
+            XCTAssertEqual(line?.last, UInt8(ascii: "\n"))
             session.close()
         }
     }

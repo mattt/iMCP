@@ -21,6 +21,15 @@ actor StdioProxy {
     /// and `imcp-server` must not continue it on another one.
     private(set) var hasReadInput = false
 
+    /// How long a client can take to read the data that the proxy already has, once the session ends.
+    ///
+    /// The proxy reads the socket faster than a client can read stdout,
+    /// so a session can end in the middle of a long result.
+    private static let drainLimit = Duration.seconds(1)
+
+    /// When the proxy gives up on a client that doesn't read, or `nil` while the session is open.
+    private var drainDeadline: ContinuousClock.Instant?
+
     /// Creates a proxy that forwards stdin to `socket` and socket data to stdout.
     ///
     /// The proxy owns `socket` and closes it when it stops.
@@ -206,6 +215,9 @@ actor StdioProxy {
         throw StdioProxyError.connectionClosed
     }
 
+    /// Writes `data` to stdout, and waits while the client hasn't read what the pipe holds.
+    ///
+    /// Cancellation doesn't end the wait at once, because that would cut a result short.
     private func writeToStdout(_ data: Data) async throws {
         var remaining = data[...]
         while !remaining.isEmpty {
@@ -213,8 +225,13 @@ actor StdioProxy {
                 let written = try remaining.withUnsafeBytes { try output.write($0) }
                 remaining = remaining.dropFirst(written)
             } catch let error as Errno where error == .wouldBlock {
-                // The client hasn't read what the pipe holds.
-                try await Task.sleep(for: .milliseconds(1))
+                if Task.isCancelled {
+                    let deadline = drainDeadline ?? .now + Self.drainLimit
+                    drainDeadline = deadline
+                    guard .now < deadline else { throw CancellationError() }
+                }
+                // A new task doesn't inherit cancellation, which would end the sleep.
+                await Task { try? await Task.sleep(for: .milliseconds(1)) }.value
             }
         }
     }
