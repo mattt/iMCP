@@ -2006,17 +2006,7 @@ final class RemindersService: Service {
         case .absent: break
         }
 
-        switch newStart {
-        case .set(let components): reminder.startDateComponents = components
-        case .clear: reminder.startDateComponents = nil
-        case .absent: break
-        }
-
-        switch newDue {
-        case .set(let components): reminder.dueDateComponents = components
-        case .clear: reminder.dueDateComponents = nil
-        case .absent: break
-        }
+        Self.setDates(of: reminder, start: newStart, due: newDue)
 
         if case .set(let priority) = newPriority {
             reminder.priority = priority
@@ -2037,6 +2027,31 @@ final class RemindersService: Service {
         }
         if let completionDate {
             reminder.completionDate = completionDate
+        }
+    }
+
+    /// Changes when a reminder starts and when it's due.
+    static func setDates(
+        of reminder: EKReminder,
+        start: PropertyChange<DateComponents>,
+        due: PropertyChange<DateComponents>
+    ) {
+        let oldDue = reminder.dueDateComponents
+
+        switch start {
+        case .set(let components): reminder.startDateComponents = components
+        case .clear: reminder.startDateComponents = nil
+        case .absent: break
+        }
+
+        switch due {
+        case .set(let components): reminder.dueDateComponents = components
+        case .clear: reminder.dueDateComponents = nil
+        case .absent:
+            // A start without a time makes EventKit drop the time of the due date.
+            if case .set(let start) = start, start.hour == nil, oldDue?.hour != nil {
+                reminder.dueDateComponents = oldDue
+            }
         }
     }
 
@@ -2098,7 +2113,7 @@ final class RemindersService: Service {
     }
 
     /// A property as the update tools see it: untouched, changed, or cleared.
-    private enum PropertyChange<Value> {
+    enum PropertyChange<Value> {
         case absent
         case set(Value)
         case clear
