@@ -1233,48 +1233,11 @@ final class CalendarService: Service {
                 event.availability = EKEventAvailability(availability)
             }
 
-            if let newStartDate {
-                event.startDate = newStartDate
-            }
-            if let newEndDate {
-                event.endDate = newEndDate
-            }
-
-            // Whole-day boundaries follow the event's effective all-day
-            // state — a supplied isAllDay, else the unchanged one — so an
-            // already-all-day event that moves one bound without resending
-            // isAllDay still snaps instead of gaining a local-midnight end.
-            // Mirrors events_create.
-            let effectiveIsAllDay: Bool
+            var newIsAllDay: Bool?
             if case .bool(let isAllDay) = arguments["isAllDay"] {
-                effectiveIsAllDay = isAllDay
-            } else {
-                effectiveIsAllDay = event.isAllDay
+                newIsAllDay = isAllDay
             }
-            if effectiveIsAllDay {
-                let calendar = Calendar.current
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.startDate
-                )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.endDate
-                )
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
-            }
-            if case .bool(let isAllDay) = arguments["isAllDay"] {
-                event.isAllDay = isAllDay
-            }
+            Self.setDates(of: event, start: newStartDate, end: newEndDate, isAllDay: newIsAllDay)
 
             if let newAlarms {
                 event.alarms = newAlarms
@@ -1290,6 +1253,49 @@ final class CalendarService: Service {
             var result = Event(event)
             result.identifier = event.eventIdentifier
             return result
+        }
+    }
+
+    /// Changes when an event happens. A `nil` argument leaves that part of the event as it is.
+    static func setDates(
+        of event: EKEvent,
+        start: Date?,
+        end: Date?,
+        isAllDay: Bool?,
+        calendar: Calendar = .current
+    ) {
+        // EventKit cuts the dates of an all-day event to whole days when they're set.
+        if isAllDay == false {
+            event.isAllDay = false
+        }
+        if let start {
+            event.startDate = start
+        }
+        if let end {
+            event.endDate = end
+        }
+
+        // Whole-day boundaries follow the event's effective all-day
+        // state — a supplied isAllDay, else the unchanged one — so an
+        // already-all-day event that moves one bound without resending
+        // isAllDay still snaps instead of gaining a local-midnight end.
+        // Mirrors events_create.
+        if isAllDay ?? event.isAllDay {
+            var startComponents = calendar.dateComponents([.year, .month, .day], from: event.startDate)
+            startComponents.hour = 0
+            startComponents.minute = 0
+            startComponents.second = 0
+
+            var endComponents = calendar.dateComponents([.year, .month, .day], from: event.endDate)
+            endComponents.hour = 23
+            endComponents.minute = 59
+            endComponents.second = 59
+
+            event.startDate = calendar.date(from: startComponents)!
+            event.endDate = calendar.date(from: endComponents)!
+        }
+        if isAllDay == true {
+            event.isAllDay = true
         }
     }
 

@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 import MCP
 import XCTest
@@ -480,5 +481,47 @@ final class CalendarSearchTests: XCTestCase {
             return searches
         }.value
         XCTAssertEqual(searches, 1)
+    }
+}
+
+/// Tests how `events_update` changes the dates of an event, with events that are never saved.
+final class CalendarEventDateTests: XCTestCase {
+    private let store = EKEventStore()
+
+    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0, _ second: Int = 0) -> Date {
+        let components = DateComponents(year: 2026, month: 5, day: day, hour: hour, minute: minute, second: second)
+        return Calendar.current.date(from: components)!
+    }
+
+    private func event(from start: Date, to end: Date, isAllDay: Bool = false) -> EKEvent {
+        let event = EKEvent(eventStore: store)
+        event.isAllDay = isAllDay
+        event.startDate = start
+        event.endDate = end
+        return event
+    }
+
+    func testAnAllDayEventThatBecomesTimedKeepsTheNewTimes() {
+        let event = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: event, start: date(28, 9), end: date(28, 10), isAllDay: false)
+        XCTAssertFalse(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(28, 9))
+        XCTAssertEqual(event.endDate, date(28, 10))
+    }
+
+    func testATimedEventThatBecomesAllDayCoversWholeDays() {
+        let event = event(from: date(27, 9), to: date(28, 10))
+        CalendarService.setDates(of: event, start: nil, end: nil, isAllDay: true)
+        XCTAssertTrue(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(27, 0))
+        XCTAssertEqual(event.endDate, date(28, 23, 59, 59))
+    }
+
+    func testAnAllDayEventStaysOnWholeDaysWhenOneEndMoves() {
+        let event = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: event, start: nil, end: date(29, 0), isAllDay: nil)
+        XCTAssertTrue(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(27, 0))
+        XCTAssertEqual(event.endDate, date(29, 23, 59, 59))
     }
 }
