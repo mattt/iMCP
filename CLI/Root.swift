@@ -61,6 +61,8 @@ struct Root: AsyncParsableCommand {
                 CompletionCommand.self,
                 // The services, in alphabetical order.
                 LocationCommand.self,
+                MailCommand.self,
+                MessagesCommand.self,
                 UtilitiesCommand.self,
                 WeatherCommand.self,
             ]
