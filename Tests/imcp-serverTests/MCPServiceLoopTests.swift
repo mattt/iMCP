@@ -1,3 +1,6 @@
+import Logging
+import ServiceLifecycle
+import SystemPackage
 import XCTest
 
 final class MCPServiceLoopTests: XCTestCase {
@@ -105,6 +108,201 @@ final class MCPServiceLoopTests: XCTestCase {
         XCTAssertEqual(recorder.connections, 1)
         XCTAssertEqual(recorder.sessions, [1])
         XCTAssertEqual(recorder.sleeps, [2, 2])
+    }
+
+    // MARK: - Shutdown
+
+    /// The service of `imcp-server`, with a loop that a test provides.
+    private struct LoopService: ServiceLifecycle.Service {
+        let run: @Sendable () async throws -> Void
+
+        func run() async throws { try await run() }
+    }
+
+    /// A session of `imcp-server` between an MCP client and the app, both played by the test.
+    /// The client keeps stdin open and reads nothing.
+    private final class Session: @unchecked Sendable {
+        let app: Int32
+        private let socket: Int32
+        private let input: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+        private let output: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+
+        init() throws {
+            var sockets: [Int32] = [-1, -1]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets), 0)
+            app = sockets[0]
+            socket = sockets[1]
+            input = try FileDescriptor.pipe()
+            output = try FileDescriptor.pipe()
+            _ = fcntl(app, F_SETFL, O_NONBLOCK)
+            _ = fcntl(app, F_SETNOSIGPIPE, 1)
+            _ = fcntl(output.writeEnd.rawValue, F_SETNOSIGPIPE, 1)
+        }
+
+        /// The service, whose session relays stdio as `MCPService` does.
+        var service: LoopService {
+            LoopService { [self] in
+                try await MCPConnectionLoop<Data, Int32>(
+                    isShuttingDown: { Task.isShuttingDownGracefully },
+                    socketExists: { true },
+                    makeHello: { Data("hello\n".utf8) },
+                    connect: { [self] in socket },
+                    session: { [self] socket, hello in
+                        let logger = Logger(label: "test") { _ in SwiftLogNoOpLogHandler() }
+                        let proxy = StdioProxy(
+                            socket: socket,
+                            input: input.readEnd,
+                            output: output.writeEnd,
+                            logger: logger
+                        )
+                        do {
+                            try await proxy.start(hello: hello)
+                            return MCPServiceLoop.decision(error: nil, hasReadClientInput: false)
+                        } catch {
+                            return MCPServiceLoop.decision(error: error, hasReadClientInput: false)
+                        }
+                    },
+                    report: { XCTFail("Unexpected report: \($0)") },
+                    sleep: { try await Task.sleep(for: .seconds($0)) }
+                ).run()
+            }
+        }
+
+        /// Waits up to five seconds for the hello, after which the session is open.
+        func waitUntilOpen() async throws {
+            var byte: UInt8 = 0
+            for _ in 0 ..< 500 {
+                if read(app, &byte, 1) == 1 { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("The session sent no hello")
+        }
+
+        /// Sends more from the app than a pipe holds, and waits for the pipe to fill.
+        func fillOutput() async throws {
+            let message = [UInt8](repeating: UInt8(ascii: "x"), count: 4096)
+            var sent = 0
+            for _ in 0 ..< 500 where sent < 256 * 1024 {
+                let count = write(app, message, message.count)
+                if count > 0 { sent += count } else { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            XCTAssertGreaterThanOrEqual(sent, 256 * 1024)
+            // The pipe is full when the number of bytes in it stays the same.
+            let bytesInPipe: UInt = 0x4004_667F  // FIONREAD, a macro that Swift doesn't import
+            var last: Int32 = 0
+            var unchanged = 0
+            for _ in 0 ..< 500 where unchanged < 20 {
+                try await Task.sleep(for: .milliseconds(10))
+                var count: Int32 = 0
+                _ = ioctl(output.readEnd.rawValue, bytesInPipe, &count)
+                unchanged = count > 0 && count == last ? unchanged + 1 : 0
+                last = count
+            }
+            XCTAssertEqual(unchanged, 20, "The pipe didn't fill")
+        }
+
+        /// Reads what is left on the socket, and returns whether `imcp-server` closed its end within two seconds.
+        func isClosed() async throws -> Bool {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            for _ in 0 ..< 200 {
+                let count = read(app, &buffer, buffer.count)
+                if count == 0 { return true }
+                if count < 0 { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            return false
+        }
+
+        /// Ends the session as an MCP client does, and closes the test's descriptors.
+        func close() {
+            try? input.writeEnd.close()
+            try? output.readEnd.close()
+            Darwin.close(app)
+        }
+    }
+
+    /// Runs `service` in a group configured as in `CLI/main.swift`,
+    /// starts a graceful shutdown as SIGTERM does once `ready` returns,
+    /// and checks that the group ends without an error within two seconds.
+    private func assertShutdownEnds(
+        _ service: LoopService,
+        after ready: () async throws -> Void,
+        cleanup: () async throws -> Void = {},
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let group = ServiceGroup(
+            configuration: .init(
+                services: [
+                    .init(
+                        service: service,
+                        successTerminationBehavior: .gracefullyShutdownGroup,
+                        failureTerminationBehavior: .gracefullyShutdownGroup
+                    )
+                ],
+                logger: Logger(label: "test") { _ in SwiftLogNoOpLogHandler() }
+            )
+        )
+        let ended = expectation(description: "The group ended")
+        let run = Task {
+            defer { ended.fulfill() }
+            try await group.run()
+        }
+        try await ready()
+        await group.triggerGracefulShutdown()
+        let result = await XCTWaiter().fulfillment(of: [ended], timeout: 2)
+        XCTAssertEqual(result, .completed, "The shutdown didn't end the service", file: file, line: line)
+        try await cleanup()
+        run.cancel()
+        try await run.value
+    }
+
+    /// A client can send SIGTERM and keep stdin open.
+    func testShutdownEndsAnOpenSession() async throws {
+        let session = try Session()
+        try await assertShutdownEnds(session.service) {
+            try await session.waitUntilOpen()
+        } cleanup: {
+            let isClosed = try await session.isClosed()
+            XCTAssertTrue(isClosed)
+            session.close()
+        }
+    }
+
+    /// A client can stop reading in the middle of a long result, which fills the pipe.
+    func testShutdownEndsASessionWhoseClientStoppedReading() async throws {
+        let session = try Session()
+        try await assertShutdownEnds(session.service) {
+            try await session.waitUntilOpen()
+            try await session.fillOutput()
+        } cleanup: {
+            let isClosed = try await session.isClosed()
+            XCTAssertTrue(isClosed)
+            session.close()
+        }
+    }
+
+    /// While the app isn't running, the loop waits between attempts.
+    func testShutdownEndsTheWaitForTheApp() async throws {
+        let waiting = expectation(description: "The loop waits")
+        let service = LoopService {
+            try await MCPConnectionLoop<Int, Int>(
+                isShuttingDown: { Task.isShuttingDownGracefully },
+                socketExists: { false },
+                makeHello: { 0 },
+                connect: { 0 },
+                session: { _, _ in .terminate },
+                report: { event in
+                    guard case .unavailable = event else { return XCTFail("Unexpected report: \(event)") }
+                },
+                sleep: { _ in
+                    waiting.fulfill()
+                    try await Task.sleep(for: .seconds(5))
+                }
+            ).run()
+        }
+        try await assertShutdownEnds(service) {
+            await fulfillment(of: [waiting], timeout: 5)
+        }
     }
 
     func testOnlySocketsCount() throws {

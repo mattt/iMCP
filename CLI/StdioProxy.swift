@@ -9,7 +9,10 @@ import struct Foundation.Data
 actor StdioProxy {
     private let channel: DispatchIO
     private let queue = DispatchQueue(label: "me.mattt.iMCP.server.socket")
+    private let input: FileDescriptor
+    private let output: FileDescriptor
     private let stdinBufferSize: Int
+    private let logger: Logger
     private var isRunning = false
 
     /// Whether the proxy has read anything from stdin.
@@ -24,23 +27,40 @@ actor StdioProxy {
     ///
     /// - Parameters:
     ///   - socket: A socket connected to an app that passed the code-signing check.
+    ///   - input: The descriptor to read as stdin. The proxy makes it nonblocking and doesn't close it.
+    ///   - output: The descriptor to write as stdout. The proxy makes it nonblocking and doesn't close it.
     ///   - stdinBufferSize: Buffer size for reading from stdin.
-    init(socket: Int32, stdinBufferSize: Int = 10 * 1024 * 1024) {
+    ///   - logger: The logger for the session.
+    init(
+        socket: Int32,
+        input: FileDescriptor = .standardInput,
+        output: FileDescriptor = .standardOutput,
+        stdinBufferSize: Int = 10 * 1024 * 1024,
+        logger: Logger
+    ) {
         self.channel = DispatchIO(type: .stream, fileDescriptor: socket, queue: queue) { _ in
             close(socket)
         }
         self.channel.setLimit(lowWater: 1)
+        self.input = input
+        self.output = output
         self.stdinBufferSize = stdinBufferSize
+        self.logger = logger
     }
 
-    /// Sends `hello`, then relays messages until either side closes.
+    /// Sends `hello`, then relays messages until either side closes or the task is cancelled.
     func start(hello: Data) async throws {
         guard !isRunning else { return }
         isRunning = true
 
         do {
-            try await write(hello)
-            try await relay()
+            try await withTaskCancellationHandler {
+                try await write(hello)
+                try await relay()
+            } onCancel: {
+                // Closing the channel ends pending reads and writes, which cancellation alone doesn't.
+                channel.close(flags: .stop)
+            }
         } catch {
             await stop()
             throw error
@@ -54,7 +74,7 @@ actor StdioProxy {
                 do {
                     try await self.handleStdinToSocket(bufferSize: stdinBufferSize)
                 } catch {
-                    await log.error("Stdin handler failed: \(error)")
+                    self.logger.error("Stdin handler failed: \(error)")
                     throw error
                 }
             }
@@ -63,7 +83,7 @@ actor StdioProxy {
                 do {
                     try await self.handleSocketToStdout()
                 } catch {
-                    await log.error("Socket handler failed: \(error)")
+                    self.logger.error("Socket handler failed: \(error)")
                     throw error
                 }
             }
@@ -118,22 +138,21 @@ actor StdioProxy {
     }
 
     private func handleStdinToSocket(bufferSize: Int) async throws {
-        let stdin = FileDescriptor.standardInput
-        try setNonBlocking(fileDescriptor: stdin)
+        try setNonBlocking(fileDescriptor: input)
 
         var buffer = [UInt8](repeating: 0, count: bufferSize)
         var frames = MCPStdinFrames()
 
         while true {
             guard isRunning else {
-                await log.debug("Connection no longer active, stopping stdin handler")
+                logger.debug("Connection no longer active, stopping stdin handler")
                 throw StdioProxyError.connectionClosed
             }
 
             let bytesRead: Int
             do {
                 bytesRead = try buffer.withUnsafeMutableBufferPointer { pointer in
-                    try stdin.read(into: UnsafeMutableRawBufferPointer(pointer))
+                    try input.read(into: UnsafeMutableRawBufferPointer(pointer))
                 }
             } catch let error as Errno where error == .wouldBlock {
                 try await Task.sleep(for: .milliseconds(10))
@@ -144,19 +163,22 @@ actor StdioProxy {
                 // The MCP client closed stdin. Exit rather than return:
                 // a clean return made MCPService reconnect in a tight loop
                 // while stdin stayed at EOF.
-                await log.debug("EOF reached on stdin, stopping stdin handler")
+                logger.debug("EOF reached on stdin, stopping stdin handler")
                 throw StdioProxyError.connectionClosed
             }
 
             hasReadInput = true
             for frame in try frames.append(Data(buffer[0 ..< bytesRead])) {
                 try await write(frame)
-                await log.debug("Sent \(frame.count) bytes to iMCP")
+                logger.debug("Sent \(frame.count) bytes to iMCP")
             }
         }
     }
 
     private func handleSocketToStdout() async throws {
+        // A client that stops reading would otherwise block a write, and with it this actor.
+        try setNonBlocking(fileDescriptor: output)
+
         let chunks = AsyncThrowingStream<DispatchData, Swift.Error> { continuation in
             channel.read(offset: 0, length: Int.max, queue: queue) { done, data, error in
                 if let data, !data.isEmpty {
@@ -173,26 +195,25 @@ actor StdioProxy {
 
         do {
             for try await chunk in chunks {
-                await log.debug("Received \(chunk.count) bytes from iMCP")
+                logger.debug("Received \(chunk.count) bytes from iMCP")
                 try await writeToStdout(Data(chunk))
             }
         } catch is Errno {
             // The app reset the connection.
         }
 
-        await log.debug("iMCP closed the connection")
+        logger.debug("iMCP closed the connection")
         throw StdioProxyError.connectionClosed
     }
 
     private func writeToStdout(_ data: Data) async throws {
-        let stdout = FileDescriptor.standardOutput
         var remaining = data[...]
         while !remaining.isEmpty {
             do {
-                let written = try remaining.withUnsafeBytes { try stdout.write($0) }
+                let written = try remaining.withUnsafeBytes { try output.write($0) }
                 remaining = remaining.dropFirst(written)
             } catch let error as Errno where error == .wouldBlock {
-                // Stdout can share a nonblocking file description with stdin.
+                // The client hasn't read what the pipe holds.
                 try await Task.sleep(for: .milliseconds(1))
             }
         }

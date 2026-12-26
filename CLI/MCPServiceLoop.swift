@@ -1,4 +1,5 @@
 import Darwin
+import ServiceLifecycle
 
 /// Errors thrown by ``StdioProxy`` I/O handlers.
 enum StdioProxyError: Swift.Error {
@@ -75,7 +76,17 @@ struct MCPConnectionLoop<Hello, Connection> {
     var report: (Event) async -> Void
     var sleep: (Double) async throws -> Void
 
+    /// Connects until a session ends the loop, or until the service group shuts down,
+    /// which ends an open session or a wait between attempts.
     func run() async throws {
+        do {
+            try await cancelWhenGracefulShutdown { try await connectUntilDone() }
+        } catch is CancellationError where isShuttingDown() {
+            // The shutdown ended a wait.
+        }
+    }
+
+    private func connectUntilDone() async throws {
         var hasReportedUnavailable = false
         while !isShuttingDown() {
             do {
@@ -84,6 +95,7 @@ struct MCPConnectionLoop<Hello, Connection> {
                     throw LocalSocket.Error.posix(call: "connect", code: ENOENT)
                 }
                 let hello = await makeHello()
+                try Task.checkCancellation()
                 let connection = try connect()
                 hasReportedUnavailable = false
                 switch try await session(connection, hello) {
@@ -92,6 +104,8 @@ struct MCPConnectionLoop<Hello, Connection> {
                 case .reconnect(let seconds):
                     try await sleep(seconds)
                 }
+            } catch let error as CancellationError {
+                throw error
             } catch let error as CodeRequirement.UntrustedPeer {
                 await report(.untrusted(error))
                 try await sleep(5)
