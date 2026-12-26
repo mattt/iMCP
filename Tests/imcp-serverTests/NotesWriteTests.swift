@@ -94,6 +94,12 @@ final class NotesWriteTests: XCTestCase {
         XCTAssertEqual(html("#NotAHeading"), "<div>#NotAHeading</div>")
     }
 
+    func testAHeadingLosesOnlyAClosingRunOfHashes() {
+        XCTAssertEqual(html("# C#\n## Learning F# and C#"), "<h2>C#</h2><h2>Learning F# and C#</h2>")
+        XCTAssertEqual(html("## Title ##\n### Title #"), "<h2>Title</h2><h3>Title</h3>")
+        XCTAssertEqual(html("# #"), "<h2></h2>")
+    }
+
     func testBulletsNestAsNotesWritesThem() {
         XCTAssertEqual(html("- a\n- b\n  - c\n- d"), "<ul><li>a</li><li>b</li><ul><li>c</li></ul><li>d</li></ul>")
     }
@@ -119,6 +125,15 @@ final class NotesWriteTests: XCTestCase {
         )
     }
 
+    func testBackticksThatCloseOnTheSameLineAreInlineCode() {
+        XCTAssertEqual(
+            html("```npm install```\n\nThen **run** it."),
+            "<div><tt>npm install</tt></div><div><br></div><div>Then <b>run</b> it.</div>"
+        )
+        XCTAssertEqual(html("Run:\n```npm install```"), "<div>Run:<br><tt>npm install</tt></div>")
+        XCTAssertEqual(html("~~~a`b\ncode\n~~~"), "<div><tt>code</tt></div>")
+    }
+
     func testQuotesKeepTheirMarker() {
         XCTAssertEqual(html("> quoted **text**"), "<div>&gt; quoted <b>text</b></div>")
     }
@@ -130,6 +145,14 @@ final class NotesWriteTests: XCTestCase {
             "<table><tbody><tr><td><b>a</b></td><td><b>b</b></td></tr><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>"
         )
         XCTAssertEqual(html("a | b"), "<div>a | b</div>")
+    }
+
+    func testATableCanFollowALineOfText() {
+        XCTAssertEqual(
+            html("Compare:\n| A | B |\n|---|---|\n| 1 | 2 |"),
+            "<div>Compare:</div><table><tbody><tr><td><b>A</b></td><td><b>B</b></td></tr><tr><td>1</td><td>2</td></tr></tbody></table>"
+        )
+        XCTAssertEqual(html("one\na | b\n---"), "<div>one<br>a | b<br>---</div>")
     }
 
     func testUnterminatedMarkdownStaysText() {
