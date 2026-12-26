@@ -140,7 +140,8 @@ struct FilesCommand: ServiceCommand {
 
                 This reads the whole file, or from --offset to its end, unless you give --max-bytes.
                 With --max-bytes or --json, one call reads one part, and more can follow it.
-                Text is printed in UTF-8.
+                Text is printed in UTF-8. With --output to a file, the file is an exact copy,
+                unless you give --format text.
 
                 Tool: files_read
                 """
@@ -162,7 +163,7 @@ struct FilesCommand: ServiceCommand {
         @Option(help: "How iMCP reads the file. With base64, any file is read as bytes, which are printed decoded.")
         var format: Format?
 
-        @Option(help: "Read one part, of at most this many bytes. The most is 1048576, and 262144 for a binary file.")
+        @Option(help: "Read one part, of at most this many bytes. The most is 1048576, and 262144 for bytes.")
         var maxBytes: Int?
 
         @Option(help: "The byte to start at.")
@@ -177,8 +178,12 @@ struct FilesCommand: ServiceCommand {
             }
         }
 
+        /// The tool takes some binary files, such as some PDFs, for text in an old encoding.
+        /// A copy of the text that it decodes would be damaged, so a copy asks for the bytes.
         func call() -> ToolCall {
-            Self.use.call(["path": path, "format": format?.rawValue, "max-bytes": maxBytes, "offset": offset])
+            let isCopy = file.path != nil && file.path != "-"
+            let format = format ?? (isCopy ? .base64 : nil)
+            return Self.use.call(["path": path, "format": format?.rawValue, "max-bytes": maxBytes, "offset": offset])
         }
 
         /// Prints the file's content itself, unless the person asks for the tool's JSON.
@@ -188,7 +193,7 @@ struct FilesCommand: ServiceCommand {
                 let session = try ToolSession(environment: environment)
                 let showsText = environment.isOutputTerminal && (file.path == nil || file.path == "-")
                 var part = try session.call(call)
-                if part.isError, format == nil, !output.json, !showsText {
+                if part.isError, call.arguments["format"] == nil, !output.json, !showsText {
                     // The tool refuses a large binary file unless the call asks for its bytes.
                     // For any other problem this call fails too, and the first one has the better message.
                     var bytes = call
@@ -220,6 +225,21 @@ struct FilesCommand: ServiceCommand {
                         }
                         content.data += more.data
                     }
+                    if value["nextOffset"]?.scalarText == nil, value["truncated"] == .bool(true) {
+                        // The tool returns UTF-16 text only from the start, so one larger part is all there is to ask for.
+                        var larger = call
+                        larger.arguments["maxBytes"] = 1_048_576
+                        part = try session.call(larger)
+                        try part.throwIfError()
+                        value = try JSONText(parsing: part.text)
+                        guard value["truncated"] != .bool(true), let whole = Self.content(of: value) else {
+                            throw CommandFailure(
+                                code: .failure,
+                                message: "iMCP can't read this text whole. Use -o or --format base64 to copy the file."
+                            )
+                        }
+                        content = whole
+                    }
                 }
                 if content.isText, showsText {
                     let text = TextStyle.printable(String(decoding: content.data, as: UTF8.self))
@@ -231,8 +251,7 @@ struct FilesCommand: ServiceCommand {
                 if let next = value["nextOffset"]?.scalarText {
                     environment.printMessage("There is more of this file. Use --offset \(next) to read it.")
                 } else if value["truncated"] == .bool(true) {
-                    let note = value["note"]?.scalarText ?? "iMCP returned only a part of this file."
-                    throw CommandFailure(code: .failure, message: note)
+                    environment.printMessage(value["note"]?.scalarText ?? "There is more of this file.")
                 }
             }
         }
@@ -413,6 +432,7 @@ struct FilesCommand: ServiceCommand {
                     This changes files, without asking first. With --mode replace, the tags that a file has now are lost,
                     and without --tag, that removes them all.
                     A tag without a color takes the color that it has in Finder.
+                    If a tag's own name ends in a colon and a color, add another color, such as --tag Status:red:none.
 
                     Tool: files_set_tags
                     """
@@ -480,12 +500,12 @@ struct FilesCommand: ServiceCommand {
         var content = ""
         // `call()` runs before the command reports its failures, so this reports a file that can't be read.
         try command.reportingFailures { environment in
-            if let text = try input.text() { return content = text }
-            guard !environment.isInputTerminal else {
+            guard input.path != nil || !environment.isInputTerminal else {
                 throw ValidationError("Give the text with --input <file>, or send it to standard input.")
             }
-            guard let text = String(data: try environment.readFile("-"), encoding: .utf8) else {
-                throw ValidationError("Standard input isn't UTF-8 text.")
+            // `InputOptions.text()` drops a byte order mark, which is a part of the file.
+            guard let text = String(validating: try environment.readFile(input.path ?? "-"), as: UTF8.self) else {
+                throw ValidationError("\(input.path ?? "Standard input") isn't UTF-8 text.")
             }
             content = text
         }

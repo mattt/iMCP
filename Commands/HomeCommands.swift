@@ -690,6 +690,7 @@ struct HomeCommand: ServiceCommand {
                       imcp home characteristics write 0A1B2C3D-0000-0000-0000-000000000000 --value 40
 
                     This controls the accessory. iMCP shows a window on the Mac that asks you first.
+                    This can unlock a door or open a garage door.
                     A value that is true, false, or a number is sent as that type, and any other as a string.
                     To send a number as a string, put it in JSON quotation marks: --value '"40"'.
 
@@ -859,6 +860,7 @@ struct HomeCommand: ServiceCommand {
                       imcp home scenes run 0A1B2C3D-0000-0000-0000-000000000000
 
                     This controls the accessories in the scene. iMCP shows a window on the Mac that asks you first.
+                    This can unlock a door or open a garage door.
 
                     Tool: scenes_execute
                     """
@@ -953,6 +955,8 @@ struct HomeCommand: ServiceCommand {
 
                     Give one of --fire-at, --characteristic, and --event. The automation is on from the start.
                     This changes your home. iMCP shows a window on the Mac that asks you first.
+                    After that, the automation runs its scenes without asking,
+                    which can unlock a door or open a garage door.
 
                     Tool: automations_create
                     """

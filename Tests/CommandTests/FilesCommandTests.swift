@@ -93,6 +93,19 @@ final class FilesCommandTests: XCTestCase {
             try parsedCall("files", "read", "D/a", "--format", "base64", "--max-bytes", "9", "--offset", "3"),
             ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "base64", "maxBytes": 9, "offset": 3])
         )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "a"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "base64"]),
+            "A copy has the file's own bytes"
+        )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "a", "--format", "text"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "text"])
+        )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "-"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a"])
+        )
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "read", "D/a", "--format", "hex"]))
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "read", "D/a", "--json", "-o", "a"]))
         XCTAssertEqual(
@@ -152,6 +165,13 @@ final class FilesCommandTests: XCTestCase {
             ToolCall(tool: "files_set_tags", arguments: ["path": "D/a", "tags": [], "mode": "replace"])
         )
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "tags", "edit", "D/a"]))
+        XCTAssertEqual(
+            try parsedCall("files", "tags", "edit", "D/a", "--tag", "Status:red:none", "--mode", "remove"),
+            ToolCall(
+                tool: "files_set_tags",
+                arguments: ["path": "D/a", "tags": [["name": "Status:red", "color": "none"]], "mode": "remove"]
+            )
+        )
     }
 
     func testFolderCommands() throws {
@@ -207,6 +227,26 @@ final class FilesCommandTests: XCTestCase {
                 ["path": "D/b", "content": "one\ntwo\n"],
             ]
         )
+    }
+
+    func testWriteAndAppendKeepAByteOrderMark() async throws {
+        var runner = try runner { _ in Self.text("{}") }
+        let marked = Data([0xEF, 0xBB, 0xBF]) + Data("a,b\n".utf8)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try marked.write(to: url)
+        runner.input = marked
+        for arguments in [
+            ["write", "D/a", "--input", url.path], ["write", "D/a"], ["append", "D/a", "--input", "-"],
+        ] {
+            let outcome =
+                arguments.count == 2
+                ? await runner.run("files", arguments[0], arguments[1])
+                : await runner.run("files", arguments[0], arguments[1], arguments[2], arguments[3])
+            XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+            let content = app.calls.last?.arguments?["content"]?.stringValue
+            XCTAssertEqual(content.map { Data($0.utf8) }, marked, "\(arguments)")
+        }
     }
 
     func testWriteWithoutTextNeverCallsTheTool() async throws {
@@ -303,16 +343,29 @@ final class FilesCommandTests: XCTestCase {
         XCTAssertTrue(refused.output.isEmpty)
     }
 
+    /// Some PDFs have no zero byte near the start, so the tool returns them as Windows text.
+    func testReadCopiesAFileThatTheToolTakesForText() async throws {
+        let pdf = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+        let runner = try runner { call in
+            call.arguments?["format"] == "base64"
+                ? Self.read(pdf, isText: false, call)
+                : Self.text(
+                    #"{"format":"text","encoding":"windows1252","content":"%PDF-1.4\n%âãÏÓ\n","nextOffset":null}"#
+                )
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let copy = await runner.run("files", "read", "D/a.pdf", "-o", url.path)
+        XCTAssertEqual(copy.exitCode, 0, copy.errors)
+        XCTAssertEqual(try Data(contentsOf: url), pdf)
+    }
+
     func testReadFailsWhenItCannotGetTheWholeFile() async throws {
         let runner = try runner { call in
             switch call.arguments?["path"] {
             case "D/changed":
                 let start = call.arguments?["offset"]?.intValue ?? 0
                 return Self.text(#"{"format":"text","content":"a","size":\#(start + 5),"nextOffset":\#(start + 1)}"#)
-            case "D/utf16":
-                return Self.text(
-                    #"{"format":"text","content":"a","truncated":true,"nextOffset":null,"note":"Only a part."}"#
-                )
             default:
                 return Self.text(
                     "It doesn't exist (\(call.arguments?["format"]?.stringValue ?? "auto"))",
@@ -323,11 +376,31 @@ final class FilesCommandTests: XCTestCase {
         let changed = await runner.run("files", "read", "D/changed")
         XCTAssertEqual(changed.exitCode, 1)
         XCTAssertEqual(changed.text, "")
-        let utf16 = await runner.run("files", "read", "D/utf16")
-        XCTAssertEqual(utf16.exitCode, 1)
-        XCTAssertEqual(utf16.errors, "imcp: Only a part.\n")
         let missing = await runner.run("files", "read", "D/missing")
         XCTAssertEqual(missing.errors, "imcp: It doesn't exist (auto)\n", "The first error is the one to show")
+    }
+
+    /// The tool returns UTF-16 text only from the start of a file, without the offset of the next part.
+    func testReadPrintsUTF16TextWholeOrNotAtAll() async throws {
+        let runner = try runner { call in
+            let isWhole = call.arguments?["path"] == "D/small" && call.arguments?["maxBytes"] == 1_048_576
+            return Self.text(
+                isWhole
+                    ? #"{"format":"text","content":"whole","truncated":false,"nextOffset":null}"#
+                    : #"{"format":"text","content":"part","truncated":true,"nextOffset":null,"note":"Only a part."}"#
+            )
+        }
+        let large = await runner.run("files", "read", "D/large")
+        XCTAssertEqual(large.exitCode, 1)
+        XCTAssertEqual(large.text, "")
+        XCTAssertTrue(large.errors.contains("--format base64"), large.errors)
+        let small = await runner.run("files", "read", "D/small")
+        XCTAssertEqual(small.exitCode, 0, small.errors)
+        XCTAssertEqual(small.text, "whole")
+        let part = await runner.run("files", "read", "D/large", "--max-bytes", "4")
+        XCTAssertEqual(part.exitCode, 0, "The person asked for a part")
+        XCTAssertEqual(part.text, "part")
+        XCTAssertEqual(part.errors, "Only a part.\n")
     }
 
     func testTagsFailWhenAPathFails() async throws {

@@ -33,6 +33,15 @@ final class HomeCommandTests: XCTestCase {
         }
     }
 
+    func testHelpSaysThatACommandCanOpenADoor() {
+        let tools: Set = ["characteristics_write", "scenes_execute", "automations_create"]
+        for entry in CommandTable.entries(in: HomeCommand.self) where tools.contains(entry.command.uses[0].tool) {
+            let discussion = entry.command.configuration.discussion
+            XCTAssertTrue(discussion.contains("can unlock a door or open a garage door"), "\(entry.path)")
+        }
+        XCTAssertTrue(HomeCommand.Automations.Create.configuration.discussion.contains("without asking"))
+    }
+
     func testDeletingCommandsAskFirst() {
         let deletions = Set(tools.filter { $0.annotations.destructiveHint == true }.map(\.name))
         for entry in CommandTable.entries(in: HomeCommand.self) {
