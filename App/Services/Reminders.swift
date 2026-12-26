@@ -2046,8 +2046,8 @@ final class RemindersService: Service {
         case .set(let components): reminder.dueDateComponents = components
         case .clear: reminder.dueDateComponents = nil
         case .absent:
-            // A start without a time makes EventKit drop the time of the due date.
-            if case .set(let start) = start, start.hour == nil, oldDue?.hour != nil {
+            // EventKit drops the time of the due date when a start loses or gains a time.
+            if case .set = start, oldDue?.hour != nil {
                 reminder.dueDateComponents = oldDue
             }
         }

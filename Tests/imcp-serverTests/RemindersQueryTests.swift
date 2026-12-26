@@ -694,6 +694,18 @@ final class ReminderDateTests: XCTestCase {
         XCTAssertEqual(reminder.dueDateComponents?.minute, 30)
     }
 
+    /// EventKit drops the time of the due date again when a date-only start gets a time.
+    func testATimedStartAfterADateOnlyStartKeepsTheTimeOfTheDueDate() {
+        let reminder = reminder(due: components(27, 9, 30))
+        RemindersService.setDates(of: reminder, start: .set(components(1)), due: .absent)
+        RemindersService.setDates(of: reminder, start: .set(components(2, 8, 0)), due: .absent)
+        XCTAssertEqual(reminder.startDateComponents?.day, 2)
+        XCTAssertEqual(reminder.startDateComponents?.hour, 8)
+        XCTAssertEqual(reminder.dueDateComponents?.day, 27)
+        XCTAssertEqual(reminder.dueDateComponents?.hour, 9)
+        XCTAssertEqual(reminder.dueDateComponents?.minute, 30)
+    }
+
     func testAStartDoesNotAddATimeToADateOnlyDueDate() {
         let reminder = reminder(due: components(27))
         RemindersService.setDates(of: reminder, start: .set(components(1)), due: .absent)
