@@ -13,8 +13,8 @@ final class ToolCheckTests: XCTestCase {
         return try JSONDecoder().decode(ToolManifestDocument.self, from: Data(json.utf8))
     }
 
-    private func check(_ uses: [ToolUse], pending: [String] = []) throws -> ToolCheck {
-        ToolCheck(manifest: try manifest(), commands: [("a list", uses)], toolsWithoutCommands: pending)
+    private func check(_ uses: [ToolUse]) throws -> ToolCheck {
+        ToolCheck(manifest: try manifest(), commands: [("a list", uses)])
     }
 
     private let list = ToolUse("a_list", ["limit": "limit"], constants: ["kind": "x"])
@@ -25,9 +25,8 @@ final class ToolCheckTests: XCTestCase {
         XCTAssertEqual(result.warnings, [])
     }
 
-    func testMissingCommandFailsUnlessItIsListed() throws {
+    func testMissingCommandFails() throws {
         XCTAssertEqual(try check([list]).errors, ["The tool a_empty in A has no imcp command."])
-        XCTAssertEqual(try check([list], pending: ["a_empty"]).errors, [])
     }
 
     func testUnknownToolFails() throws {
@@ -50,20 +49,6 @@ final class ToolCheckTests: XCTestCase {
         let result = try check([ToolUse("a_list"), ToolUse("a_empty")])
         XCTAssertEqual(result.errors, [])
         XCTAssertEqual(result.warnings, [#""imcp a list" has no flag for kind, which a_list requires."#])
-    }
-
-    func testListFailsForAToolWithACommandAndForAnUnknownTool() throws {
-        XCTAssertEqual(
-            try check([list, ToolUse("a_empty")], pending: ["a_list", "gone"]).errors,
-            [
-                "toolsWithoutCommands lists a_list, which has a command. Remove its line.",
-                "toolsWithoutCommands lists gone, which isn't a tool.",
-            ]
-        )
-    }
-
-    func testListIsInAlphabeticalOrderWithoutDuplicates() {
-        XCTAssertEqual(toolsWithoutCommands, Set(toolsWithoutCommands).sorted())
     }
 
     func testCommandFailsAndIsHidden() async throws {

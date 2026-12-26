@@ -23,8 +23,7 @@ struct CheckToolsCommand: ParsableCommand {
             }
             let result = ToolCheck(
                 manifest: manifest,
-                commands: CommandTable.entries().map { ($0.path.joined(separator: " "), $0.command.uses) },
-                toolsWithoutCommands: toolsWithoutCommands
+                commands: CommandTable.entries().map { ($0.path.joined(separator: " "), $0.command.uses) }
             )
             // Xcode shows lines in this form as issues.
             result.warnings.forEach { environment.printMessage("warning: \($0)") }
@@ -59,27 +58,13 @@ struct ToolCheck {
     private(set) var errors: [String] = []
     private(set) var warnings: [String] = []
 
-    /// - Parameters:
-    ///   - commands: Each command's words and the tools that it calls.
-    ///   - toolsWithoutCommands: The tools that have no command yet.
-    init(
-        manifest: ToolManifestDocument,
-        commands: [(name: String, uses: [ToolUse])],
-        toolsWithoutCommands: [String]
-    ) {
+    /// - Parameter commands: Each command's words and the tools that it calls.
+    init(manifest: ToolManifestDocument, commands: [(name: String, uses: [ToolUse])]) {
         let tools = Dictionary(manifest.tools.map { ($0.name, $0) }) { first, _ in first }
         let called = Set(commands.flatMap { $0.uses.map(\.tool) })
-        let listed = Set(toolsWithoutCommands)
 
-        for tool in manifest.tools where !called.contains(tool.name) && !listed.contains(tool.name) {
+        for tool in manifest.tools where !called.contains(tool.name) {
             errors.append("The tool \(tool.name) in \(tool.service) has no imcp command.")
-        }
-        for name in listed.sorted() {
-            if tools[name] == nil {
-                errors.append("toolsWithoutCommands lists \(name), which isn't a tool.")
-            } else if called.contains(name) {
-                errors.append("toolsWithoutCommands lists \(name), which has a command. Remove its line.")
-            }
         }
         for command in commands {
             for use in command.uses {
