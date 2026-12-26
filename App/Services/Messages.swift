@@ -40,18 +40,13 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     /// panel delegate enables that folder for that panel alone.
     private var activePanelAcceptsAttachments = false
 
-    func activate() async throws {
-        try await activate(offeringUpgrade: true)
-    }
-
     /// Makes sure the database is reachable, asking for the Messages folder when nothing is
-    /// granted yet. `offeringUpgrade` decides what happens with a grant on `chat.db` alone, as
-    /// earlier versions requested: that grant cannot reach the write-ahead log next to it,
-    /// where Messages keeps everything since its last checkpoint, so the newest messages stay
-    /// invisible for hours. The menu-bar toggle passes `true` and offers the folder; tool calls
-    /// pass `false` and keep working with the old grant instead of parking the whole server
-    /// behind a modal alert that nobody may be there to answer.
-    private func activate(offeringUpgrade: Bool) async throws {
+    /// granted yet. A grant on `chat.db` alone, as earlier versions requested, cannot reach
+    /// the write-ahead log next to it, where Messages keeps everything since its last checkpoint,
+    /// so the newest messages stay invisible for hours. This offers the folder in its place.
+    ///
+    /// Only the switch in the menu or in Settings calls this. Tool calls use `checkDatabaseAccess`.
+    func activate() async throws {
         log.debug("Starting message service activation")
 
         if canAccessDatabaseAtDefaultPath {
@@ -68,9 +63,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 // Existing installs already hold the Messages folder grant;
                 // offer the Attachments grant they are missing. Dismissing
                 // keeps the service on; only attachment reads stay limited.
-                if offeringUpgrade,
-                    UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil
-                {
+                if UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil {
                     await offerAttachmentsGrant()
                 }
                 return
@@ -79,19 +72,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             case nil:
                 break
             }
-        }
-
-        if upgrading, !offeringUpgrade {
-            let isFirstWarning = fileGrantWarningLogged.withLock { logged in
-                defer { logged = true }
-                return !logged
-            }
-            if isFirstWarning {
-                log.warning(
-                    "The Messages grant covers chat.db alone, so messages since its last checkpoint are not visible. Switch Messages off and on in the iMCP menu to grant the Messages folder."
-                )
-            }
-            return
         }
 
         log.debug("Opening folder picker for manual database selection")
@@ -114,17 +94,41 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         storeBookmark(for: selectedURL)
 
         // The Attachments subfolder needs a grant of its own (see
-        // withAttachmentsGrantScope). Offer it in the same user-initiated
-        // flow only — a tool call that just walked the Messages picker must
-        // not stack a second modal panel on top. Declining leaves only
+        // withAttachmentsGrantScope). Declining leaves only
         // messages_attachment_read unable to read files.
-        if offeringUpgrade,
-            UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil
-        {
+        if UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil {
             await offerAttachmentsGrant()
         }
 
         log.debug("Successfully activated message service")
+    }
+
+    /// Throws unless the database is readable, without asking for access.
+    ///
+    /// A tool call can arrive when nobody is at the Mac,
+    /// so it must not park the server behind an alert or a folder picker,
+    /// and concurrent calls must not stack them.
+    /// A grant on `chat.db` alone still works here, with a warning in the log.
+    private func checkDatabaseAccess() throws {
+        if canAccessDatabaseAtDefaultPath {
+            return
+        }
+        guard UserDefaults.standard.data(forKey: messagesDatabaseBookmarkKey) != nil else {
+            throw DatabaseAccessError.accessNotGranted
+        }
+        guard canAccessDatabaseUsingBookmark, let grant = try? resolveBookmarkedGrant() else {
+            throw DatabaseAccessError.grantUnusable
+        }
+        guard case .file = grant else { return }
+        let isFirstWarning = fileGrantWarningLogged.withLock { logged in
+            defer { logged = true }
+            return !logged
+        }
+        if isFirstWarning {
+            log.warning(
+                "The Messages grant covers chat.db alone, so messages since its last checkpoint are not visible. Switch Messages off and on in the iMCP menu to grant the Messages folder."
+            )
+        }
     }
 
     var isActivated: Bool {
@@ -181,7 +185,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
 
             // The grant must stay open until the last read: SQLite opens the write-ahead log lazily.
             let access = try self.openDatabase()
@@ -241,7 +245,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             )
         ) { arguments in
             log.debug("Starting message fetch with arguments: \(arguments)")
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
 
             let participants = try Self.participants(from: arguments["participants"])
 
@@ -336,7 +340,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
             guard let id = arguments["id"]?.stringValue, !id.isEmpty else {
                 throw AttachmentError.missingID
             }
@@ -952,6 +956,8 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     private enum DatabaseAccessError: ClientReadableError {
+        case accessNotGranted
+        case grantUnusable
         case noBookmarkFound
         case securityScopeAccessFailed
         case invalidParticipants
@@ -962,6 +968,12 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
         var errorDescription: String? {
             switch self {
+            case .accessNotGranted:
+                return
+                    "The Messages folder (~/Library/Messages) has not been granted; switch Messages off and on in the iMCP menu and select it when asked"
+            case .grantUnusable:
+                return
+                    "Could not read the Messages database through the stored grant; switch Messages off and on in the iMCP menu to grant the Messages folder again"
             case .noBookmarkFound:
                 return "No stored bookmark found for database access"
             case .securityScopeAccessFailed:
@@ -1082,7 +1094,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             case .directory:
                 database = try iMessage.Database(path: grant.databaseURL.path, mode: .live)
             case .file:
-                // Warned about once, in activate(offeringUpgrade:).
+                // Warned about once, in checkDatabaseAccess().
                 database = try iMessage.Database(path: grant.databaseURL.path, mode: .immutable)
             }
             return DatabaseAccess(
