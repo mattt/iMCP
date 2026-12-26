@@ -73,6 +73,10 @@ protocol ToolCommand: ParsableCommand {
     /// Returns a tool's result as text for a person, without a final newline.
     /// The default is ``GenericText``.
     static func text(for result: JSONText, style: TextStyle) -> String
+
+    /// Throws a ``CommandFailure`` for a result that reports a failure as a value, such as `false`.
+    /// The default accepts every result.
+    static func check(_ result: JSONText) throws
 }
 
 extension ToolCommand {
@@ -80,16 +84,27 @@ extension ToolCommand {
         GenericText.format(result, style: style)
     }
 
+    static func check(_ result: JSONText) throws {}
+
     /// The only tool of a command that calls one tool.
     static var use: ToolUse { uses[0] }
 
     func run() throws {
-        let call = try call()
         try reportingFailures { environment in
+            // Reading the input can fail too, so the call is made here.
+            let call = try self.call()
+            try call.validate()
             try prepare(environment)
-            let result = try ToolSession(environment: environment).call(call)
-            try result.throwIfError()
-            try deliver(result, environment: environment)
+            let session = try ToolSession(environment: environment)
+            // The app deletes the files that a result refers to when the session closes.
+            try withExtendedLifetime(session) {
+                let result = try session.call(call)
+                try result.throwIfError()
+                if let value = try? JSONText(parsing: result.text) {
+                    try Self.check(value)
+                }
+                try deliver(result, environment: environment)
+            }
         }
     }
 
@@ -107,11 +122,53 @@ extension ToolCommand {
         if let command = self as? any FileToolCommand, try command.file.write(result, environment: environment) {
             return
         }
+        try result.requireNoReference()
         try environment.printResult(result, asJSON: output.json, text: Self.text)
     }
 }
 
+extension ToolCall {
+    /// Throws a usage error for a number that JSON can't hold, which a flag accepts as `nan` or `inf`.
+    func validate() throws {
+        for (property, value) in arguments {
+            if let number = value.doubleValue, !number.isFinite {
+                throw ValidationError("The value for \(property) isn't a finite number.")
+            }
+        }
+    }
+}
+
 extension ToolResult {
+    /// The files that the result refers to and the app deletes when the session closes.
+    ///
+    /// The app keeps them in the folder `Library/Caches/Photos` of its container.
+    /// A URL of any other file, such as an attachment, stays valid and doesn't count.
+    var temporaryFiles: [URL] {
+        guard let value = try? JSONText(parsing: text) else { return [] }
+        func files(in value: JSONText) -> [URL] {
+            switch value {
+            case .array(let elements): return elements.flatMap(files)
+            case .object(let members): return members.flatMap { files(in: $0.value) }
+            case .string(let string):
+                guard string.hasPrefix("file://"), let url = URL(string: string),
+                    url.path.contains("/Library/Caches/Photos/")
+                else { return [] }
+                return [url]
+            case .null, .bool, .number: return []
+            }
+        }
+        return files(in: value)
+    }
+
+    /// Throws if the result refers to a file that no longer exists when the command ends.
+    func requireNoReference() throws {
+        guard !temporaryFiles.isEmpty else { return }
+        throw CommandFailure(
+            code: .failure,
+            message: "The result refers to a file that iMCP deletes when the command ends. Use -o <path> to keep it."
+        )
+    }
+
     /// Throws the tool's own message if the result is an error.
     func throwIfError() throws {
         guard isError else { return }
@@ -134,10 +191,8 @@ extension CommandEnvironment {
             return try printLine(isOutputTerminal ? value.prettyPrinted() : result.text)
         }
         let formatted = text(value, textStyle)
-        guard !formatted.isEmpty else {
-            if GenericText.listElements(of: value)?.isEmpty == true { printMessage("No results.") }
-            return
-        }
+        if GenericText.listElements(of: value)?.isEmpty == true { printMessage("No results.") }
+        guard !formatted.isEmpty else { return }
         try printLine(formatted)
     }
 
@@ -160,8 +215,28 @@ struct FileOptions: ParsableArguments {
     )
     var path: String?
 
+    /// Throws if ``path`` can't be written, before the tool does anything.
+    func checkPath() throws {
+        guard let path, path != "-" else { return }
+        let files = FileManager.default
+        var isDirectory: ObjCBool = false
+        let isWritable: Bool
+        if files.fileExists(atPath: path, isDirectory: &isDirectory) {
+            isWritable = !isDirectory.boolValue && files.isWritableFile(atPath: path)
+        } else {
+            let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            isWritable =
+                files.fileExists(atPath: folder, isDirectory: &isDirectory)
+                && isDirectory.boolValue && files.isWritableFile(atPath: folder)
+        }
+        guard isWritable else {
+            throw CommandFailure(code: .failure, message: "Can't write to \(path). The tool didn't run.")
+        }
+    }
+
     /// Throws if the command has nowhere to write the file, before the tool does anything.
     func check(_ environment: CommandEnvironment) throws {
+        try checkPath()
         guard environment.isOutputTerminal, path == nil || path == "-" else { return }
         throw CommandFailure(
             code: .failure,
@@ -169,9 +244,29 @@ struct FileOptions: ParsableArguments {
         )
     }
 
-    /// Writes the file in `result` and returns whether there was one.
+    /// Writes the file in `result`, or the file that it refers to.
+    /// With a path, a result that is only text goes there too, as the tool returned it.
+    ///
+    /// - Returns: Whether this wrote the result. If not, the caller prints it.
     func write(_ result: ToolResult, environment: CommandEnvironment) throws -> Bool {
-        let files = result.content.compactMap { if case .file(let data, _) = $0 { data } else { nil } }
+        var files = result.content.compactMap { if case .file(let data, _) = $0 { data } else { nil } }
+        if files.isEmpty {
+            let references = result.temporaryFiles
+            if path == nil { try result.requireNoReference() }
+            files = try references.map { url in
+                do {
+                    return try Data(contentsOf: url)
+                } catch {
+                    throw CommandFailure(
+                        code: .failure,
+                        message: "Couldn't read the file that the tool made: \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
+        if files.isEmpty, path != nil, path != "-" {
+            files = [Data((result.text + "\n").utf8)]
+        }
         guard let data = files.first else { return false }
         guard files.count == 1 else {
             throw CommandFailure(code: .failure, message: "The tool returned \(files.count) files, not one.")
@@ -182,7 +277,8 @@ struct FileOptions: ParsableArguments {
             return true
         }
         do {
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            // Not atomic: that replaces a symbolic link, and fails for a device such as /dev/null.
+            try data.write(to: URL(fileURLWithPath: path))
         } catch {
             throw CommandFailure(code: .failure, message: "Couldn't write \(path): \(error.localizedDescription)")
         }
