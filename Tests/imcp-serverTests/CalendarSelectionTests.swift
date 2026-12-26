@@ -81,6 +81,17 @@ final class CalendarSelectionTests: XCTestCase {
         XCTAssertEqual(try selection.destination(identifier: nil, named: "WORK", in: all + [other]), work)
     }
 
+    /// The client didn't name the calendar, so the error doesn't either.
+    func testAnUnsharedDefaultCalendarIsRefusedWithoutItsTitle() throws {
+        let selection = CalendarSelection(deselected: ["id-work"])
+        XCTAssertEqual(try selection.defaultDestination(home), home)
+        XCTAssertNil(try selection.defaultDestination(nil as Fake?))
+        XCTAssertThrowsError(try selection.defaultDestination(work)) {
+            XCTAssertFalse($0.localizedDescription.contains("Work"), $0.localizedDescription)
+            XCTAssertTrue($0.localizedDescription.contains("calendarIdentifier"), $0.localizedDescription)
+        }
+    }
+
     func testDestinationIsNilWhenNothingIsNamed() throws {
         XCTAssertNil(try CalendarSelection().destination(identifier: nil, named: nil, in: all))
     }

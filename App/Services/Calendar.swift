@@ -485,7 +485,7 @@ final class CalendarService: Service {
                     identifier: arguments.string("calendarIdentifier"),
                     named: arguments.string("calendar"),
                     in: store.calendars(for: .event)
-                ) ?? store.defaultCalendarForNewEvents
+                ) ?? selection.defaultDestination(store.defaultCalendarForNewEvents)
             try selection.requireWrite(target, editable: target?.allowsContentModifications == true, creating: true)
             event.calendar = target
 
