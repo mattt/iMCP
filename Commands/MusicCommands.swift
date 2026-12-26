@@ -207,7 +207,8 @@ extension MusicCommand {
 
         @Option(
             name: [.customShort("L"), .long],
-            help: "The most results to show of each type, from 1 to 50. The default is 10."
+            help: "The most results to show of each type, from 1 to 50. The default is 10.",
+            transform: PositiveNumber.parse
         )
         var limit: Int?
 
@@ -303,7 +304,8 @@ extension MusicCommand {
 
             @Option(
                 name: [.customShort("L"), .long],
-                help: "The most tracks to show, from 1 to 500. The default is 100."
+                help: "The most tracks to show, from 1 to 500. The default is 100.",
+                transform: PositiveNumber.parse
             )
             var limit: Int?
 
@@ -444,7 +446,8 @@ extension MusicCommand {
 
             @Option(
                 name: [.customShort("L"), .long],
-                help: "The most songs to show, from 1 to 1000. The default is 100."
+                help: "The most songs to show, from 1 to 1000. The default is 100.",
+                transform: PositiveNumber.parse
             )
             var limit: Int?
 

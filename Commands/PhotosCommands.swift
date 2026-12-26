@@ -75,7 +75,11 @@ struct PhotosCommand: ServiceCommand {
             @Option(help: "List only this kind. Repeat the flag for more.")
             var kind: [Kind] = []
 
-            @Option(name: [.customShort("L"), .long], help: "The most items to list. The default is 100.")
+            @Option(
+                name: [.customShort("L"), .long],
+                help: "The most items to list. The default is 100.",
+                transform: PositiveNumber.parse
+            )
             var limit: Int?
 
             @Option(help: "List the next page, with the cursor from the last one and the same flags.")
@@ -162,7 +166,11 @@ struct PhotosCommand: ServiceCommand {
         @Option(help: "The distance from the place, in meters.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most items to list. The default is 30.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most items to list. The default is 30.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "List the next page, with the cursor from the last one and the same flags.")
@@ -221,7 +229,11 @@ struct PhotosCommand: ServiceCommand {
         @Option(help: "The search text that the picker opens with. Needs macOS 27.")
         var query: String?
 
-        @Option(name: [.customShort("L"), .long], help: "The most items that the person can choose. The default is 1.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most items that the person can choose. The default is 1.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "Show only photos or only videos.")

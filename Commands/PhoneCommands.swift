@@ -54,7 +54,11 @@ struct PhoneCommand: ServiceCommand {
             @Option(help: "Show only calls of this type.")
             var callType: CallType?
 
-            @Option(name: [.customShort("L"), .long], help: "The most calls to show. The default is 30.")
+            @Option(
+                name: [.customShort("L"), .long],
+                help: "The most calls to show. The default is 30.",
+                transform: PositiveNumber.parse
+            )
             var limit: Int?
 
             @OptionGroup var output: OutputOptions

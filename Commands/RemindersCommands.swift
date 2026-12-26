@@ -163,7 +163,8 @@ extension RemindersCommand {
 
         @Option(
             name: [.customShort("L"), .long],
-            help: "The most reminders to print, up to 500. The default is 100."
+            help: "The most reminders to print, up to 500. The default is 100.",
+            transform: PositiveNumber.parse
         )
         var limit: Int?
 

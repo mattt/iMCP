@@ -67,7 +67,8 @@ struct ContactsCommand: ServiceCommand {
 
         @Option(
             name: [.customShort("L"), .long],
-            help: "The most contacts to print. The default is every match."
+            help: "The most contacts to print. The default is every match.",
+            transform: PositiveNumber.parse
         )
         var limit: Int?
 
@@ -103,7 +104,8 @@ struct ContactsCommand: ServiceCommand {
 
         @Option(
             name: [.customShort("L"), .long],
-            help: "The most contacts to print. The default is every contact."
+            help: "The most contacts to print. The default is every contact.",
+            transform: PositiveNumber.parse
         )
         var limit: Int?
 

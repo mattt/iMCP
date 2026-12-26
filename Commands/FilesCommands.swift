@@ -71,7 +71,11 @@ struct FilesCommand: ServiceCommand {
         @Flag(help: "Include files whose names start with a dot.")
         var includeHidden = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most entries to list, up to 500. The default is 100.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most entries to list, up to 500. The default is 100.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "The number of entries to skip.")
@@ -277,7 +281,11 @@ struct FilesCommand: ServiceCommand {
         @Flag(help: "Include files and folders whose names start with a dot.")
         var includeHidden = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most matches to show, up to 200. The default is 50.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most matches to show, up to 200. The default is 50.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "How long to search, in seconds, up to 30. The default is 10.")

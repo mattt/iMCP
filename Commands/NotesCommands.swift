@@ -131,7 +131,7 @@ extension NotesCommand {
         @Flag(help: "Include notes in Recently Deleted.")
         var includeRecentlyDeleted = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most notes to print.")
+        @Option(name: [.customShort("L"), .long], help: "The most notes to print.", transform: PositiveNumber.parse)
         var limit: Int?
 
         @Option(help: "Continue after an earlier list, with the cursor that it printed and the same flags.")

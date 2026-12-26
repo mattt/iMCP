@@ -59,7 +59,7 @@ struct WeatherCommand: ServiceCommand {
 
         @OptionGroup var coordinate: Coordinate
 
-        @Option(help: "The number of days.")
+        @Option(help: "The number of days.", transform: PositiveNumber.parse)
         var days: Int?
 
         @OptionGroup var output: OutputOptions
@@ -85,7 +85,7 @@ struct WeatherCommand: ServiceCommand {
 
         @OptionGroup var coordinate: Coordinate
 
-        @Option(help: "The number of hours.")
+        @Option(help: "The number of hours.", transform: PositiveNumber.parse)
         var hours: Int?
 
         @OptionGroup var output: OutputOptions
@@ -111,7 +111,7 @@ struct WeatherCommand: ServiceCommand {
 
         @OptionGroup var coordinate: Coordinate
 
-        @Option(help: "The number of minutes.")
+        @Option(help: "The number of minutes.", transform: PositiveNumber.parse)
         var minutes: Int?
 
         @OptionGroup var output: OutputOptions

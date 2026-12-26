@@ -72,7 +72,11 @@ struct MapsCommand: ServiceCommand {
         @Option(help: "The distance from that place to search in, in meters. The default is 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show. The default is 30.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most places to show. The default is 30.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -132,7 +136,11 @@ struct MapsCommand: ServiceCommand {
         @Option(help: "The distance to search in, in meters. The default is 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show. The default is 10.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most places to show. The default is 10.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @OptionGroup var output: OutputOptions

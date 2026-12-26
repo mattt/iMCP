@@ -119,7 +119,11 @@ struct MailCommand: ServiceCommand {
 
         @OptionGroup var read: ReadFilter
 
-        @Option(name: [.customShort("L"), .long], help: "The most messages to show, from 1 to 100. The default is 30.")
+        @Option(
+            name: [.customShort("L"), .long],
+            help: "The most messages to show, from 1 to 100. The default is 30.",
+            transform: PositiveNumber.parse
+        )
         var limit: Int?
 
         @Option(help: "Where to continue, as the last search with the same flags said.")
@@ -176,6 +180,7 @@ struct MailCommand: ServiceCommand {
                   imcp mail view V10:12:3456
 
                 Attachments are listed without their content. With --json, the result has every header.
+                A message without plain text is shown as its HTML source.
 
                 Tool: mail_messages_read
                 """
