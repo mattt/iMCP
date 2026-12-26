@@ -5,7 +5,10 @@ import Foundation
 enum CommandExitCode: Int32 {
     /// A failure, including a tool error.
     case failure = 1
-    /// The person declined a confirmation or a login, or interrupted the command.
+    /// The person said no to the command's own question or to a login, closed the photo picker,
+    /// or interrupted the command.
+    ///
+    /// A person who declines in one of iMCP's windows causes a tool error, which is a ``failure``.
     case cancelled = 2
     /// iMCP isn't running, its server is off, or the app failed the signature check.
     case unavailable = 3
