@@ -139,7 +139,8 @@ struct FilesCommand: ServiceCommand {
 
                 This reads the whole file, or from --offset to its end, unless you give --max-bytes.
                 With --max-bytes or --json, one call reads one part, and more can follow it.
-                Text is printed in UTF-8.
+                Text is printed in UTF-8. With --output to a file, the file is an exact copy,
+                unless you give --format text.
 
                 Tool: files_read
                 """
@@ -161,7 +162,7 @@ struct FilesCommand: ServiceCommand {
         @Option(help: "How iMCP reads the file. With base64, any file is read as bytes, which are printed decoded.")
         var format: Format?
 
-        @Option(help: "Read one part, of at most this many bytes. The most is 1048576, and 262144 for a binary file.")
+        @Option(help: "Read one part, of at most this many bytes. The most is 1048576, and 262144 for bytes.")
         var maxBytes: Int?
 
         @Option(help: "The byte to start at.")
@@ -176,8 +177,12 @@ struct FilesCommand: ServiceCommand {
             }
         }
 
+        /// The tool takes some binary files, such as some PDFs, for text in an old encoding.
+        /// A copy of the text that it decodes would be damaged, so a copy asks for the bytes.
         func call() -> ToolCall {
-            Self.use.call(["path": path, "format": format?.rawValue, "max-bytes": maxBytes, "offset": offset])
+            let isCopy = file.path != nil && file.path != "-"
+            let format = format ?? (isCopy ? .base64 : nil)
+            return Self.use.call(["path": path, "format": format?.rawValue, "max-bytes": maxBytes, "offset": offset])
         }
 
         /// Prints the file's content itself, unless the person asks for the tool's JSON.
@@ -187,7 +192,7 @@ struct FilesCommand: ServiceCommand {
                 let session = try ToolSession(environment: environment)
                 let showsText = environment.isOutputTerminal && (file.path == nil || file.path == "-")
                 var part = try session.call(call)
-                if part.isError, format == nil, !output.json, !showsText {
+                if part.isError, call.arguments["format"] == nil, !output.json, !showsText {
                     // The tool refuses a large binary file unless the call asks for its bytes.
                     // For any other problem this call fails too, and the first one has the better message.
                     var bytes = call

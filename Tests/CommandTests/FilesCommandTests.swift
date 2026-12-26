@@ -93,6 +93,19 @@ final class FilesCommandTests: XCTestCase {
             try parsedCall("files", "read", "D/a", "--format", "base64", "--max-bytes", "9", "--offset", "3"),
             ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "base64", "maxBytes": 9, "offset": 3])
         )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "a"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "base64"]),
+            "A copy has the file's own bytes"
+        )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "a", "--format", "text"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a", "format": "text"])
+        )
+        XCTAssertEqual(
+            try parsedCall("files", "read", "D/a", "-o", "-"),
+            ToolCall(tool: "files_read", arguments: ["path": "D/a"])
+        )
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "read", "D/a", "--format", "hex"]))
         XCTAssertThrowsError(try Root.parseAsRoot(["files", "read", "D/a", "--json", "-o", "a"]))
         XCTAssertEqual(
@@ -301,6 +314,23 @@ final class FilesCommandTests: XCTestCase {
         let refused = await runner.run("files", "read", "D/b", "--format", "base64")
         XCTAssertEqual(refused.exitCode, 1, "A terminal gets no bytes")
         XCTAssertTrue(refused.output.isEmpty)
+    }
+
+    /// Some PDFs have no zero byte near the start, so the tool returns them as Windows text.
+    func testReadCopiesAFileThatTheToolTakesForText() async throws {
+        let pdf = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+        let runner = try runner { call in
+            call.arguments?["format"] == "base64"
+                ? Self.read(pdf, isText: false, call)
+                : Self.text(
+                    #"{"format":"text","encoding":"windows1252","content":"%PDF-1.4\n%âãÏÓ\n","nextOffset":null}"#
+                )
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let copy = await runner.run("files", "read", "D/a.pdf", "-o", url.path)
+        XCTAssertEqual(copy.exitCode, 0, copy.errors)
+        XCTAssertEqual(try Data(contentsOf: url), pdf)
     }
 
     func testReadFailsWhenItCannotGetTheWholeFile() async throws {
