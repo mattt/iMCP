@@ -24,58 +24,72 @@ private let contactKeys =
         CNContactRelationsKey,
     ] as [CNKeyDescriptor]
 
-private let contactProperties: OrderedDictionary<String, JSONSchema> = [
-    "givenName": .string(),
-    "familyName": .string(),
-    "organizationName": .string(),
-    "jobTitle": .string(),
-    "phoneNumbers": .object(
-        properties: [
-            "mobile": .string(),
-            "work": .string(),
-            "home": .string(),
-        ],
-        additionalProperties: true
-    ),
-    "emailAddresses": .object(
-        properties: [
-            "work": .string(),
-            "home": .string(),
-        ],
-        additionalProperties: true
-    ),
-    "postalAddresses": .object(
-        properties: [
-            "work": .object(
-                properties: [
-                    "street": .string(),
-                    "city": .string(),
-                    "state": .string(),
-                    "postalCode": .string(),
-                    "country": .string(),
-                ]
-            ),
-            "home": .object(
-                properties: [
-                    "street": .string(),
-                    "city": .string(),
-                    "state": .string(),
-                    "postalCode": .string(),
-                    "country": .string(),
-                ]
-            ),
-        ],
-        additionalProperties: true
-    ),
-    "birthday": .object(
-        properties: [
-            "day": .integer(minimum: 1, maximum: 31),
-            "month": .integer(minimum: 1, maximum: 12),
-            "year": .integer(),
-        ],
-        required: ["day", "month"]
-    ),
-]
+/// The properties of a contact that `contacts_create` and `contacts_update` accept.
+private func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> {
+    /// Describes a property whose value replaces a whole list of the contact.
+    func list(_ values: String, _ value: String) -> String {
+        let description = "\(values) as an object with one \(value) for each label"
+        guard isUpdate else { return description }
+        return description
+            + ". Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged."
+    }
+
+    return [
+        "givenName": .string(),
+        "familyName": .string(),
+        "organizationName": .string(),
+        "jobTitle": .string(),
+        "phoneNumbers": .object(
+            description: list("Phone numbers", "phone number"),
+            properties: [
+                "mobile": .string(),
+                "work": .string(),
+                "home": .string(),
+            ],
+            additionalProperties: true
+        ),
+        "emailAddresses": .object(
+            description: list("Email addresses", "email address"),
+            properties: [
+                "work": .string(),
+                "home": .string(),
+            ],
+            additionalProperties: true
+        ),
+        "postalAddresses": .object(
+            description: list("Postal addresses", "address"),
+            properties: [
+                "work": .object(
+                    properties: [
+                        "street": .string(),
+                        "city": .string(),
+                        "state": .string(),
+                        "postalCode": .string(),
+                        "country": .string(),
+                    ]
+                ),
+                "home": .object(
+                    properties: [
+                        "street": .string(),
+                        "city": .string(),
+                        "state": .string(),
+                        "postalCode": .string(),
+                        "country": .string(),
+                    ]
+                ),
+            ],
+            additionalProperties: true
+        ),
+        "birthday": .object(
+            properties: [
+                "day": .integer(minimum: 1, maximum: 31),
+                "month": .integer(minimum: 1, maximum: 12),
+                "year": .integer(),
+            ],
+            required: ["day", "month"]
+        ),
+    ]
+}
 
 final class ContactsService: Service {
     private let contactStore = CNContactStore()
@@ -287,14 +301,14 @@ final class ContactsService: Service {
         Tool(
             name: "contacts_update",
             description:
-                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. Reading or changing contact notes is not supported.",
+                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. phoneNumbers, emailAddresses, and postalAddresses each replace the contact's whole list: a value that you don't send again is deleted, so send the values to keep with the new ones. Contacts results don't show labels, such as mobile or work, so ask the person for the labels of the values to keep. Reading or changing contact notes is not supported.",
             inputSchema: .object(
                 properties: ([
                     "identifier": .string(
                         description: "Unique identifier of the contact to update"
                     )
                 ] as OrderedDictionary).merging(
-                    contactProperties,
+                    contactProperties(isUpdate: true),
                     uniquingKeysWith: { new, _ in new }
                 ),
                 required: ["identifier"]
@@ -340,7 +354,7 @@ final class ContactsService: Service {
                     )
                 }
 
-                updatedContact.populate(from: arguments)
+                try updatedContact.populate(from: arguments)
 
                 let saveRequest = CNSaveRequest()
                 saveRequest.update(updatedContact)
@@ -355,7 +369,7 @@ final class ContactsService: Service {
             description:
                 "Create a new contact with the specified information.",
             inputSchema: .object(
-                properties: contactProperties,
+                properties: contactProperties(isUpdate: false),
                 required: ["givenName"]
             ),
             annotations: .init(
@@ -366,7 +380,7 @@ final class ContactsService: Service {
         ) { arguments in
             return try await self.runContactStore {
                 let newContact = CNMutableContact()
-                newContact.populate(from: arguments)
+                try newContact.populate(from: arguments)
 
                 if newContact.givenName.isEmpty {
                     throw NSError(

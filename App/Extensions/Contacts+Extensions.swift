@@ -27,7 +27,12 @@ enum CNContactLabel {
 
 extension CNMutableContact {
     /// Populate a contact from provided arguments dictionary
-    func populate(from arguments: [String: Value]) {
+    ///
+    /// The phone numbers, email addresses, and postal addresses each replace the contact's whole list.
+    /// - Throws: An error that names the first value of the wrong type, before the contact changes.
+    func populate(from arguments: [String: Value]) throws {
+        try Self.validate(arguments)
+
         // Set given name
         if case let .string(givenName) = arguments["givenName"] {
             self.givenName = givenName
@@ -114,6 +119,69 @@ extension CNMutableContact {
             }
 
             self.birthday = dateComponents
+        }
+    }
+
+    /// Throws unless each argument has the type that ``populate(from:)`` reads.
+    ///
+    /// Without this check, a value of the wrong type would be left out of the list that replaces the contact's own,
+    /// and the value that the contact had would be lost.
+    /// An argument that is null counts as absent, as it does for the other tools.
+    private static func validate(_ arguments: [String: Value]) throws {
+        for name in ["givenName", "familyName", "organizationName", "jobTitle"] {
+            switch arguments[name] {
+            case nil, .null, .string: break
+            default: throw ArgumentError.invalid("\(name) must be a string")
+            }
+        }
+
+        for (name, example) in [
+            ("phoneNumbers", #"{"mobile": "408-555-0100"}"#),
+            ("emailAddresses", #"{"work": "name@example.com"}"#),
+        ] {
+            let form = "an object with a string for each label, such as \(example)"
+            for (label, value) in try object(name, in: arguments, form: form) ?? [:] {
+                guard case .string = value else {
+                    throw ArgumentError.invalid("\(name).\(label) must be a string; \(name) is \(form)")
+                }
+            }
+        }
+
+        let form = #"an object with an address for each label, such as {"home": {"street": "1 Main St"}}"#
+        for (label, value) in try object("postalAddresses", in: arguments, form: form) ?? [:] {
+            guard case .object(let address) = value else {
+                throw ArgumentError.invalid("postalAddresses.\(label) must be an object; postalAddresses is \(form)")
+            }
+            for key in ["street", "city", "state", "postalCode", "country"] {
+                switch address[key] {
+                case nil, .string: break
+                default: throw ArgumentError.invalid("postalAddresses.\(label).\(key) must be a string")
+                }
+            }
+        }
+
+        let birthdayForm =
+            #"an object with integers for day, month, and an optional year, such as {"day": 15, "month": 4}"#
+        if let birthday = try object("birthday", in: arguments, form: birthdayForm) {
+            for key in ["day", "month", "year"] {
+                switch birthday[key] {
+                case .int: break
+                case nil where key == "year", .null where key == "year": break
+                default: throw ArgumentError.invalid("birthday.\(key) must be an integer; birthday is \(birthdayForm)")
+                }
+            }
+        }
+    }
+
+    private static func object(
+        _ name: String,
+        in arguments: [String: Value],
+        form: String
+    ) throws -> [String: Value]? {
+        switch arguments[name] {
+        case nil, .null: return nil
+        case .object(let object): return object
+        default: throw ArgumentError.invalid("\(name) must be \(form)")
         }
     }
 }
