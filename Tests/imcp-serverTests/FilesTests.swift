@@ -381,6 +381,34 @@ final class FilesTests: XCTestCase {
         XCTAssertThrowsError(try read("Shared/small.bin", format: .text))
     }
 
+    /// Many PDFs have no NUL near the start, and their other bytes decode as Windows text.
+    func testPDFWithoutANULIsBinary() throws {
+        let start = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+        try start.write(to: shared.appendingPathComponent("small.pdf"))
+        let small = try read("Shared/small.pdf")
+        XCTAssertEqual(small["format"], "base64")
+        XCTAssertEqual(small["content"], .string(start.base64EncodedString()))
+        XCTAssertThrowsError(try read("Shared/small.pdf", format: .text)) {
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("format \"base64\"") ?? false)
+        }
+
+        let padding = Data(repeating: UInt8(ascii: " "), count: FilesLimits.maximumBinaryBytes)
+        try (start + padding).write(to: shared.appendingPathComponent("big.pdf"))
+        XCTAssertThrowsError(try read("Shared/big.pdf")) {
+            guard case FilesError.binaryFile = $0 else { return XCTFail("\($0)") }
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("format \"base64\"") ?? false)
+        }
+    }
+
+    func testTextThatMentionsAPDFSignatureStaysText() throws {
+        for (name, text) in [("later.txt", "A PDF starts with %PDF-1.4.\n%PDF-1.4\n"), ("short.txt", "%PDF")] {
+            try Data(text.utf8).write(to: shared.appendingPathComponent(name))
+            let result = try read("Shared/\(name)")
+            XCTAssertEqual(result["format"], "text")
+            XCTAssertEqual(result["content"], .string(text))
+        }
+    }
+
     // MARK: - Writing
 
     private func writeFile(
