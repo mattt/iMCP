@@ -117,7 +117,8 @@ actor HomeService: Service, HomeBackend {
     /// Quits the running helper, then reconnects,
     /// which launches the chosen one.
     func useChosenHelper() async throws {
-        guard isActivated else { return }
+        // The connection ends when the helper quits, but the service is still in use.
+        guard authorized else { return }
         if let helperPID { try await quitHelper(pid: helperPID) }
         helperPID = nil
         try await connect()
