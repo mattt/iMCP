@@ -1891,7 +1891,7 @@ final class PhotosService: Service {
                     timeout: requestTimeout
                 )
             } catch PhotosError.timedOut {
-                throw PhotosError.analysisDownloadStopped(id)
+                throw PhotosError.analysisDownloadStopped(id, photoCount: request.ids.count)
             }
             return try await Self.visionWork.run(id: id, until: deadline) {
                 try await Self.analyze(image, features: request.features)
@@ -3314,7 +3314,7 @@ final class PhotosService: Service {
         case requestFailed(String, String?)
         case timedOut(String)
         case analysisNotStarted(Duration)
-        case analysisDownloadStopped(String)
+        case analysisDownloadStopped(String, photoCount: Int)
         case visionNotReady(String)
         case analysisFailed(String, NSError)
         case encodingFailed
@@ -3394,9 +3394,14 @@ final class PhotosService: Service {
             case .analysisNotStarted(let budget):
                 return
                     "Not analyzed, because photos_analyze starts no photo after \(budget.components.seconds) seconds; call it again with the ids that have this error"
-            case .analysisDownloadStopped(let id):
+            case .analysisDownloadStopped(let id, let photoCount):
+                // A call with few photos already waited as long as photos_analyze does.
+                let advice =
+                    photoCount > analyzeConcurrency
+                    ? "call photos_analyze again with at most \(analyzeConcurrency) ids, which waits longer for each one, or get the photo with photo_image_fetch"
+                    : "get the photo with photo_image_fetch, which waits longer"
                 return
-                    "Photos did not provide the photo with identifier \(id) in time, so its download from iCloud was stopped; call photos_analyze again with at most \(analyzeConcurrency) ids, which waits longer for each one, or get the photo with photo_image_fetch"
+                    "Photos did not provide the photo with identifier \(id) in time, so its download from iCloud was stopped; \(advice)"
             case .visionNotReady(let id):
                 return
                     "The photo with identifier \(id) is not analyzed yet, because Vision is still preparing its models on this Mac; call photos_analyze again with this id in a minute"

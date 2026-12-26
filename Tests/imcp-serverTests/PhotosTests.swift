@@ -801,8 +801,14 @@ final class PhotosTests: XCTestCase {
         XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 1), .seconds(35))
         XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 4), .seconds(35))
         XCTAssertEqual(PhotosService.analysisRequestTimeout(photoCount: 5), .seconds(10))
-        let message = PhotosService.PhotosError.analysisDownloadStopped("A").localizedDescription
-        XCTAssertTrue(message.contains("photo_image_fetch"), message)
+
+        // Only a call that didn't have the longer wait is told to ask for fewer photos.
+        for (photoCount, suggestsFewer) in [(1, false), (4, false), (5, true)] {
+            let message = PhotosService.PhotosError.analysisDownloadStopped("A", photoCount: photoCount)
+                .localizedDescription
+            XCTAssertTrue(message.contains("photo_image_fetch"), message)
+            XCTAssertEqual(message.contains("photos_analyze"), suggestsFewer, message)
+        }
     }
 
     /// Work that ignores cancellation, as Vision does while it prepares a model, until the test opens it.
