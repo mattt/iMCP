@@ -783,6 +783,26 @@ final class PhotosTests: XCTestCase {
         }
     }
 
+    func testAnUnknownVisionErrorIsDescribedForItsPhotoOnly() async throws {
+        // Vision throws an error like this, which isn't public, where it can't recognize text.
+        enum TextRecognitionError: Error { case unknownError }
+
+        let work = PhotosService.VisionWork(maxRunning: 2)
+        let results = try await PhotosService.analyses(of: ["A", "B"]) { id in
+            try await work.run(id: id, until: .now + .seconds(30)) {
+                if id == "A" { throw TextRecognitionError.unknownError }
+                return Analysis(text: [id])
+            }
+        }
+        let items = try XCTUnwrap(
+            PhotosService.analysisList(ids: ["A", "B"], results: results).objectValue?["itemListElement"]?.arrayValue
+        )
+        let error = try XCTUnwrap(items[0].objectValue?["error"]?.stringValue)
+        XCTAssertTrue(error.hasPrefix("Vision could not analyze the photo with identifier A"), error)
+        XCTAssertFalse(error.contains("unknownError"), error)
+        XCTAssertEqual(items[1], ["@type": "ImageObject", "@id": "B", "text": "B"])
+    }
+
     func testPhotosNotStartedInTimeSaySo() async throws {
         let ids = (0 ..< 6).map { "\($0)" }
         let results = try await PhotosService.analyses(of: ids, budget: .milliseconds(200)) { _ in
@@ -900,8 +920,23 @@ final class PhotosTests: XCTestCase {
         }
     }
 
+    /// Finds the text in an image, or skips the test if Vision can't recognize text on this machine,
+    /// as on GitHub's macOS 27 runners. Any other error, or a wrong text, still fails the test.
+    ///
+    /// The error's type isn't public, so this knows it by its name.
+    private func recognizeText(in image: CGImage) async throws -> [String]? {
+        do {
+            return try await PhotosService.analyze(image, features: [.text]).text
+        } catch let error where String(describing: error) == "unknownError" {
+            throw XCTSkip("Vision can't recognize text on this machine: \(error) (\((error as NSError).domain))")
+        }
+    }
+
     func testVisionReadsARenderedSign() async throws {
         let sign = signImage("WET PAINT", width: 1024, height: 768)
+        let text = try await recognizeText(in: sign)
+        XCTAssertEqual(text?.joined(separator: " "), "WET PAINT")
+
         let analysis = try await PhotosService.analyze(sign, features: [.labels, .text, .animals])
         XCTAssertEqual(analysis.text?.joined(separator: " "), "WET PAINT")
         XCTAssertNotNil(analysis.labels)
@@ -915,8 +950,8 @@ final class PhotosTests: XCTestCase {
 
     func testVisionReadsTextThatIsNotInEnglish() async throws {
         let sign = signImage("新宿駅", width: 1024, height: 768)
-        let analysis = try await PhotosService.analyze(sign, features: [.text])
-        XCTAssertEqual(analysis.text, ["新宿駅"])
+        let text = try await recognizeText(in: sign)
+        XCTAssertEqual(text, ["新宿駅"])
     }
 
     func testCancelledVisionRequestThrowsCancellationError() async {
@@ -942,8 +977,8 @@ final class PhotosTests: XCTestCase {
 
     func testWarmUpImageHasTextThatVisionReads() async throws {
         let image = try XCTUnwrap(PhotosService.warmUpImage())
-        let analysis = try await PhotosService.analyze(image, features: [.text])
-        XCTAssertEqual(analysis.text, ["Hello"])
+        let text = try await recognizeText(in: image)
+        XCTAssertEqual(text, ["Hello"])
     }
 
     func testWarmUpStartsOnceAndOnlyWhenTheServiceIsOnWithFullAccess() async throws {
