@@ -22,6 +22,9 @@ private let maxLoadedParticipants = 100
 private let maxChatParticipants = 100
 private let defaultAttachmentMaxBytes = 25 * 1024 * 1024
 
+/// The most messages that one `messages_fetch` call reads to find those that match `query` or `isRead`.
+private let maxScannedMessages = 50_000
+
 /// Files are served base64-encoded, so one read allocates several times the
 /// file's size; the ceiling keeps a single call from taking the process down.
 private let maxAttachmentMaxBytes = 100 * 1024 * 1024
@@ -212,10 +215,12 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                         format: .dateTime
                     ),
                     "query": .string(
-                        description: "Search term to filter messages by content"
+                        description:
+                            "Search term to filter messages by content. Searches the newest \(maxScannedMessages) messages that match the other arguments; truncated is true if there are more and the limit wasn't reached. To search older ones, set end"
                     ),
                     "isRead": .boolean(
-                        description: "If true, fetch read messages; if false, unread incoming; if omitted, fetch all"
+                        description:
+                            "If true, fetch read messages; if false, unread incoming; if omitted, fetch all. Reads as many messages as query does"
                     ),
                     "limit": .integer(
                         description: "Maximum messages to return",
@@ -281,7 +286,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             let access = try self.openDatabase()
             defer { access.stop() }
             let db = access.database
-            var messages: [[String: Value]] = []
 
             log.debug("Fetching handles for participants: \(participants)")
             let handles = try db.fetchParticipant(matching: participants)
@@ -299,83 +303,14 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             if let dateRange {
                 predicates.append(.dateRange(dateRange))
             }
-            let request = FetchRequest<Message>(
-                predicate: .and(predicates),
-                limit: max(limit ?? defaultLimit, 1024)
+            return try Self.messages(
+                matching: .and(predicates),
+                query: searchTerm,
+                isRead: isReadFilter,
+                limit: limit ?? defaultLimit,
+                in: db,
+                attachments: { includeAttachments ? try self.attachments(ofMessages: $0, in: access) : [:] }
             )
-
-            let fetched = try db.fetch(request)
-            // Attachments are listed in one query per page (chat.db joins them by message rowid).
-            let attachmentsByMessage: [String: [[String: Value]]] =
-                includeAttachments
-                ? try self.attachments(ofMessages: fetched.map { $0.id.rawValue }, in: access)
-                : [:]
-
-            // Each chat is looked up once. The first message in a chat includes
-            // the chat's details, and later messages refer to the chat by its @id.
-            var conversations: Set<Chat.ID> = []
-
-            for message in fetched {
-                guard messages.count < (limit ?? defaultLimit) else { break }
-                let attachments = attachmentsByMessage[message.id.rawValue] ?? []
-                guard let text = Self.text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
-
-                if let isReadFilter {
-                    if isReadFilter {
-                        guard message.isRead else { continue }
-                    } else {
-                        guard !message.isFromMe, !message.isRead else { continue }
-                    }
-                }
-
-                let sender: String
-                if message.isFromMe {
-                    sender = "me"
-                } else if message.sender == nil {
-                    sender = "unknown"
-                } else {
-                    sender = message.sender!.rawValue
-                }
-
-                if let searchTerm {
-                    guard text.localizedCaseInsensitiveContains(searchTerm) else {
-                        continue
-                    }
-                }
-
-                var object: [String: Value] = [
-                    "@id": .string(message.id.description),
-                    "sender": [
-                        "@id": .string(sender)
-                    ],
-                    "text": .string(text),
-                    "createdAt": .string(message.date.formatted(.iso8601)),
-                    "isRead": .bool(message.isRead),
-                ]
-                if let readAt = message.readAt {
-                    object["dateRead"] = .string(readAt.formatted(.iso8601))
-                }
-                if !attachments.isEmpty {
-                    object["attachment"] = .array(attachments.map { .object($0) })
-                }
-
-                if let chatID = message.chatID {
-                    if conversations.insert(chatID).inserted {
-                        object["isPartOf"] = .object(try self.conversation(for: chatID, in: db))
-                    } else {
-                        object["isPartOf"] = ["@id": .string(chatID.rawValue)]
-                    }
-                }
-
-                messages.append(object)
-            }
-
-            log.debug("Successfully fetched \(messages.count) messages")
-            return [
-                "@context": "https://schema.org",
-                "@type": "Conversation",
-                "hasPart": Value.array(messages.map({ .object($0) })),
-            ]
         }
 
         Tool(
@@ -427,6 +362,96 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             }
             return try self.readAttachment(id: id, maxBytes: maxBytes)
         }
+    }
+
+    /// The answer of `messages_fetch`: the newest messages that match the predicate and the filters.
+    ///
+    /// The database can't filter by text or read state, so this reads messages, newest first,
+    /// until enough of them pass, or until it has read `maxScanned`.
+    ///
+    /// - Parameter attachments: Lists the attachments of the messages with these identifiers, by message.
+    static func messages(
+        matching predicate: MessagePredicate,
+        query: String?,
+        isRead: Bool?,
+        limit: Int,
+        maxScanned: Int = maxScannedMessages,
+        in db: iMessage.Database,
+        attachments: ([String]) throws -> [String: [[String: Value]]]
+    ) throws -> [String: Value] {
+        var messages: [[String: Value]] = []
+        // Each chat is looked up once. The first message in a chat includes
+        // the chat's details, and later messages refer to the chat by its @id.
+        var conversations: Set<Chat.ID> = []
+
+        // A message can arrive between two pages and move the ones after it into the next page.
+        var scanned: Set<Message.ID> = []
+        var offset = 0
+        var hasMore = true
+        let maxScanned = max(maxScanned, min(limit, Int(Int32.max) - 1))
+        while hasMore, messages.count < limit, offset < maxScanned {
+            try Task.checkCancellation()
+            // Every page sorts the messages again, so pages grow to keep their number small.
+            let count = min(max(limit, 1024, offset), maxScanned - offset)
+            // The extra message tells whether any are left.
+            let fetched = try db.fetch(FetchRequest<Message>(predicate: predicate, limit: count + 1, offset: offset))
+            hasMore = fetched.count > count
+            offset += count
+            let page = fetched.prefix(count).filter { !scanned.contains($0.id) }
+            scanned.formUnion(page.map(\.id))
+            let attachmentsByMessage = try attachments(page.map(\.id.rawValue))
+
+            for message in page {
+                guard messages.count < limit else { break }
+                let attachments = attachmentsByMessage[message.id.rawValue] ?? []
+                guard let text = text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
+
+                if let isRead {
+                    guard message.isRead == isRead, isRead || !message.isFromMe else { continue }
+                }
+                if let query {
+                    guard text.localizedCaseInsensitiveContains(query) else { continue }
+                }
+
+                let sender = message.isFromMe ? "me" : message.sender?.rawValue ?? "unknown"
+                var object: [String: Value] = [
+                    "@id": .string(message.id.description),
+                    "sender": [
+                        "@id": .string(sender)
+                    ],
+                    "text": .string(text),
+                    "createdAt": .string(message.date.formatted(.iso8601)),
+                    "isRead": .bool(message.isRead),
+                ]
+                if let readAt = message.readAt {
+                    object["dateRead"] = .string(readAt.formatted(.iso8601))
+                }
+                if !attachments.isEmpty {
+                    object["attachment"] = .array(attachments.map { .object($0) })
+                }
+
+                if let chatID = message.chatID {
+                    if conversations.insert(chatID).inserted {
+                        object["isPartOf"] = .object(try conversation(for: chatID, in: db))
+                    } else {
+                        object["isPartOf"] = ["@id": .string(chatID.rawValue)]
+                    }
+                }
+
+                messages.append(object)
+            }
+        }
+
+        log.debug("Fetched \(messages.count) messages from \(scanned.count)")
+        var result: [String: Value] = [
+            "@context": "https://schema.org",
+            "@type": "Conversation",
+            "hasPart": .array(messages.map { .object($0) }),
+        ]
+        if hasMore, messages.count < limit {
+            result["truncated"] = true
+        }
+        return result
     }
 
     /// The answer of `messages_chats`.
@@ -901,7 +926,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     /// Describes the chat a message belongs to:
     /// its identifier, its display name (group chats) and its participants.
-    private func conversation(
+    private static func conversation(
         for chatID: Chat.ID,
         in db: iMessage.Database
     ) throws -> [String: Value] {
