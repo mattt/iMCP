@@ -106,8 +106,10 @@
 		F825BDC12D9AD00E0063ADD7 /* UnixSignals in Frameworks */ = {isa = PBXBuildFile; productRef = F825BDC02D9AD00E0063ADD7 /* UnixSignals */; };
 		F873F48D2D712BCF0035CD0A /* Ontology in Frameworks */ = {isa = PBXBuildFile; productRef = F873F48C2D712BCF0035CD0A /* Ontology */; };
 		F88358372D64A085000317CD /* Logging in Frameworks */ = {isa = PBXBuildFile; productRef = F88358362D64A085000317CD /* Logging */; };
-		F885C6B82D66079100963B25 /* imcp-server in Copy Executables */ = {isa = PBXBuildFile; fileRef = F8F44EB62D5908D00075D79C /* imcp-server */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		F885C6B82D66079100963B25 /* imcp in Copy Helpers */ = {isa = PBXBuildFile; fileRef = F8F44EB62D5908D00075D79C /* imcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		F8A7DE3E2DCB76F700530587 /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = F8A7DE3D2DCB76F700530587 /* MCP */; };
+		C11C11000000000000000003 /* ArgumentParser in Frameworks */ = {isa = PBXBuildFile; productRef = C11C11000000000000000002 /* ArgumentParser */; };
+		C11C11000000000000000005 /* ArgumentParser in Frameworks */ = {isa = PBXBuildFile; productRef = C11C11000000000000000004 /* ArgumentParser */; };
 		F8CE997B2D591CF200C61CA2 /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = F8CE997A2D591CF200C61CA2 /* MCP */; };
 		F8D7C3172DCBD30500A4775F /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = F8D7C3162DCBD30500A4775F /* MCP */; };
 		F8D7C31A2DCBD32100A4775F /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = F8D7C3192DCBD32100A4775F /* MCP */; };
@@ -142,18 +144,20 @@
 		C1E5161B0000000000000013 /* SignatureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000004 /* SignatureService.swift */; };
 		C1E5161B0000000000000014 /* SignatureServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000005 /* SignatureServiceTests.swift */; };
 		C1E5161B0000000000000015 /* SignatureService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = C1E5161B0000000000000001 /* SignatureService.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		C11C33D396AB219049598318 /* Root.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22D396AB219049598318 /* Root.swift */; };
+		C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22066EB91430659BBA14 /* RootCommandTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		F84900952D63C74F0044AA81 /* Copy Executables */ = {
+		F84900952D63C74F0044AA81 /* Copy Helpers */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 6;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
 			files = (
-				F885C6B82D66079100963B25 /* imcp-server in Copy Executables */,
+				F885C6B82D66079100963B25 /* imcp in Copy Helpers */,
 			);
-			name = "Copy Executables";
+			name = "Copy Helpers";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F8F44EB42D5908D00075D79C /* CopyFiles */ = {
@@ -269,7 +273,7 @@
 		C0A7E00000000000000000B1 /* ConnectionApprovalGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionApprovalGateTests.swift; sourceTree = "<group>"; };
 		E0E66768348853754D32208C /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		F8F44E6D2D59038D0075D79C /* iMCP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iMCP.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F8F44EB62D5908D00075D79C /* imcp-server */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "imcp-server"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F8F44EB62D5908D00075D79C /* imcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = imcp; sourceTree = BUILT_PRODUCTS_DIR; };
 		D2E000000000000000000010 /* NotesInlineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesInlineTests.swift; sourceTree = "<group>"; };
 		D2E000000000000000000011 /* ../../App/Services/NotesInline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesInline.swift; sourceTree = "<group>"; };
 		B13600000000000000000010 /* ServiceWritesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceWritesTests.swift; sourceTree = "<group>"; };
@@ -292,6 +296,8 @@
 		C1E5161B0000000000000001 /* SignatureService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = SignatureService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1E5161B0000000000000004 /* SignatureService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SignatureService.swift; path = ../../App/Controllers/SignatureService.swift; sourceTree = "<group>"; };
 		C1E5161B0000000000000005 /* SignatureServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignatureServiceTests.swift; sourceTree = "<group>"; };
+		C11C22D396AB219049598318 /* Root.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Root.swift; path = ../../CLI/Root.swift; sourceTree = "<group>"; };
+		C11C22066EB91430659BBA14 /* RootCommandTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RootCommandTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -360,6 +366,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C11C11000000000000000005 /* ArgumentParser in Frameworks */,
 				A30000000000000000000030 /* MCP in Frameworks */,
 				A30000000000000000000031 /* JSONSchema in Frameworks */,
 				A30000000000000000000032 /* Ontology in Frameworks */,
@@ -407,6 +414,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C11C11000000000000000003 /* ArgumentParser in Frameworks */,
 				F88358372D64A085000317CD /* Logging in Frameworks */,
 				F825BDBF2D9AD00E0063ADD7 /* ServiceLifecycle in Frameworks */,
 				F8CE997B2D591CF200C61CA2 /* MCP in Frameworks */,
@@ -520,6 +528,8 @@
 				B0D1DEADBEEF000000000009 /* MCPInitializeCompatibility.swift */,
 				B0D1DEADBEEF00000000000B /* MCPInitializeCompatibilityTests.swift */,
 				B0D1DEADBEEF000000000005 /* MCPServiceLoop.swift */,
+				C11C22066EB91430659BBA14 /* RootCommandTests.swift */,
+				C11C22D396AB219049598318 /* Root.swift */,
 				5EC5A1E70000000000000001 /* LocalSocket.swift */,
 				5EC5A1E70000000000000004 /* LocalSocketTests.swift */,
 				C1E5161A0000000000000001 /* ClientSignature.swift */,
@@ -571,7 +581,7 @@
 			children = (
 				F8F44E6D2D59038D0075D79C /* iMCP.app */,
 				A10000000000000000000001 /* iMCP Helper.app */,
-				F8F44EB62D5908D00075D79C /* imcp-server */,
+				F8F44EB62D5908D00075D79C /* imcp */,
 				C1E5161B0000000000000001 /* SignatureService.xpc */,
 				6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */,
 			);
@@ -595,6 +605,7 @@
 			);
 			name = "imcp-serverTests";
 			packageProductDependencies = (
+				C11C11000000000000000004 /* ArgumentParser */,
 				A20000000000000000000010 /* MCP */,
 				A20000000000000000000011 /* JSONSchema */,
 				A20000000000000000000012 /* Ontology */,
@@ -643,8 +654,9 @@
 				F8F44E692D59038D0075D79C /* Sources */,
 				F8F44E6A2D59038D0075D79C /* Frameworks */,
 				F8F44E6B2D59038D0075D79C /* Resources */,
-				F84900952D63C74F0044AA81 /* Copy Executables */,
+				F84900952D63C74F0044AA81 /* Copy Helpers */,
 				C1E5161B0000000000000023 /* Embed XPC Services */,
+				C11C11000000000000000010 /* Link imcp-server to imcp */,
 				A20000000000000000000035 /* Build and Embed Home Helper */,
 			);
 			buildRules = (
@@ -675,9 +687,9 @@
 			productReference = F8F44E6D2D59038D0075D79C /* iMCP.app */;
 			productType = "com.apple.product-type.application";
 		};
-		F8F44EB52D5908D00075D79C /* imcp-server */ = {
+		F8F44EB52D5908D00075D79C /* imcp-cli */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = F8F44EBA2D5908D00075D79C /* Build configuration list for PBXNativeTarget "imcp-server" */;
+			buildConfigurationList = F8F44EBA2D5908D00075D79C /* Build configuration list for PBXNativeTarget "imcp-cli" */;
 			buildPhases = (
 				F8F44EB22D5908D00075D79C /* Sources */,
 				F8F44EB32D5908D00075D79C /* Frameworks */,
@@ -690,15 +702,16 @@
 			fileSystemSynchronizedGroups = (
 				F8F44EB72D5908D00075D79C /* CLI */,
 			);
-			name = "imcp-server";
+			name = "imcp-cli";
 			packageProductDependencies = (
+				C11C11000000000000000002 /* ArgumentParser */,
 				F8CE997A2D591CF200C61CA2 /* MCP */,
 				F88358362D64A085000317CD /* Logging */,
 				F825BDBE2D9AD00E0063ADD7 /* ServiceLifecycle */,
 				F825BDC02D9AD00E0063ADD7 /* UnixSignals */,
 			);
-			productName = "imcp-server";
-			productReference = F8F44EB62D5908D00075D79C /* imcp-server */;
+			productName = "imcp-cli";
+			productReference = F8F44EB62D5908D00075D79C /* imcp */;
 			productType = "com.apple.product-type.tool";
 		};
 		C1E5161B0000000000000030 /* SignatureService */ = {
@@ -763,6 +776,7 @@
 			mainGroup = F8F44E642D59038D0075D79C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				C11C11000000000000000001 /* XCRemoteSwiftPackageReference "swift-argument-parser" */,
 				AB0055000000000000000003 /* XCRemoteSwiftPackageReference "TSRP" */,
 				AA0011000000000000000003 /* XCRemoteSwiftPackageReference "Envelope" */,
 				F88358352D64A085000317CD /* XCRemoteSwiftPackageReference "swift-log" */,
@@ -781,7 +795,7 @@
 			targets = (
 				A10000000000000000000003 /* iMCP Helper */,
 				F8F44E6C2D59038D0075D79C /* iMCP */,
-				F8F44EB52D5908D00075D79C /* imcp-server */,
+				F8F44EB52D5908D00075D79C /* imcp-cli */,
 				8F6A71ADC0CC6BD168A9167D /* imcp-serverTests */,
 				C1E5161B0000000000000030 /* SignatureService */,
 			);
@@ -820,6 +834,21 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		C11C11000000000000000010 /* Link imcp-server to imcp */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Link imcp-server to imcp";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/imcp-server",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\n# MCP clients are configured with Contents/MacOS/imcp-server, so the name stays as a link.\nln -sfn ../Helpers/imcp \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/imcp-server\"\n";
+		};
 		A20000000000000000000035 /* Build and Embed Home Helper */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -932,6 +961,8 @@
 				B0D1DEADBEEF000000000002 /* BonjourDiscovery.swift in Sources */,
 				B0D1DEADBEEF000000000008 /* MCPServiceLoopTests.swift in Sources */,
 				B0D1DEADBEEF000000000006 /* MCPServiceLoop.swift in Sources */,
+				C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */,
+				C11C33D396AB219049598318 /* Root.swift in Sources */,
 				B0D1DEADBEEF00000000000A /* MCPInitializeCompatibility.swift in Sources */,
 				B0D1DEADBEEF00000000000C /* MCPInitializeCompatibilityTests.swift in Sources */,
 				5EC5A1E70000000000000002 /* LocalSocket.swift in Sources */,
@@ -1376,7 +1407,8 @@
 				DEVELOPMENT_TEAM = R7AYS6Z734;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.loopwork.imcp-server";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = imcp_cli;
+				PRODUCT_NAME = imcp;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -1393,7 +1425,8 @@
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = TTY35UM57S;
 				MACOSX_DEPLOYMENT_TARGET = 15.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.loopwork.imcp-server";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = imcp_cli;
+				PRODUCT_NAME = imcp;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1484,7 +1517,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		F8F44EBA2D5908D00075D79C /* Build configuration list for PBXNativeTarget "imcp-server" */ = {
+		F8F44EBA2D5908D00075D79C /* Build configuration list for PBXNativeTarget "imcp-cli" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				F8F44EBB2D5908D00075D79C /* Debug */,
@@ -1535,6 +1568,14 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 0.3.0;
+			};
+		};
+		C11C11000000000000000001 /* XCRemoteSwiftPackageReference "swift-argument-parser" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-argument-parser";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.5.0;
 			};
 		};
 		F825BDBD2D9AD00E0063ADD7 /* XCRemoteSwiftPackageReference "swift-service-lifecycle" */ = {
@@ -1588,6 +1629,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C11C11000000000000000002 /* ArgumentParser */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C11C11000000000000000001 /* XCRemoteSwiftPackageReference "swift-argument-parser" */;
+			productName = ArgumentParser;
+		};
+		C11C11000000000000000004 /* ArgumentParser */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C11C11000000000000000001 /* XCRemoteSwiftPackageReference "swift-argument-parser" */;
+			productName = ArgumentParser;
+		};
 		1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F825BDBD2D9AD00E0063ADD7 /* XCRemoteSwiftPackageReference "swift-service-lifecycle" */;

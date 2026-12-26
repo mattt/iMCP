@@ -30,8 +30,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "F8F44EB52D5908D00075D79C"
-               BuildableName = "imcp-server"
-               BlueprintName = "imcp-server"
+               BuildableName = "imcp"
+               BlueprintName = "imcp-cli"
                ReferencedContainer = "container:iMCP.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>

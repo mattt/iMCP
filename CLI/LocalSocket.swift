@@ -676,11 +676,20 @@ enum CodeRequirement {
     /// The team that signs iMCP and `imcp-server`.
     static let teamIdentifier = "TTY35UM57S"
 
-    /// The signing identifier of `imcp-server`.
+    /// The signing identifier of `imcp`, which runs as `imcp-server` through a link in the app bundle.
     ///
     /// Xcode signs a command-line tool with its product name,
     /// not its `PRODUCT_BUNDLE_IDENTIFIER`.
-    static let serverSigningIdentifier = "imcp-server"
+    static let serverSigningIdentifier = "imcp"
+
+    /// The signing identifier of the tool before it was renamed.
+    ///
+    /// The app accepts it for one release,
+    /// so that an app and a tool from either side of an update accept each other.
+    static let legacyServerSigningIdentifier = "imcp-server"
+
+    /// The signing identifiers that the app accepts in the process that connects to it.
+    static let clientSigningIdentifiers = [serverSigningIdentifier, legacyServerSigningIdentifier]
 
     /// The signing identifier of the iMCP app.
     static let appSigningIdentifier = LocalSocket.appBundleIdentifier
@@ -724,8 +733,15 @@ enum CodeRequirement {
     /// The requirement that the app checks in its signature service.
     static let releaseSignatureService = signed(identifier: signatureServiceSigningIdentifier)
 
-    /// The requirement that the app checks in `imcp-server`.
-    static let releaseClient = signed(identifier: serverSigningIdentifier)
+    /// The requirement that the app checks in `imcp`, under its present or its earlier identifier.
+    static let releaseClient =
+        "anchor apple generic and (\(anyIdentifier(of: clientSigningIdentifiers)))"
+        + #" and certificate leaf[subject.OU] = "\#(teamIdentifier)""#
+
+    /// Returns requirement language that any one of `identifiers` satisfies.
+    static func anyIdentifier(of identifiers: [String]) -> String {
+        identifiers.map { #"identifier "\#($0)""# }.joined(separator: " or ")
+    }
 
     /// The requirement that `imcp-server` checks in the app.
     static let releaseServer = signed(identifier: appSigningIdentifier)
@@ -737,7 +753,7 @@ enum CodeRequirement {
         /// so the only thing to check is the identifier,
         /// which any process can claim.
         /// This code isn't compiled into Release builds.
-        static let debugClient = "(\(releaseClient)) or identifier \"\(serverSigningIdentifier)\""
+        static let debugClient = "(\(releaseClient)) or \(anyIdentifier(of: clientSigningIdentifiers))"
         static let debugServer =
             "(\(releaseServer)) or identifier \"\(appSigningIdentifier)\" or identifier \"\(unsignedAppSigningIdentifier)\""
         static let debugSignatureService =

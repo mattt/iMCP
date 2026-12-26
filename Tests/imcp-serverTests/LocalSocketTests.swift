@@ -63,7 +63,8 @@ final class LocalSocketTests: XCTestCase {
     func testReleaseRequirementsPinTeamAndIdentifier() {
         XCTAssertEqual(
             CodeRequirement.releaseClient,
-            #"anchor apple generic and identifier "imcp-server" and certificate leaf[subject.OU] = "TTY35UM57S""#
+            #"anchor apple generic and (identifier "imcp" or identifier "imcp-server")"#
+                + #" and certificate leaf[subject.OU] = "TTY35UM57S""#
         )
         XCTAssertEqual(
             CodeRequirement.releaseServer,
@@ -74,7 +75,7 @@ final class LocalSocketTests: XCTestCase {
     func testDebugRequirementsExtendReleaseRequirements() {
         XCTAssertEqual(
             CodeRequirement.debugClient,
-            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp-server""#
+            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp" or identifier "imcp-server""#
         )
         XCTAssertEqual(
             CodeRequirement.debugServer,
