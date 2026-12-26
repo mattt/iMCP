@@ -442,9 +442,36 @@ final class ToolArgumentsTests: XCTestCase {
             XCTAssertEqual(radius["exclusiveMinimum"] as? Double, 0, name)
             XCTAssertEqual(radius["maximum"] as? Double, 20_000_000, name)
         }
+        for name in ["maps_search", "maps_explore"] {
+            XCTAssertEqual(try properties(of: XCTUnwrap(tools[name]))["limit"]?["minimum"] as? Int, 1, name)
+        }
         let image = try properties(of: XCTUnwrap(tools["maps_generate"]))
         XCTAssertEqual(image["width"]?["minimum"] as? Int, 1)
         XCTAssertEqual(image["height"]?["minimum"] as? Int, 1)
+    }
+
+    /// `prefix(_:)` stops the app on a negative number.
+    func testMapsLimitIsAtLeastOne() {
+        XCTAssertEqual(["limit": 3].resultLimit(default: 5), 3)
+        XCTAssertEqual([:].resultLimit(default: 5), 5)
+        for limit in [0, -1, Int.min] {
+            XCTAssertEqual(["limit": .int(limit)].resultLimit(default: 5), 1, "\(limit)")
+        }
+    }
+
+    // MARK: - capture_take_screenshot
+
+    /// Core Graphics numbers displays and windows with 32 bits.
+    func testDisplayAndWindowIDs() throws {
+        XCTAssertNil(try [:].unsignedInteger32("windowId"))
+        XCTAssertEqual(try ["windowId": 42].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 42.0].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 4_294_967_295].unsignedInteger32("windowId"), .max)
+        for id in [-1, 4_294_967_296, .min, .max] {
+            assertInvalid("windowId must be from 0 to 4294967295", "\(id)") {
+                try ["windowId": .int(id)].unsignedInteger32("windowId")
+            }
+        }
     }
 
     /// The schemas of a tool's arguments, or of the properties of one of its object arguments.

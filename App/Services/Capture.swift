@@ -309,7 +309,7 @@ final class CaptureService: NSObject, Service {
                     rawValue: arguments["format"]?.stringValue ?? AudioFormat.default.rawValue
                 )
                 ?? .mp4
-            let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
+            let duration = try arguments.number("duration", in: 1 ... 300) ?? 10.0
             let quality = arguments["quality"]?.stringValue ?? "medium"
 
             // `AVAudioRecorder` records from the system's input when it starts,
@@ -394,13 +394,15 @@ final class CaptureService: NSObject, Service {
                         default: .string(ScreenCaptureQuality.default.rawValue),
                         enum: ScreenCaptureQuality.allCases.map { .string($0.rawValue) }
                     ),
-                    "displayId": .number(
+                    "displayId": .integer(
                         description: "Display ID for display capture (optional)",
-                        minimum: 0
+                        minimum: 0,
+                        maximum: Int(UInt32.max)
                     ),
-                    "windowId": .number(
+                    "windowId": .integer(
                         description: "Window ID for window capture (optional)",
-                        minimum: 0
+                        minimum: 0,
+                        maximum: Int(UInt32.max)
                     ),
                     "bundleId": .string(
                         description: "Bundle ID for application capture (optional)"
@@ -432,8 +434,8 @@ final class CaptureService: NSObject, Service {
                 ) ?? .medium
             let includesCursor = arguments["includesCursor"]?.boolValue ?? true
 
-            let displayId = arguments["displayId"]?.intValue.map { CGDirectDisplayID($0) }
-            let windowId = arguments["windowId"]?.intValue.map { CGWindowID($0) }
+            let displayId = try arguments.unsignedInteger32("displayId")
+            let windowId = try arguments.unsignedInteger32("windowId")
             let bundleId = arguments["bundleId"]?.stringValue
 
             // Get available content
