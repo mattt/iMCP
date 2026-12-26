@@ -213,12 +213,12 @@ final class PhotosCommandTests: XCTestCase {
         )
         XCTAssertEqual(
             PhotosCommand.List.text(for: value, style: .plain),
-            "Screenshot 2026-12-26 at 10.00.00 AM.png  \(id)  height: 3024\n2"
+            "Screenshot 2026-12-26 at 10.00.00 AM.png  height: 3024  \(id)\n2"
         )
         let terminal = PhotosCommand.List.text(for: value, style: TextStyle(width: 80)).split(separator: "\n")
         XCTAssertTrue(terminal[0].hasSuffix("…  \(id)"), "\(terminal[0])")
         XCTAssertTrue(terminal.allSatisfy { $0.count <= 80 })
-        XCTAssertEqual(PhotosCommand.List.notes(for: value), ["There are more items. Use --cursor x_y to list them."])
+        XCTAssertEqual(PhotosCommand.List.notes(for: value), ["There are more results. Add --cursor x_y to see them."])
     }
 
     func testCancelledPickExitsAsCancelled() async throws {

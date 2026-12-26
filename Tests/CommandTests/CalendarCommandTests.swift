@@ -215,9 +215,9 @@ final class CalendarCommandTests: OrganizerCommandTestCase {
             "2026-12-26 to 2026-12-28"
         )
         XCTAssertNil(try time("{}"))
-        XCTAssertEqual(OrganizerText.date("2026-12-26T18:30:00.123Z", timeZone: pacific), "2026-12-26 10:30")
-        XCTAssertEqual(OrganizerText.date("2026-12-26T09:30:00", timeZone: pacific), "2026-12-26 09:30")
-        XCTAssertEqual(OrganizerText.date("soon", timeZone: pacific), "soon")
+        XCTAssertEqual(LocalTime.text("2026-12-26T18:30:00.123Z", timeZone: pacific), "2026-12-26 10:30")
+        XCTAssertEqual(LocalTime.text("2026-12-26T09:30:00", timeZone: pacific), "2026-12-26 09:30")
+        XCTAssertEqual(LocalTime.text("soon", timeZone: pacific), "soon")
     }
 
     func testEventText() throws {

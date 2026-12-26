@@ -53,10 +53,10 @@ struct VoicemailCommand: ServiceCommand {
         @Option(help: "Show only messages of this type.")
         var type: Kind?
 
-        @Option(help: "The mailbox to read. Without it, the inbox.")
+        @Option(help: "The mailbox to read. The default is the inbox.")
         var mailbox: Mailbox?
 
-        @Option(name: [.customShort("L"), .long], help: "The most voicemails to show. Without it, 30.")
+        @Option(name: [.customShort("L"), .long], help: "The most voicemails to show. The default is 30.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions

@@ -369,7 +369,7 @@ final class FilesCommandTests: XCTestCase {
         )
         XCTAssertEqual(
             FilesCommand.List.notes(for: value),
-            ["There are more entries. Use --offset 2 to list them."]
+            ["There are more results. Add --offset 2 to see them."]
         )
     }
 
@@ -414,7 +414,7 @@ final class FilesCommandTests: XCTestCase {
         XCTAssertEqual(search.errors, "No results.\n")
         let list = await runner.run("files", "list", "D")
         XCTAssertEqual(list.text, "a\n")
-        XCTAssertEqual(list.errors, "There are more entries. Use --offset 1 to list them.\n")
+        XCTAssertEqual(list.errors, "There are more results. Add --offset 1 to see them.\n")
         let json = await runner.run("files", "list", "D", "--json")
         XCTAssertEqual(json.errors, "")
     }

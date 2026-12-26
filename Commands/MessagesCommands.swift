@@ -60,7 +60,7 @@ struct MessagesCommand: ServiceCommand {
 
         @OptionGroup var read: MailCommand.ReadFilter
 
-        @Option(name: [.customShort("L"), .long], help: "The most messages to show. Without it, 30.")
+        @Option(name: [.customShort("L"), .long], help: "The most messages to show. The default is 30.")
         var limit: Int?
 
         @Flag(help: "List attachments, and include messages that have no text.")
@@ -172,7 +172,7 @@ struct MessagesCommand: ServiceCommand {
 
             @Option(
                 name: [.customShort("L"), .long],
-                help: "The most conversations to show, from 1 to 200. Without it, 30."
+                help: "The most conversations to show, from 1 to 200. The default is 30."
             )
             var limit: Int?
 

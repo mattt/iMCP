@@ -119,7 +119,7 @@ struct MailCommand: ServiceCommand {
 
         @OptionGroup var read: ReadFilter
 
-        @Option(name: [.customShort("L"), .long], help: "The most messages to show, from 1 to 100. Without it, 30.")
+        @Option(name: [.customShort("L"), .long], help: "The most messages to show, from 1 to 100. The default is 30.")
         var limit: Int?
 
         @Option(help: "Where to continue, as the last search with the same flags said.")

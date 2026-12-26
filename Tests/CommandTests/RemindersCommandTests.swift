@@ -346,6 +346,6 @@ final class RemindersOneShotTests: XCTestCase {
                 returning: #"{"hasMore":true,"items":[{"identifier":"r1","title":"Milk"}],"nextOffset":1,"total":9}"#
             )).run("reminders", "search", "milk")
         XCTAssertEqual(page.text, "Milk  r1\n")
-        XCTAssertEqual(page.errors, "9 reminders match. Use --offset 1 to see the next ones.\n")
+        XCTAssertEqual(page.errors, "There are more results. Add --offset 1 to see them.\n")
     }
 }

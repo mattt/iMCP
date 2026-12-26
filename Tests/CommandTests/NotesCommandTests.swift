@@ -210,7 +210,7 @@ final class NotesOneShotTests: XCTestCase {
         XCTAssertEqual(outcome.text, "Plan  n1\n")
         XCTAssertEqual(
             outcome.errors,
-            "The search stopped early.\nMore notes can match. Use --cursor c1 to see the next ones.\n"
+            "The search stopped early.\nThere are more results. Add --cursor c1 to see them.\n"
         )
     }
 }

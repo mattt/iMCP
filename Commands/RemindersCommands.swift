@@ -122,7 +122,7 @@ extension RemindersCommand {
         }
     }
 
-    struct Search: ToolCommand {
+    struct Search: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "Search the titles, notes, and URLs of reminders, newest first.",
             discussion: """
@@ -184,11 +184,12 @@ extension RemindersCommand {
         }
 
         static func text(for result: JSONText, style: TextStyle) -> String {
-            if result["hasMore"] == .bool(true), let next = result["nextOffset"]?.scalarText {
-                let total = result["total"]?.scalarText.map { "\($0) reminders match." } ?? "More reminders match."
-                OrganizerText.note("\(total) Use --offset \(next) to see the next ones.")
-            }
-            return ReminderText.list(result, style: style)
+            ReminderText.list(result, style: style)
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            guard result["hasMore"] == .bool(true) else { return [] }
+            return ResultNote.nextPage(flag: "--offset", value: result["nextOffset"])
         }
     }
 
@@ -914,9 +915,9 @@ enum ReminderText {
     }
 
     static func due(of reminder: JSONText, timeZone: TimeZone = .current) -> String? {
-        if let due = reminder["dueDate"]?.scalarText { return OrganizerText.date(due, timeZone: timeZone) }
+        if let due = reminder["dueDate"]?.scalarText { return LocalTime.text(due, timeZone: timeZone) }
         guard let scheduled = reminder["scheduledTime"]?.scalarText else { return nil }
-        let (day, time) = OrganizerText.dayAndTime(scheduled, timeZone: timeZone)
+        let (day, time) = LocalTime.dayAndTime(scheduled, timeZone: timeZone)
         // `scheduledTime` gives local midnight for a reminder that is due on a day, without a time.
         guard let time, time != "00:00" else { return day }
         return "\(day) \(time)"
@@ -939,6 +940,6 @@ enum ReminderText {
     }
 
     private static func completion(of reminder: JSONText) -> String {
-        reminder["completedAt"]?.scalarText.map { OrganizerText.date($0) } ?? "yes"
+        reminder["completedAt"]?.scalarText.map { LocalTime.text($0) } ?? "yes"
     }
 }

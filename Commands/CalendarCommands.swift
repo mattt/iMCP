@@ -462,8 +462,8 @@ enum EventText {
     /// Returns when the event is, such as `2026-12-26 10:00-10:30`, in local time.
     static func time(of event: JSONText, timeZone: TimeZone = .current) -> String? {
         guard let startText = event["startDate"]?.scalarText else { return nil }
-        let start = OrganizerText.dayAndTime(startText, timeZone: timeZone)
-        let end = event["endDate"]?.scalarText.map { OrganizerText.dayAndTime($0, timeZone: timeZone) }
+        let start = LocalTime.dayAndTime(startText, timeZone: timeZone)
+        let end = event["endDate"]?.scalarText.map { LocalTime.dayAndTime($0, timeZone: timeZone) }
         if event["isAllDay"] == .bool(true) {
             guard let end, end.day != start.day else { return start.day }
             return "\(start.day) to \(end.day)"

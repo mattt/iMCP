@@ -270,22 +270,22 @@ final class HomeCommandTests: XCTestCase {
         )
         XCTAssertEqual(
             HomeCommand.Accessories.List.text(for: accessories, style: .plain),
-            "Desk Lamp  \(Self.id)  category: 4E5F6A7B-0000-0000-0000-000000000000  home: H  isReachable: true  services: Light, Info"
+            "Desk Lamp  category: 4E5F6A7B-0000-0000-0000-000000000000  home: H  isReachable: true  services: Light, Info  \(Self.id)"
         )
         let terminal = HomeCommand.Accessories.List.text(for: accessories, style: TextStyle(width: 80))
-        XCTAssertTrue(terminal.hasPrefix("Desk Lamp  \(Self.id)  category: "), terminal)
+        XCTAssertTrue(terminal.hasPrefix("Desk Lamp  category: ") && terminal.hasSuffix("…  \(Self.id)"), terminal)
         XCTAssertEqual(terminal.count, 80)
 
         let homes = try JSONText(
             parsing: #"{"authorizationStatus":5,"homes":[{"accessories":3,"id":"\#(Self.id)","name":"Home"}]}"#
         )
-        XCTAssertEqual(HomeCommand.List.text(for: homes, style: .plain), "Home  \(Self.id)  accessories: 3")
+        XCTAssertEqual(HomeCommand.List.text(for: homes, style: .plain), "Home  accessories: 3  \(Self.id)")
         let scenes = try JSONText(
             parsing: #"[{"actions":[{"id":"A","value":1}],"id":"\#(Self.id)","name":"Read","type":"user"}]"#
         )
         XCTAssertEqual(
             HomeCommand.Scenes.List.text(for: scenes, style: .plain),
-            "Read  \(Self.id)  actions: 1  type: user"
+            "Read  actions: 1  type: user  \(Self.id)"
         )
     }
 
@@ -302,9 +302,9 @@ final class HomeCommandTests: XCTestCase {
             HomeCommand.Accessories.View.text(for: value, style: .plain),
             """
             Lamp  A
-              Lamp  S  description: Lightbulb
-                Power State  C  value: true  metadata: bool  properties: read, write
-                Brightness  D  error: Not reachable
+              Lamp  description: Lightbulb  S
+                Power State  value: true  metadata: bool  properties: read, write  C
+                Brightness  error: Not reachable  D
             """
         )
     }

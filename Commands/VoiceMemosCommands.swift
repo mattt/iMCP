@@ -48,7 +48,7 @@ struct VoiceMemosCommand: ServiceCommand {
         @Flag(help: "Show the recordings in Recently Deleted instead.")
         var recentlyDeleted = false
 
-        @Option(name: [.customShort("L"), .long], help: "The most recordings to show. Without it, 30.")
+        @Option(name: [.customShort("L"), .long], help: "The most recordings to show. The default is 30.")
         var limit: Int?
 
         @Option(help: "Where to continue, as the last list with the same flags said.")

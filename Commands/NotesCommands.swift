@@ -42,7 +42,7 @@ struct NotesCommand: ServiceCommand {
 // MARK: - Notes
 
 extension NotesCommand {
-    struct List: ToolCommand {
+    struct List: NotedToolCommand {
         static let configuration = CommandConfiguration(
             abstract: "List and search notes, starting with the last one edited.",
             discussion: """
@@ -160,11 +160,11 @@ extension NotesCommand {
         }
 
         static func text(for result: JSONText, style: TextStyle) -> String {
-            let text = NoteText.list(result, style: style) { note in
+            NoteText.list(result, style: style) { note in
                 OrganizerText.Row(
                     name: note["name"]?.scalarText ?? "",
                     details: [
-                        note["dateModified"]?.scalarText.map { OrganizerText.date($0) },
+                        note["dateModified"]?.scalarText.map { LocalTime.text($0) },
                         note["isPartOf"]?["name"]?.scalarText,
                         note["isPinned"] == .bool(true) ? "pinned" : nil,
                         note["isLocked"] == .bool(true) ? "locked" : nil,
@@ -172,12 +172,12 @@ extension NotesCommand {
                     id: note["@id"]?.scalarText
                 )
             }
-            // What the search left out, which a person can't tell from the list.
-            if let description = result["description"]?.scalarText { OrganizerText.note(description) }
-            if let cursor = result["nextCursor"]?.scalarText {
-                OrganizerText.note("More notes can match. Use --cursor \(cursor) to see the next ones.")
-            }
-            return text
+        }
+
+        static func notes(for result: JSONText) -> [String] {
+            // The description is what the search left out, which a person can't tell from the list.
+            [result["description"]?.scalarText].compactMap { $0 }
+                + ResultNote.nextPage(flag: "--cursor", value: result["nextCursor"])
         }
     }
 
@@ -215,8 +215,8 @@ extension NotesCommand {
                     ("title", result["name"]?.scalarText),
                     ("folder", result["isPartOf"]?["name"]?.scalarText),
                     ("account", result["isPartOf"]?["account"]?.scalarText),
-                    ("created", result["dateCreated"]?.scalarText.map { OrganizerText.date($0) }),
-                    ("modified", result["dateModified"]?.scalarText.map { OrganizerText.date($0) }),
+                    ("created", result["dateCreated"]?.scalarText.map { LocalTime.text($0) }),
+                    ("modified", result["dateModified"]?.scalarText.map { LocalTime.text($0) }),
                     ("id", result["@id"]?.scalarText),
                 ],
                 // The abstract is the start of the text.

@@ -69,10 +69,10 @@ struct MapsCommand: ServiceCommand {
         @Option(parsing: .unconditional, help: "The longitude to search near, in degrees from -180 to 180.")
         var longitude: Double?
 
-        @Option(help: "The distance from that place to search in, in meters. Without it, 5000.")
+        @Option(help: "The distance from that place to search in, in meters. The default is 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show. Without it, 30.")
+        @Option(name: [.customShort("L"), .long], help: "The most places to show. The default is 30.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -129,10 +129,10 @@ struct MapsCommand: ServiceCommand {
 
         @OptionGroup var coordinate: WeatherCommand.Coordinate
 
-        @Option(help: "The distance to search in, in meters. Without it, 5000.")
+        @Option(help: "The distance to search in, in meters. The default is 5000.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most places to show. Without it, 10.")
+        @Option(name: [.customShort("L"), .long], help: "The most places to show. The default is 10.")
         var limit: Int?
 
         @OptionGroup var output: OutputOptions
@@ -284,7 +284,7 @@ struct MapsCommand: ServiceCommand {
         @Option(parsing: .unconditional, help: "The longitude to go to, in degrees from -180 to 180.")
         var destinationLongitude: Double
 
-        @Option(help: "How to travel. Without it, automobile.")
+        @Option(help: "How to travel. The default is automobile.")
         var transportType: TransportType?
 
         @OptionGroup var output: OutputOptions
@@ -344,13 +344,13 @@ struct MapsCommand: ServiceCommand {
         @Option(help: "The width of the map, in degrees of longitude.")
         var longitudeDelta: Double
 
-        @Option(help: "The width of the image, in pixels. Without it, 1024.")
+        @Option(help: "The width of the image, in pixels. The default is 1024.")
         var width: Int?
 
-        @Option(help: "The height of the image, in pixels. Without it, 1024.")
+        @Option(help: "The height of the image, in pixels. The default is 1024.")
         var height: Int?
 
-        @Option(help: "The style of the map. Without it, standard.")
+        @Option(help: "The style of the map. The default is standard.")
         var mapType: MapType?
 
         @Flag(help: "Show places of every kind.")

@@ -28,7 +28,7 @@ struct PhotosCommand: ServiceCommand {
         var notes: [String] = []
         if let description = result["description"]?.scalarText { notes.append(description) }
         if let cursor = result["nextCursor"]?.scalarText {
-            notes.append("There are more items. Use --cursor \(cursor) to list them.")
+            notes += ResultNote.nextPage(flag: "--cursor", value: .string(cursor))
         } else if result["itemListElement"]?.elements?.isEmpty == true, result["cancelled"] != .bool(true) {
             notes.append("No results.")
         }
@@ -75,7 +75,7 @@ struct PhotosCommand: ServiceCommand {
             @Option(help: "List only this kind. Repeat the flag for more.")
             var kind: [Kind] = []
 
-            @Option(name: [.customShort("L"), .long], help: "The most items to list.")
+            @Option(name: [.customShort("L"), .long], help: "The most items to list. The default is 100.")
             var limit: Int?
 
             @Option(help: "List the next page, with the cursor from the last one and the same flags.")
@@ -162,7 +162,7 @@ struct PhotosCommand: ServiceCommand {
         @Option(help: "The distance from the place, in meters.")
         var radius: Double?
 
-        @Option(name: [.customShort("L"), .long], help: "The most items to list.")
+        @Option(name: [.customShort("L"), .long], help: "The most items to list. The default is 30.")
         var limit: Int?
 
         @Option(help: "List the next page, with the cursor from the last one and the same flags.")

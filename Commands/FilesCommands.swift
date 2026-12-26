@@ -95,10 +95,7 @@ struct FilesCommand: ServiceCommand {
         }
 
         static func notes(for result: JSONText) -> [String] {
-            if let next = result["nextOffset"]?.scalarText {
-                return ["There are more entries. Use --offset \(next) to list them."]
-            }
-            return result["entries"]?.elements?.isEmpty == true ? ["No results."] : []
+            ResultNote.empty(result["entries"]) + ResultNote.nextPage(flag: "--offset", value: result["nextOffset"])
         }
     }
 

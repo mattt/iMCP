@@ -89,7 +89,9 @@ extension FileToolCommand {
     }
 }
 
-/// A list whose identifiers a person can copy: one line for each element, with its name, its identifier, and the rest.
+/// A list whose identifiers a person can copy: one line for each element, with its name, the rest, and its identifier.
+///
+/// An element without a name has its identifier first, in the place of the name.
 ///
 /// ``GenericText`` cuts whatever doesn't fit the terminal. This cuts the name and the details, and never the identifier.
 enum IdentifiedText {
@@ -121,23 +123,27 @@ enum IdentifiedText {
         }
         guard let width = style.width else {
             return rows.map { row in
-                [row.name, row.id, row.details].filter { !$0.isEmpty }.joined(separator: "  ")
+                (row.name.isEmpty ? [row.id, row.details] : [row.name, row.details, row.id]).filter { !$0.isEmpty }
+                    .joined(separator: "  ")
             }.joined(separator: "\n")
         }
         let idWidth = rows.map(\.id.count).max() ?? 0
         let longestName = rows.map(\.name.count).max() ?? 0
         let nameWidth = min(longestName, max(width - idWidth - 2, minimumWidth))
         let detailWidth = width - idWidth - 2 - (nameWidth > 0 ? nameWidth + 2 : 0)
-        return rows.map { row in
-            var line = ""
-            if nameWidth > 0 {
-                let name = TextStyle.truncated(row.name, to: nameWidth)
-                line = style.bold(name) + String(repeating: " ", count: nameWidth - name.count + 2)
+        let showsDetails = detailWidth >= minimumWidth
+        let shownDetails = rows.map { showsDetails ? TextStyle.truncated($0.details, to: detailWidth) : "" }
+        let shownWidth = shownDetails.map(\.count).max() ?? 0
+        return zip(rows, shownDetails).map { row, details in
+            func padded(_ text: String, to width: Int) -> String {
+                text + String(repeating: " ", count: max(width - text.count, 0) + 2)
             }
-            line += nameWidth > 0 ? row.id : style.bold(row.id)
-            guard !row.details.isEmpty, detailWidth >= minimumWidth else { return line }
-            return line + String(repeating: " ", count: idWidth - row.id.count + 2)
-                + TextStyle.truncated(row.details, to: detailWidth)
+            guard nameWidth > 0 else {
+                return details.isEmpty ? style.bold(row.id) : style.bold(padded(row.id, to: idWidth)) + details
+            }
+            let name = TextStyle.truncated(row.name, to: nameWidth)
+            let start = style.bold(name) + String(repeating: " ", count: nameWidth - name.count + 2)
+            return start + (shownWidth > 0 ? padded(details, to: shownWidth) : "") + row.id
         }.joined(separator: "\n")
     }
 
@@ -148,6 +154,11 @@ enum IdentifiedText {
 
     /// Returns a member as `key: value`, with the number of elements for a list of things without names.
     private static func detail(_ member: JSONText.Member) -> String? {
+        if case .string(let text) = member.value,
+            text.wholeMatch(of: #/\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})/#) != nil
+        {
+            return "\(TextStyle.singleLine(member.key)): \(LocalTime.text(text))"
+        }
         let hasNoName = { (element: JSONText) in
             element.scalarText == nil && !GenericText.nameKeys.contains { element[$0]?.scalarText != nil }
         }

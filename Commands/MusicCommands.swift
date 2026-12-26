@@ -207,7 +207,7 @@ extension MusicCommand {
 
         @Option(
             name: [.customShort("L"), .long],
-            help: "The most results to show of each type, from 1 to 50. Without it, 10."
+            help: "The most results to show of each type, from 1 to 50. The default is 10."
         )
         var limit: Int?
 
@@ -301,7 +301,10 @@ extension MusicCommand {
             @Argument(help: "The playlist's identifier, from \"imcp music playlists list\".")
             var id: String
 
-            @Option(name: [.customShort("L"), .long], help: "The most tracks to show, from 1 to 500. Without it, 100.")
+            @Option(
+                name: [.customShort("L"), .long],
+                help: "The most tracks to show, from 1 to 500. The default is 100."
+            )
             var limit: Int?
 
             @Option(help: "The number of tracks to skip.")
@@ -439,7 +442,10 @@ extension MusicCommand {
             @Flag(help: "Include songs that are in playlists but not in the library.")
             var includePlaylistOnly = false
 
-            @Option(name: [.customShort("L"), .long], help: "The most songs to show, from 1 to 1000. Without it, 100.")
+            @Option(
+                name: [.customShort("L"), .long],
+                help: "The most songs to show, from 1 to 1000. The default is 100."
+            )
             var limit: Int?
 
             @Option(help: "The number of songs to skip.")
