@@ -86,7 +86,12 @@ extension CallTool.Result {
             throw error
         }
         let message = Self.message(for: error)
-        self.init(content: [.text(text: "Error: \(message)", annotations: nil, _meta: nil)], isError: true)
+        let text = "Error: \(message)"
+        if error is WritesDisabledError {
+            self.init(refusal: .writesDisabled, text: text)
+        } else {
+            self.init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: true)
+        }
     }
 
     /// Returns the text that tells the client what went wrong.

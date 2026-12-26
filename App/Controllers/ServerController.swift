@@ -1654,14 +1654,8 @@ actor ServerNetworkManager {
                     "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), iMCP is disabled"
                 )
                 return CallTool.Result(
-                    content: [
-                        .text(
-                            text: "iMCP is currently disabled. Please enable it to use tools.",
-                            annotations: nil,
-                            _meta: nil
-                        )
-                    ],
-                    isError: true
+                    refusal: .disabled,
+                    text: "iMCP is currently disabled. Please enable it to use tools."
                 )
             }
 
@@ -1670,14 +1664,8 @@ actor ServerNetworkManager {
                     "Tool call rejected: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash)), the tool is disabled"
                 )
                 return CallTool.Result(
-                    content: [
-                        .text(
-                            text: "Tool \(params.name) is currently disabled in iMCP settings.",
-                            annotations: nil,
-                            _meta: nil
-                        )
-                    ],
-                    isError: true
+                    refusal: .toolDisabled,
+                    text: "Tool \(params.name) is currently disabled in iMCP settings."
                 )
             }
 
@@ -1715,7 +1703,8 @@ actor ServerNetworkManager {
             }
 
             // Say why no service answered, so that an intermittent failure can be traced.
-            if let owner = await self.services.first(where: { $0.tools.contains { $0.name == params.name } }) {
+            let owner = await self.services.first { $0.tools.contains { $0.name == params.name } }
+            if let owner {
                 let serviceId = String(describing: type(of: owner))
                 let binding = await self.serviceBindings[serviceId]
                 let state = binding.map { $0.wrappedValue ? "on" : "off" } ?? "missing"
@@ -1727,10 +1716,8 @@ actor ServerNetworkManager {
                 "Tool not found or service not enabled: \(toolName, privacy: .public) for client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash))"
             )
             return CallTool.Result(
-                content: [
-                    .text(text: "Tool not found or service not enabled: \(params.name)", annotations: nil, _meta: nil)
-                ],
-                isError: true
+                refusal: owner == nil ? .notFound : .serviceOff,
+                text: "Tool not found or service not enabled: \(params.name)"
             )
         }
     }

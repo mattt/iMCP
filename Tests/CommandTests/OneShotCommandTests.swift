@@ -207,6 +207,40 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertEqual(outcome.errors, "imcp: No location found for address\n")
     }
 
+    func testRefusalsMapToTheirExitCodes() async throws {
+        // The tool's name says which refusal the app gives.
+        app = try StubApp { parameters in
+            guard let refusal = ToolRefusal(rawValue: parameters.name) else {
+                return Self.text("Failed", isError: true)
+            }
+            return CallTool.Result(refusal: refusal, text: "Refused")
+        }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let expected: [ToolRefusal: Int32] = [
+            .serviceOff: 5, .toolDisabled: 5, .writesDisabled: 5, .disabled: 3, .notFound: 1,
+        ]
+        for refusal in ToolRefusal.allCases {
+            let outcome = await runner.run("api", refusal.rawValue)
+            XCTAssertEqual(outcome.exitCode, expected[refusal], refusal.rawValue)
+            XCTAssertEqual(outcome.errors, "imcp: Refused\n")
+        }
+        let failed = await runner.run("api", "other")
+        XCTAssertEqual(failed.exitCode, 1)
+    }
+
+    func testWritesDisabledErrorKeepsItsTextAndGetsAReason() throws {
+        let error = WritesDisabledError(tool: "events_create")
+        let result = try CallTool.Result(toolError: error)
+        XCTAssertEqual(result.refusal, .writesDisabled)
+        XCTAssertEqual(result.isError, true)
+        guard case .text(let text, _, _) = result.content.first else { return XCTFail("No text") }
+        XCTAssertEqual(text, "Error: \(error.description)")
+        let encoded = try JSONEncoder().encode(result)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(object["_meta"] as? [String: String], ["imcp/reason": "writesDisabled"])
+        XCTAssertNil(try CallTool.Result(toolError: POSIXError(.EIO)).refusal)
+    }
+
     func testAPICallsAnyToolWithFieldsAndInput() async throws {
         app = try StubApp { _ in Self.text("[1]") }
         var runner = CommandRunner(app: app, credential: try app.trustedCredential())

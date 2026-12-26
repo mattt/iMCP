@@ -148,6 +148,8 @@
 		C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22066EB91430659BBA14 /* RootCommandTests.swift */; };
 		C11C33444686B7CD2E0199B5 /* CommandLineClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */; };
 		C11C333C6BCBBAA801C23619 /* CommandLineClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */; };
+		C11C11000000000000000031 /* ToolRefusal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C2297425B76C99453472D /* ToolRefusal.swift */; };
+		C11C3397425B76C99453472D /* ToolRefusal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11C2297425B76C99453472D /* ToolRefusal.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -302,6 +304,7 @@
 		C11C22066EB91430659BBA14 /* RootCommandTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RootCommandTests.swift; sourceTree = "<group>"; };
 		C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommandLineClient.swift; path = ../../App/Controllers/CommandLineClient.swift; sourceTree = "<group>"; };
 		C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommandLineClientTests.swift; sourceTree = "<group>"; };
+		C11C2297425B76C99453472D /* ToolRefusal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ToolRefusal.swift; path = ../../Shared/Models/ToolRefusal.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -542,6 +545,7 @@
 				B0D1DEADBEEF000000000009 /* MCPInitializeCompatibility.swift */,
 				B0D1DEADBEEF00000000000B /* MCPInitializeCompatibilityTests.swift */,
 				B0D1DEADBEEF000000000005 /* MCPServiceLoop.swift */,
+				C11C2297425B76C99453472D /* ToolRefusal.swift */,
 				C11C223C6BCBBAA801C23619 /* CommandLineClientTests.swift */,
 				C11C22444686B7CD2E0199B5 /* CommandLineClient.swift */,
 				C11C22066EB91430659BBA14 /* RootCommandTests.swift */,
@@ -984,6 +988,7 @@
 				B0D1DEADBEEF000000000002 /* BonjourDiscovery.swift in Sources */,
 				B0D1DEADBEEF000000000008 /* MCPServiceLoopTests.swift in Sources */,
 				B0D1DEADBEEF000000000006 /* MCPServiceLoop.swift in Sources */,
+				C11C3397425B76C99453472D /* ToolRefusal.swift in Sources */,
 				C11C333C6BCBBAA801C23619 /* CommandLineClientTests.swift in Sources */,
 				C11C33444686B7CD2E0199B5 /* CommandLineClient.swift in Sources */,
 				C11C33066EB91430659BBA14 /* RootCommandTests.swift in Sources */,
@@ -1019,6 +1024,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C11C11000000000000000031 /* ToolRefusal.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

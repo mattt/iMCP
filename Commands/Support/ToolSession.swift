@@ -18,6 +18,8 @@ struct ToolResult: Equatable {
 
     var content: [Content]
     var isError = false
+    /// Why the app refused the call without running the tool, if it did.
+    var refusal: ToolRefusal? = nil
 
     /// The text parts of the result.
     var text: String {
@@ -111,6 +113,7 @@ final class ToolSession {
             }
             var content: [Content]
             var isError: Bool?
+            var _meta: [String: Value]?
         }
         let result: Result = try request(
             "tools/call",
@@ -126,7 +129,12 @@ final class ToolSession {
             }
             return .file(data, mimeType: item.mimeType ?? "application/octet-stream")
         }
-        return ToolResult(content: content, isError: result.isError ?? false)
+        let reason = result._meta?[ToolRefusal.metadataKey]?.stringValue
+        return ToolResult(
+            content: content,
+            isError: result.isError ?? false,
+            refusal: reason.flatMap(ToolRefusal.init(rawValue:))
+        )
     }
 
     /// Returns the names of the tools that the app offers now.

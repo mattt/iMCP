@@ -115,7 +115,15 @@ extension ToolResult {
     /// Throws the tool's own message if the result is an error.
     func throwIfError() throws {
         guard isError else { return }
-        throw CommandFailure(code: .failure, message: text.isEmpty ? "The tool failed." : text)
+        throw CommandFailure(code: failureCode, message: text.isEmpty ? "The tool failed." : text)
+    }
+
+    private var failureCode: CommandExitCode {
+        switch refusal {
+        case .serviceOff, .toolDisabled, .writesDisabled: .turnedOff
+        case .disabled: .unavailable
+        case .notFound, nil: .failure
+        }
     }
 }
 
