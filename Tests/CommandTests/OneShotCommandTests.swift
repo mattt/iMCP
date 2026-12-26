@@ -36,8 +36,9 @@ final class OneShotCommandTests: XCTestCase {
 
         let text = await runner.run("status").text
         XCTAssertTrue(text.contains("iMCP: running (9.9.9)"), text)
-        XCTAssertTrue(text.contains("Weather    2 tools"), text)
-        XCTAssertTrue(text.contains("Location   off"), text)
+        // The names are padded to the longest one, whichever services there are.
+        XCTAssertNotNil(text.range(of: "\nWeather {2,}2 tools\n?", options: .regularExpression), text)
+        XCTAssertNotNil(text.range(of: "\nLocation {2,}off\n", options: .regularExpression), text)
     }
 
     func testStatusWhenTheAppIsNotRunning() async throws {
