@@ -42,7 +42,7 @@ actor MCPService: Service {
         hello: LocalSocketHello
     ) async throws -> MCPServiceLoop.Decision {
         await log.info("Connected to iMCP at \(connection.path)")
-        let proxy = StdioProxy(socket: connection.descriptor, stdinBufferSize: 10 * 1024 * 1024)
+        let proxy = await StdioProxy(socket: connection.descriptor, logger: log)
         self.currentProxy = proxy
 
         let sessionError: (any Swift.Error)?
@@ -58,7 +58,9 @@ actor MCPService: Service {
         let decision = MCPServiceLoop.decision(error: sessionError, hasReadClientInput: hasReadClientInput)
         switch decision {
         case .terminate:
-            if let sessionError {
+            if Task.isShuttingDownGracefully {
+                await log.info("Shutting down, closed the connection")
+            } else if let sessionError {
                 // A new connection wouldn't have this session's approval.
                 await log.critical(
                     "Connection error: \(sessionError). Exiting so that the MCP client can start a new session."

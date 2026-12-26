@@ -16,6 +16,7 @@ struct OutboundConfirmationRequest: Equatable, Sendable {
     let action: String
     /// The client's name, if known, from ``ToolCallContext/clientName``:
     /// the signing identifier of a client that iMCP verified,
+    /// the name in the record of its credential,
     /// or else the name that the MCP client gave when it connected.
     let clientName: String?
     /// Labeled lines such as "To" and "Service", in the order shown.

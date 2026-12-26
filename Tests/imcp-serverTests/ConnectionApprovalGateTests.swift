@@ -97,21 +97,22 @@ final class ConnectionApprovalGateTests: XCTestCase {
         let gate = ConnectionApprovalGate()
         let calls = Counter()
         let server = MCP.Server(name: "test", version: "1.0")
-        await server.withApprovedMethodHandler(CallTool.self, gate: gate) { _ in
+        let client = ToolCallClient(name: "test", isVerified: false)
+        await server.withToolCallHandler(gate: gate, connectionID: UUID(), client: client) { _ in
             await calls.increment()
             return CallTool.Result(content: [])
         }
         try await server.start(transport: serverTransport)
-        let client = try await RawClient(transport: clientTransport)
+        let rawClient = try await RawClient(transport: clientTransport)
 
-        try await client.send(id: "call", method: CallTool.name, params: ["name": "probe"])
-        try await client.assertError(id: "call", code: MCPError.invalidRequest(nil).code)
+        try await rawClient.send(id: "call", method: CallTool.name, params: ["name": "probe"])
+        try await rawClient.assertError(id: "call", code: MCPError.invalidRequest(nil).code)
         let callsBeforeApproval = await calls.value
         XCTAssertEqual(callsBeforeApproval, 0)
 
         try await gate.approve { true }
-        try await client.send(id: "call-approved", method: CallTool.name, params: ["name": "probe"])
-        try await client.assertResult(id: "call-approved")
+        try await rawClient.send(id: "call-approved", method: CallTool.name, params: ["name": "probe"])
+        try await rawClient.assertResult(id: "call-approved")
 
         let count = await calls.value
         XCTAssertEqual(count, 1)
@@ -120,8 +121,9 @@ final class ConnectionApprovalGateTests: XCTestCase {
     }
 
     /// The tool call handler names the client that the approval admitted:
-    /// the signing identifier for a verified signature, whatever name the client reports,
-    /// and otherwise the reported name, marked as not verified.
+    /// the signing identifier for a verified signature or the stored name for a credential,
+    /// whatever name the client reports, and otherwise the reported name.
+    /// Only a signing identifier is marked as verified.
     /// The log gets the client's name, not its title.
     func testToolCallsGetTheClientThatTheApprovalAdmitted() async throws {
         let cases: [(ClientAdmission, expected: String)] = [
@@ -131,6 +133,7 @@ final class ConnectionApprovalGateTests: XCTestCase {
                 ),
                 "com.anthropic.claude-code|true"
             ),
+            (ClientAdmission(verifiedSignature: nil, credentialName: "Claude Desktop"), "Claude Desktop|false"),
             (ClientAdmission(verifiedSignature: nil), "Claude Code|false"),
         ]
         for (admission, expected) in cases {
@@ -144,13 +147,11 @@ final class ConnectionApprovalGateTests: XCTestCase {
                 admit: { clientInfo in admission.toolCallClient(for: clientInfo) },
                 registerHandlers: { client in
                     XCTAssertEqual(client.privateLogName, "claude-code")
-                    await server.withApprovedMethodHandler(CallTool.self, gate: gate) { _ in
-                        await ToolCallContext.withCall(connectionID: connectionID, client: client) {
-                            let name = ToolCallContext.clientName ?? "nil"
-                            let text = "\(name)|\(ToolCallContext.clientNameIsVerified)"
-                            XCTAssertEqual(ToolCallContext.connectionID, connectionID)
-                            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)])
-                        }
+                    await server.withToolCallHandler(gate: gate, connectionID: connectionID, client: client) { _ in
+                        let name = ToolCallContext.clientName ?? "nil"
+                        let text = "\(name)|\(ToolCallContext.clientNameIsVerified)"
+                        XCTAssertEqual(ToolCallContext.connectionID, connectionID)
+                        return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)])
                     }
                 }
             )

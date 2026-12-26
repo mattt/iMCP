@@ -728,6 +728,25 @@ final class PhotosTests: XCTestCase {
         )
     }
 
+    /// A client chooses its name, so the picker cleans it as the approval dialog does.
+    func testPickerCleansTheClientName() {
+        XCTAssertEqual(
+            PhotosService.pickerTitle(
+                for: PhotosService.PickRequest(mediaType: .photo),
+                clientName: " Claude\n\u{202E}Desktop\u{0007} "
+            ),
+            "Claude Desktop asks for a photo"
+        )
+        XCTAssertEqual(PhotosService.pickerAsker(clientName: "Claude\nDesktop"), "Claude Desktop")
+        XCTAssertEqual(
+            PhotosService.pickerAsker(clientName: String(repeating: "a", count: 500)),
+            ClientName.sanitized(String(repeating: "a", count: 500))
+        )
+        for unnamed in [nil, "", " \n", "\u{200B}\u{202E}"] {
+            XCTAssertEqual(PhotosService.pickerAsker(clientName: unnamed), "A client")
+        }
+    }
+
     func testCancelledPickIsAnEmptyList() {
         let list = PhotosService.pickedList(.cancelled) { _ in
             XCTFail("A cancelled pick looks up no items")

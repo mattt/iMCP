@@ -248,6 +248,33 @@ final class HomeHelperPairingTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    /// Another process, such as a second test run, can take a helper's port after the helper frees it.
+    /// `NetworkTransport` waits without a limit for such a peer, so the tests' own connections must not.
+    func testConnectingToAnotherListenerFailsInsteadOfWaiting() async throws {
+        let parameters = try HomeHelperPairing.pairingParameters(code: HomeHelperPairing.generateCode())
+        // Another helper refuses the code, and a listener without TLS never answers the handshake.
+        let otherHelper = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(try HomeHelperPairing.generateCode())
+        )
+        let silent = try LoopbackListener()
+        defer { silent.cancel() }
+        for port in [try await otherHelper.start(), try await silent.port()] {
+            let failed = expectation(description: "The connection failed")
+            let attempt = Task {
+                do {
+                    let client = try await connectClient(port: port, parameters: parameters, limit: .seconds(1))
+                    await client.disconnect()
+                } catch {
+                    failed.fulfill()
+                }
+            }
+            await fulfillment(of: [failed], timeout: 10)
+            attempt.cancel()
+        }
+        withExtendedLifetime(otherHelper) {}
+    }
+
     func testReplacesTheCodeAfterFiveFailedHandshakes() async throws {
         let code = try HomeHelperPairing.generateCode()
         let events = EventRecorder()
@@ -685,25 +712,13 @@ final class HomeHelperPairingTests: XCTestCase {
         )
         XCTAssertLessThan(clock.now - start, .seconds(2))
 
-        // A peer that accepts TCP connections but never answers the TLS handshake.
-        let tcp = NWParameters.tcp
-        tcp.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        let listener = try NWListener(using: tcp)
-        let stalled = OSAllocatedUnfairLock(initialState: [NWConnection]())
-        listener.newConnectionHandler = { connection in
-            stalled.withLock { $0.append(connection) }
-            connection.start(queue: .main)
-        }
-        listener.start(queue: .main)
-        defer {
-            listener.cancel()
-            stalled.withLock { $0.forEach { $0.cancel() } }
-        }
-        while listener.state != .ready { try await Task.sleep(for: .milliseconds(20)) }
+        let listener = try LoopbackListener()
+        defer { listener.cancel() }
+        let port = try await listener.port()
         start = clock.now
         do {
             try await HomeService().connect(
-                to: .hostPort(host: .ipv4(.loopback), port: try XCTUnwrap(listener.port)),
+                to: .hostPort(host: .ipv4(.loopback), port: port),
                 parameters: HomeHelperPairing.parameters(key: HomeHelperPairing.generateKey()),
                 deadline: .now + .seconds(1)
             )
@@ -821,9 +836,25 @@ final class HomeHelperPairingTests: XCTestCase {
         XCTAssertEqual(failure([(true, .unavailable), (true, .rejected)], deadlinePassed: true), rejected)
     }
 
-    private func connectClient(port: NWEndpoint.Port, parameters: NWParameters) async throws -> MCP.Client {
+    /// Connects and initializes a client,
+    /// or throws if the connection starts to wait, as after a failed handshake, or isn't initialized within `limit`.
+    private func connectClient(
+        port: NWEndpoint.Port,
+        parameters: NWParameters,
+        limit: Duration = .seconds(10)
+    ) async throws -> MCP.Client {
         let connection = NWConnection(host: .ipv4(.loopback), port: port, using: parameters)
         let client = MCP.Client(name: "iMCP", version: "1")
+        let watch = Task {
+            let deadline = ContinuousClock.now + limit
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                if case .waiting = connection.state { break }
+            }
+            connection.cancel()
+            await client.disconnect()
+        }
+        defer { watch.cancel() }
         let result = try await client.connect(
             transport: NetworkTransport(
                 connection: connection,
@@ -905,6 +936,37 @@ final class HomeHelperPairingTests: XCTestCase {
                 return received.isEmpty ? nil : String(decoding: received, as: UTF8.self)
             }
         }
+    }
+}
+
+/// Accepts TCP connections on a loopback port, but never answers a TLS handshake.
+private final class LoopbackListener: Sendable {
+    private let listener: NWListener
+    private let connections = OSAllocatedUnfairLock(initialState: [NWConnection]())
+
+    init() throws {
+        let tcp = NWParameters.tcp
+        tcp.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: tcp)
+        listener.newConnectionHandler = { [connections] connection in
+            connections.withLock { $0.append(connection) }
+            connection.start(queue: .main)
+        }
+        listener.start(queue: .main)
+    }
+
+    /// Waits up to five seconds for the listener to start, and returns its port.
+    func port() async throws -> NWEndpoint.Port {
+        for _ in 0 ..< 250 {
+            if listener.state == .ready, let port = listener.port { return port }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw HomeError("The listener didn't start: \(listener.state)")
+    }
+
+    func cancel() {
+        listener.cancel()
+        connections.withLock { $0.forEach { $0.cancel() } }
     }
 }
 

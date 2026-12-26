@@ -210,14 +210,14 @@ public enum ToolCallContext {
     /// For a connection that iMCP admitted by a verified code signature,
     /// this is the signing identifier, such as `com.anthropic.claude-code`,
     /// which the approval dialog showed.
+    /// For a client with a credential that iMCP issued, this is the name in the credential's record.
     /// Otherwise the client reports this name itself, and any process can send any name.
     /// Show it, but do not use it to decide what the call can do.
     @TaskLocal public static var clientName: String?
 
     /// Whether iMCP verified ``clientName``:
     /// `true` when it's the signing identifier of a client that a verified code signature admitted,
-    /// and `false` when the client reported it, or when there's no name.
-    /// A window that shows the name can say whether the client chose it.
+    /// and `false` when it comes from a credential's record or from the client, or when there's no name.
     @TaskLocal public static var clientNameIsVerified = false
 }
 

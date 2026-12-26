@@ -209,7 +209,10 @@
 
         /// The names of the services that are on, as the approval dialog lists them.
         var enabledServiceNames: [String] {
-            computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name)
+            ClientCredentialStore.Request.serviceNames(
+                turnedOn: computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name),
+                includingUtilities: binding("utilities").wrappedValue
+            )
         }
 
         var computedServiceConfigs: [ServiceConfig] {
