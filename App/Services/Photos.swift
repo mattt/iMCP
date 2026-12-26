@@ -1361,19 +1361,26 @@ final class PhotosService: Service {
     }
 
     static func contactSheetRequest(from arguments: [String: Value]) throws -> ContactSheetRequest {
+        ContactSheetRequest(
+            ids: try photoIDs(from: arguments, maxCount: maxContactSheetCount),
+            output: try output(from: arguments)
+        )
+    }
+
+    /// The `ids` argument of a tool that takes several photos.
+    private static func photoIDs(from arguments: [String: Value], maxCount: Int) throws -> [String] {
         guard let values = try argument("ids", in: arguments, as: \.arrayValue) else {
             throw PhotosError.invalidArgument("ids must be an array of @id values from photos_fetch")
         }
-        guard (1 ... maxContactSheetCount).contains(values.count) else {
-            throw PhotosError.invalidArgument("ids must have 1 to \(maxContactSheetCount) values")
+        guard (1 ... maxCount).contains(values.count) else {
+            throw PhotosError.invalidArgument("ids must have 1 to \(maxCount) values")
         }
-        let ids = try values.enumerated().map { index, value in
+        return try values.enumerated().map { index, value in
             guard let id = value.stringValue, !id.isEmpty else {
                 throw PhotosError.invalidArgument("ids[\(index)] must be the @id of a photo from photos_fetch")
             }
             return id
         }
-        return ContactSheetRequest(ids: ids, output: try output(from: arguments))
     }
 
     private static func output(from arguments: [String: Value]) throws -> ImageOutput {
