@@ -224,6 +224,21 @@ struct FilesCommand: ServiceCommand {
                         }
                         content.data += more.data
                     }
+                    if value["nextOffset"]?.scalarText == nil, value["truncated"] == .bool(true) {
+                        // The tool returns UTF-16 text only from the start, so one larger part is all there is to ask for.
+                        var larger = call
+                        larger.arguments["maxBytes"] = 1_048_576
+                        part = try session.call(larger)
+                        try part.throwIfError()
+                        value = try JSONText(parsing: part.text)
+                        guard value["truncated"] != .bool(true), let whole = Self.content(of: value) else {
+                            throw CommandFailure(
+                                code: .failure,
+                                message: "iMCP can't read this text whole. Use -o or --format base64 to copy the file."
+                            )
+                        }
+                        content = whole
+                    }
                 }
                 if content.isText, showsText {
                     let text = TextStyle.printable(String(decoding: content.data, as: UTF8.self))
@@ -235,8 +250,7 @@ struct FilesCommand: ServiceCommand {
                 if let next = value["nextOffset"]?.scalarText {
                     environment.printMessage("There is more of this file. Use --offset \(next) to read it.")
                 } else if value["truncated"] == .bool(true) {
-                    let note = value["note"]?.scalarText ?? "iMCP returned only a part of this file."
-                    throw CommandFailure(code: .failure, message: note)
+                    environment.printMessage(value["note"]?.scalarText ?? "There is more of this file.")
                 }
             }
         }

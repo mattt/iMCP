@@ -359,10 +359,6 @@ final class FilesCommandTests: XCTestCase {
             case "D/changed":
                 let start = call.arguments?["offset"]?.intValue ?? 0
                 return Self.text(#"{"format":"text","content":"a","size":\#(start + 5),"nextOffset":\#(start + 1)}"#)
-            case "D/utf16":
-                return Self.text(
-                    #"{"format":"text","content":"a","truncated":true,"nextOffset":null,"note":"Only a part."}"#
-                )
             default:
                 return Self.text(
                     "It doesn't exist (\(call.arguments?["format"]?.stringValue ?? "auto"))",
@@ -373,11 +369,31 @@ final class FilesCommandTests: XCTestCase {
         let changed = await runner.run("files", "read", "D/changed")
         XCTAssertEqual(changed.exitCode, 1)
         XCTAssertEqual(changed.text, "")
-        let utf16 = await runner.run("files", "read", "D/utf16")
-        XCTAssertEqual(utf16.exitCode, 1)
-        XCTAssertEqual(utf16.errors, "imcp: Only a part.\n")
         let missing = await runner.run("files", "read", "D/missing")
         XCTAssertEqual(missing.errors, "imcp: It doesn't exist (auto)\n", "The first error is the one to show")
+    }
+
+    /// The tool returns UTF-16 text only from the start of a file, without the offset of the next part.
+    func testReadPrintsUTF16TextWholeOrNotAtAll() async throws {
+        let runner = try runner { call in
+            let isWhole = call.arguments?["path"] == "D/small" && call.arguments?["maxBytes"] == 1_048_576
+            return Self.text(
+                isWhole
+                    ? #"{"format":"text","content":"whole","truncated":false,"nextOffset":null}"#
+                    : #"{"format":"text","content":"part","truncated":true,"nextOffset":null,"note":"Only a part."}"#
+            )
+        }
+        let large = await runner.run("files", "read", "D/large")
+        XCTAssertEqual(large.exitCode, 1)
+        XCTAssertEqual(large.text, "")
+        XCTAssertTrue(large.errors.contains("--format base64"), large.errors)
+        let small = await runner.run("files", "read", "D/small")
+        XCTAssertEqual(small.exitCode, 0, small.errors)
+        XCTAssertEqual(small.text, "whole")
+        let part = await runner.run("files", "read", "D/large", "--max-bytes", "4")
+        XCTAssertEqual(part.exitCode, 0, "The person asked for a part")
+        XCTAssertEqual(part.text, "part")
+        XCTAssertEqual(part.errors, "Only a part.\n")
     }
 
     func testTagsFailWhenAPathFails() async throws {
