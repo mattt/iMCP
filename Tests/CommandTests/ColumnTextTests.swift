@@ -39,7 +39,7 @@ final class ColumnTextTests: XCTestCase {
     /// Checks that the names in each command's ``ToolUse`` are flags or arguments that its help shows.
     func testToolUsesNameFlagsAndArguments() {
         let services = [
-            "mail", "messages", "music",
+            "mail", "maps", "messages", "music",
         ]
         for service in services {
             let entries = CommandTable.entries().filter { $0.path.first == service }
