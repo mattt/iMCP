@@ -63,7 +63,8 @@ final class LocalSocketTests: XCTestCase {
     func testReleaseRequirementsPinTeamAndIdentifier() {
         XCTAssertEqual(
             CodeRequirement.releaseClient,
-            #"anchor apple generic and identifier "imcp-server" and certificate leaf[subject.OU] = "TTY35UM57S""#
+            #"anchor apple generic and (identifier "imcp" or identifier "imcp-server")"#
+                + #" and certificate leaf[subject.OU] = "TTY35UM57S""#
         )
         XCTAssertEqual(
             CodeRequirement.releaseServer,
@@ -74,7 +75,7 @@ final class LocalSocketTests: XCTestCase {
     func testDebugRequirementsExtendReleaseRequirements() {
         XCTAssertEqual(
             CodeRequirement.debugClient,
-            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp-server""#
+            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp" or identifier "imcp-server""#
         )
         XCTAssertEqual(
             CodeRequirement.debugServer,
@@ -373,6 +374,22 @@ final class LocalSocketTests: XCTestCase {
             try LocalSocket.readLine(from: reader, maximumLength: 8, timeout: .milliseconds(50))
         ) {
             XCTAssertEqual(($0 as? LocalSocket.Error)?.code, EAGAIN)
+        }
+    }
+
+    func testReadLineReturnsALineFromAPeerThatClosed() throws {
+        var descriptors: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors), 0)
+        defer { close(descriptors[0]) }
+        XCTAssertEqual(write(descriptors[1], "reply\npart", 10), 10)
+        close(descriptors[1])
+
+        XCTAssertEqual(
+            try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2)),
+            Data("reply".utf8)
+        )
+        XCTAssertThrowsError(try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2))) {
+            XCTAssertEqual(($0 as? LocalSocket.Error)?.code, ECONNRESET)
         }
     }
 

@@ -51,15 +51,18 @@ struct ConnectionApprovalView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle(request.alwaysAllowLabel, isOn: $alwaysAllow)
-                    .toggleStyle(.checkbox)
-                if let note = request.alwaysAllowNote {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 20)
+            // A login always trusts the command-line client, so it has no checkbox.
+            if !request.isLogin {
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle(request.alwaysAllowLabel, isOn: $alwaysAllow)
+                        .toggleStyle(.checkbox)
+                    if let note = request.alwaysAllowNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
                 }
             }
 
