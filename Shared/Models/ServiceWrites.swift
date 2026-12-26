@@ -136,8 +136,10 @@ struct ToolSwitchState: Equatable {
 }
 
 /// A write tool was called while its service's "Allow tools that make changes" setting is off.
-struct WritesDisabledError: ClientReadableError, CustomStringConvertible, Equatable {
+struct WritesDisabledError: ToolRefusalError, CustomStringConvertible, Equatable {
     let tool: String
+
+    var refusal: ToolRefusal? { .writesDisabled }
 
     var description: String {
         "\(tool) changes things, and \"Allow tools that make changes\" is off for its service in iMCP's settings. Nothing was changed. Ask the person to turn it on in the service's settings if they want this."

@@ -277,7 +277,10 @@ final class ToolSession {
         parameters: Parameters
     ) throws -> Result {
         lastID += 1
-        var data = try JSONEncoder().encode(Request(id: lastID, method: method, params: parameters))
+        let encoder = JSONEncoder()
+        // Base64 can be full of slashes, and the app limits the length of a message.
+        encoder.outputFormatting = .withoutEscapingSlashes
+        var data = try encoder.encode(Request(id: lastID, method: method, params: parameters))
         data.append(UInt8(ascii: "\n"))
         try send(data)
         while true {
