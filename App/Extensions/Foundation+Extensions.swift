@@ -62,6 +62,9 @@ extension ISO8601DateFormatter {
         if isDateOnlyISO8601String(dateString) {
             return startOfDay(from: dateString, in: timeZone)
         }
+        if let match = dateString.wholeMatch(of: dateAndTime) {
+            return date(from: match, in: timeZone)
+        }
 
         let formatter = ISO8601DateFormatter()
 
@@ -101,7 +104,7 @@ extension ISO8601DateFormatter {
                 options: .regularExpression
             ) != nil
         guard !hasTimeZoneInfo else {
-            return dateWithoutSeconds(from: dateString, in: timeZone)
+            return nil
         }
 
         // Fall back to local-time parsing for timezone-less inputs.
@@ -124,7 +127,7 @@ extension ISO8601DateFormatter {
             }
         }
 
-        return dateWithoutSeconds(from: dateString, in: timeZone)
+        return nil
     }
 
     /// Parses `yyyy-MM-dd` as the first moment of the day, or returns `nil` for a day that doesn't exist.
@@ -144,17 +147,22 @@ extension ISO8601DateFormatter {
         return calendar.startOfDay(for: date)
     }
 
-    /// Parses `yyyy-MM-dd'T'HH:mm` or `yyyy-MM-dd HH:mm`,
-    /// in local time or with `Z` or a numeric offset.
+    /// The whole match, then the day, time, second, fraction, `Z`, and the offset's sign, hours, and minutes.
+    private typealias DateAndTimeOutput = (
+        Substring, Substring, Substring, Substring?, Substring?, Substring?, Substring?, Substring?, Substring?
+    )
+
+    /// A date and a time to the minute or second, in local time or with `Z` or a numeric offset.
+    private static let dateAndTime =
+        #/([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(?::([0-9]{2})(\.[0-9]+)?)?(?:\x20?(?:([Zz])|([+-])([0-9]{2})(?::?([0-9]{2}))?))?/#
+
+    /// Returns the date that a match of ``dateAndTime`` gives, or `nil` if there's no such day, time, or offset.
     ///
-    /// `ISO8601DateFormatter` can't parse these strings with a `:00` added,
+    /// `ISO8601DateFormatter` can't parse these strings,
     /// because with a time zone it reads February 30 as March 2,
     /// and an offset that's out of range as local time.
-    private static func dateWithoutSeconds(from dateString: String, in timeZone: TimeZone) -> Date? {
-        let pattern =
-            #/([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2})(?:\x20?(?:([Zz])|([+-])([0-9]{2})(?::?([0-9]{2}))?))?/#
-        guard let match = dateString.wholeMatch(of: pattern) else { return nil }
-        let (_, day, time, utc, sign, hours, minutes) = match.output
+    private static func date(from match: Regex<DateAndTimeOutput>.Match, in timeZone: TimeZone) -> Date? {
+        let (_, day, time, second, fraction, utc, sign, hours, minutes) = match.output
 
         var offset: TimeInterval = 0
         if let sign, let hours = hours.flatMap({ Int($0) }) {
@@ -166,8 +174,10 @@ extension ISO8601DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = utc == nil && sign == nil ? timeZone : .gmt
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.date(from: "\(day) \(time)")?.addingTimeInterval(-offset)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let secondFraction = fraction.flatMap { TimeInterval("0\($0)") } ?? 0
+        return formatter.date(from: "\(day) \(time):\(second ?? "00")")?
+            .addingTimeInterval(secondFraction - offset)
     }
 
     /// Attempts to parse a date string using common ISO 8601 variants,
