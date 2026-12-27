@@ -574,6 +574,9 @@ struct FilesCommand: ServiceCommand {
                   echo "Buy milk" | imcp files append Documents/list.txt
 
                 This changes a file, without asking first.
+                iMCP adds the text in the file's own encoding: UTF-8, UTF-16, or Windows text.
+                If that encoding isn't clear, or doesn't have a character of the text,
+                the command fails and the file stays as it is.
 
                 Tool: files_append
                 """
