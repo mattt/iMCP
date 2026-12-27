@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import Security
 
 /// The exit codes of `imcp`, apart from 0 for success and 64 for a usage error.
 enum CommandExitCode: Int32 {
@@ -45,14 +46,37 @@ struct CommandFailure: Error, Equatable {
         CommandFailure(code: .unavailable, message: "\(error).")
     }
 
+    /// The check of the app's signature needs the files that the app was opened from.
+    static let replacedApp = CommandFailure(
+        code: .unavailable,
+        message: "iMCP was updated or moved while it was open. Quit iMCP and open it again."
+    )
+
     /// Returns the failure for an error from ``LocalSocket/connect(toFirstOf:requiring:acceptTimeout:)``.
     ///
     /// The app closes a connection at once while its server is off,
     /// which can happen while `imcp` checks that the app holds the socket.
     /// That error is a `LocalSocket.Error`, so it reads as "not running" and not as a failed check.
     init(connecting error: any Error) {
-        self = error is CodeRequirement.UntrustedPeer ? .untrustedApp(error) : .notRunning
+        guard let peer = error as? CodeRequirement.UntrustedPeer else {
+            self = .notRunning
+            return
+        }
+        switch peer.underlying as? CodeRequirement.Error {
+        case .rejected(let status) where Self.changedOnDisk.contains(status),
+            .noSuchCode(let status) where Self.changedOnDisk.contains(status):
+            self = .replacedApp
+        default:
+            self = .untrustedApp(peer)
+        }
     }
+
+    /// The statuses of a signature check for a process whose files on disk changed or are gone.
+    private static let changedOnDisk: Set<OSStatus> = [
+        errSecCSStaticCodeChanged,
+        // Security reports a POSIX error as an offset from `errSecErrnoBase`, which is 100000.
+        100_000 + ENOENT,
+    ]
 
     init(code: CommandExitCode, message: String) {
         self.code = code

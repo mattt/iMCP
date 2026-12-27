@@ -343,21 +343,21 @@ final class FilesCommandTests: XCTestCase {
         XCTAssertTrue(refused.output.isEmpty)
     }
 
-    /// Some PDFs have no zero byte near the start, so the tool returns them as Windows text.
+    /// The tool can take a binary file without a zero byte near its start for Windows text.
     func testReadCopiesAFileThatTheToolTakesForText() async throws {
-        let pdf = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+        let bytes = Data("%!PS-2.0\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
         let runner = try runner { call in
             call.arguments?["format"] == "base64"
-                ? Self.read(pdf, isText: false, call)
+                ? Self.read(bytes, isText: false, call)
                 : Self.text(
-                    #"{"format":"text","encoding":"windows1252","content":"%PDF-1.4\n%âãÏÓ\n","nextOffset":null}"#
+                    #"{"format":"text","encoding":"windows1252","content":"%!PS-2.0\n%âãÏÓ\n","nextOffset":null}"#
                 )
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).pdf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).ps")
         defer { try? FileManager.default.removeItem(at: url) }
-        let copy = await runner.run("files", "read", "D/a.pdf", "-o", url.path)
+        let copy = await runner.run("files", "read", "D/a.ps", "-o", url.path)
         XCTAssertEqual(copy.exitCode, 0, copy.errors)
-        XCTAssertEqual(try Data(contentsOf: url), pdf)
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
     }
 
     func testReadFailsWhenItCannotGetTheWholeFile() async throws {

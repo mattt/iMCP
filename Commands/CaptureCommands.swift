@@ -88,7 +88,7 @@ struct CaptureCommand: ServiceCommand {
         var delay: Double?
 
         @OptionGroup var file: FileOptions
-        @OptionGroup var output: OutputOptions
+        @OptionGroup(visibility: .hidden) var output: OutputOptions
 
         func validate() throws {
             try refuseJSON()
@@ -139,9 +139,9 @@ struct CaptureCommand: ServiceCommand {
         var quality: Quality?
 
         @OptionGroup var file: FileOptions
-        @OptionGroup var output: OutputOptions
+        @OptionGroup(visibility: .hidden) var output: OutputOptions
 
-        /// The tool doesn't check the duration, so a wrong one would record for that long.
+        /// The tool checks the duration too. This check reports a wrong one before the command connects.
         func validate() throws {
             try refuseJSON()
             guard (1 ... 300).contains(duration ?? 10) else {
@@ -209,7 +209,7 @@ struct CaptureCommand: ServiceCommand {
         var includesCursor: Bool?
 
         @OptionGroup var file: FileOptions
-        @OptionGroup var output: OutputOptions
+        @OptionGroup(visibility: .hidden) var output: OutputOptions
 
         /// The tool ignores an identifier that doesn't fit the content type,
         /// so a window's identifier alone would capture the whole display.

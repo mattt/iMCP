@@ -45,7 +45,9 @@ final class ToolSession {
     private var searched = 0
     private var lastID = 0
 
-    /// Connects to the app and initializes a session that never opens a dialog.
+    /// Connects to the app and initializes a session, and asks the app not to open a dialog.
+    ///
+    /// iMCP 1.10.0 and earlier don't know that request and can show a dialog.
     ///
     /// - Throws: ``CommandFailure`` with the code for an app that isn't running,
     ///   fails the signature check, or doesn't approve the credential.

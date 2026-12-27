@@ -16,14 +16,15 @@ extension NotedToolCommand {
     static func notes(for result: JSONText) -> [String] { [] }
     static func failure(in result: JSONText) -> CommandFailure? { nil }
 
-    /// Does what ``ToolCommand`` does, with three differences:
-    /// notes follow the text, a result can be a failure in part,
-    /// and a file that `call()` can't read is reported like any other failure.
+    /// Does what ``ToolCommand`` does, with two differences:
+    /// notes follow the text, and a result can be a failure in part.
     func run() throws {
         try reportingFailures { environment in
             let call = try self.call()
+            try call.validate()
             let result = try ToolSession(environment: environment).call(call)
             try result.throwIfError()
+            try result.requireNoReference()
             try environment.printResult(result, asJSON: output.json, text: Self.text)
             guard let value = try? JSONText(parsing: result.text) else { return }
             if !output.json {

@@ -52,7 +52,7 @@ final class CaptureCommandTests: XCTestCase {
                 arguments: ["format": "caf", "duration": .double(30), "quality": "high"]
             )
         )
-        // The tool records for as long as it is told to.
+        // The tool takes 1 to 300 seconds.
         for duration in ["0", "300.5", "3000", "nan"] {
             XCTAssertThrowsError(try Root.parseAsRoot(["capture", "audio", "--duration", duration]), duration)
         }

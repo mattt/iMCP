@@ -698,8 +698,9 @@ final class ClientCredentialStore {
         var verification: ClientVerification = .unidentified
         /// The code that the dialog shows for a login of the command-line client, or `nil` for any other request.
         ///
-        /// iMCP makes the code. No other request shows one,
-        /// and the text that a program can choose, such as its name, appears only in quotation marks in a note.
+        /// iMCP makes the code, and no other request shows one.
+        /// The name that an unverified program reports appears only in quotation marks in a note.
+        /// The title can show text that a developer chose: the signing identifier of a verified client.
         var loginCode: LoginCode?
 
         /// Whether the request is a login of the command-line client,

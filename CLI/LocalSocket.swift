@@ -616,6 +616,7 @@ struct LocalSocketHello: Codable, Equatable {
     ///
     /// With `false`, the app approves only a trusted credential and otherwise denies the connection at once,
     /// so that a command in a script never opens a dialog.
+    /// iMCP 1.10.0 and earlier ignore this field and can show a dialog.
     var prompt: Bool?
 
     /// Whether the connection asks the app to remove the record for ``credential``,
@@ -753,7 +754,7 @@ struct LocalSocketReply: Codable, Equatable {
     static let denied = "denied"
     /// Nobody answered the login's dialog in time, or too many requests were waiting.
     static let expired = "expired"
-    /// Another login is open, or the person denied one moments ago.
+    /// Another login is open, or one was denied or expired moments ago.
     static let busy = "busy"
     /// iMCP is turned off.
     static let disabled = "disabled"
@@ -857,7 +858,7 @@ enum CodeRequirement {
     ///   `IMCP_SIGNING_IDENTIFIER` in `CLI/Signing.xcconfig` sets it, and says when it can change.
     /// - `imcp` is the product name, which a later release can sign with.
     ///   This app accepts it so that the tool of that release can connect
-    ///   while this app is still running after an update.
+    ///   while this app is still running after an update, if this app's bundle still exists on disk.
     ///   The linker also gives it to a Debug build made with `CODE_SIGNING_ALLOWED=NO`.
     static let clientSigningIdentifiers = ["imcp-server", "imcp"]
 

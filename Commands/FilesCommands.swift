@@ -178,7 +178,8 @@ struct FilesCommand: ServiceCommand {
             }
         }
 
-        /// The tool takes some binary files, such as some PDFs, for text in an old encoding.
+        /// The tool can take a binary file without a zero byte near its start for text in an old encoding.
+        /// It recognizes a PDF, but not every other type.
         /// A copy of the text that it decodes would be damaged, so a copy asks for the bytes.
         func call() -> ToolCall {
             let isCopy = file.path != nil && file.path != "-"

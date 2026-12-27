@@ -72,7 +72,7 @@ final class LocalSocketTests: XCTestCase {
         )
     }
 
-    /// iMCP 1.9.1 and earlier accept only `imcp-server`. The file says when this can change.
+    /// iMCP 1.10.0 and earlier accept only `imcp-server`. The file says when this can change.
     func testTheToolIsSignedWithAnIdentifierThatEarlierAppsAccept() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../CLI/Signing.xcconfig")

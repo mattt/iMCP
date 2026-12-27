@@ -19,7 +19,7 @@ enum CommandLineClient {
         case expired
         /// iMCP couldn't store the record.
         case failed
-        /// Another login is open, or the person denied one moments ago.
+        /// Another login is open, or one was denied or expired moments ago.
         case busy
         /// iMCP is turned off.
         case disabled

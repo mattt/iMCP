@@ -61,12 +61,15 @@ struct AuthCommand: ParsableCommand {
                 case LocalSocketReply.denied:
                     throw CommandFailure(code: .cancelled, message: "The login wasn't allowed.")
                 case LocalSocketReply.expired:
-                    throw CommandFailure(code: .failure, message: "Nobody answered the dialog in time. Try again.")
+                    throw CommandFailure(
+                        code: .failure,
+                        message: "Nobody answered the dialog in time. Wait 30 seconds and try again."
+                    )
                 case LocalSocketReply.busy:
                     throw CommandFailure(
                         code: .failure,
                         message: """
-                            iMCP doesn't take another login now, because one is open or was denied moments ago. \
+                            iMCP doesn't take another login now, because one is open, or was denied or expired moments ago. \
                             If a window asks about a login that you didn't start, don't allow it. \
                             Wait 30 seconds and try again.
                             """

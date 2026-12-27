@@ -130,10 +130,16 @@ extension ToolCommand {
 extension ToolCall {
     /// Throws a usage error for a number that JSON can't hold, which a flag accepts as `nan` or `inf`.
     func validate() throws {
-        for (property, value) in arguments {
-            if let number = value.doubleValue, !number.isFinite {
-                throw ValidationError("The value for \(property) isn't a finite number.")
+        func isFinite(_ value: Value) -> Bool {
+            switch value {
+            case .double(let number): number.isFinite
+            case .array(let elements): elements.allSatisfy(isFinite)
+            case .object(let members): members.values.allSatisfy(isFinite)
+            default: true
             }
+        }
+        for (property, value) in arguments where !isFinite(value) {
+            throw ValidationError("The value for \(property) isn't a finite number.")
         }
     }
 }

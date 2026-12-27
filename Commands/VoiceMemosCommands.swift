@@ -159,7 +159,7 @@ struct VoiceMemosCommand: ServiceCommand {
         var maxBytes: Int?
 
         @OptionGroup var file: FileOptions
-        @OptionGroup var output: OutputOptions
+        @OptionGroup(visibility: .hidden) var output: OutputOptions
 
         func validate() throws {
             try refuseJSON()

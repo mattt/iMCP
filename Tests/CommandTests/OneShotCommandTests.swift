@@ -78,6 +78,26 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertTrue(failure.message.contains("isn't a signed copy of iMCP"))
     }
 
+    /// An update that replaces or moves the open app leaves its process without the files that the check reads.
+    func testAppThatChangedOnDiskSinceItOpenedHasItsOwnMessage() {
+        let changed: OSStatus = -67034
+        let missingFile: OSStatus = 100_002
+        for error in [
+            CodeRequirement.Error.rejected(changed), .rejected(missingFile), .noSuchCode(changed),
+            .noSuchCode(missingFile),
+        ] {
+            let peer = CodeRequirement.UntrustedPeer(path: "/tmp/s", underlying: error)
+            let failure = CommandFailure(connecting: peer)
+            XCTAssertEqual(failure.code, .unavailable, "\(error)")
+            XCTAssertTrue(failure.message.contains("Quit iMCP and open it again"), failure.message)
+        }
+        let invalid = CodeRequirement.UntrustedPeer(
+            path: "/tmp/s",
+            underlying: CodeRequirement.Error.invalidRequirement(missingFile)
+        )
+        XCTAssertNotEqual(CommandFailure(connecting: invalid), .replacedApp)
+    }
+
     func testAppThatClosesBeforeItAnswersIsUnavailable() async {
         var runner = CommandRunner()
         runner.connect = {
@@ -255,6 +275,7 @@ final class OneShotCommandTests: XCTestCase {
         app.loginOutcome = .expired
         let expired = await runner.run("auth", "login")
         XCTAssertEqual(expired.exitCode, 1)
+        XCTAssertTrue(expired.errors.contains("Wait 30 seconds"), expired.errors)
         XCTAssertEqual(runner.credentials.credential, "imcp_old")
     }
 
@@ -411,6 +432,67 @@ final class OneShotCommandTests: XCTestCase {
         }
     }
 
+    /// The runner has no app, so a command that connects before it checks the number exits with 3.
+    func testNumbersThatJSONCannotHoldAreUsageErrorsInEveryKindOfCommand() async throws {
+        let photo = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
+        try Data([0xFF, 0xD8, 0xFF]).write(to: photo)
+        defer { try? FileManager.default.removeItem(at: photo) }
+        let runner = CommandRunner(credential: "imcp_x")
+        let outcomes = [
+            await runner.run("maps", "explore", "cafe", "--latitude", "nan", "--longitude", "0"),
+            // These two are noted commands.
+            await runner.run("files", "search", "--name", "x", "--time-budget-seconds", "nan"),
+            await runner.run("photos", "list", "--latitude", "nan", "--longitude", "0", "--radius", "5"),
+            // The tool takes the place as an object.
+            await runner.run("photos", "save", "--input", photo.path, "--latitude", "nan", "--longitude", "0"),
+        ]
+        for outcome in outcomes {
+            XCTAssertEqual(outcome.exitCode, 64, outcome.errors)
+            XCTAssertTrue(outcome.errors.contains("isn't a finite number"), outcome.errors)
+        }
+    }
+
+    func testNestedNumbersAreChecked() {
+        let numbers: [Value] = [
+            .double(.nan), .array([1, .double(.infinity)]), .object(["a": .array([.double(.nan)])]),
+        ]
+        for number in numbers {
+            XCTAssertThrowsError(try ToolCall(tool: "t", arguments: ["x": number]).validate()) {
+                XCTAssertTrue("\($0)".contains("x"), "\($0)")
+            }
+        }
+        let call = ToolCall(tool: "t", arguments: ["x": .object(["a": [1, 2.5, "nan", true, nil]])])
+        XCTAssertNoThrow(try call.validate())
+    }
+
+    func testCommandsWithoutJSONDoNotListItInTheirHelp() async {
+        let commands: [(type: ParsableCommand.Type, arguments: [String])] = [
+            (CaptureCommand.Photo.self, ["capture", "photo"]),
+            (CaptureCommand.Audio.self, ["capture", "audio"]),
+            (CaptureCommand.Screenshot.self, ["capture", "screenshot"]),
+            (VoiceMemosCommand.Audio.self, ["voice-memos", "audio", "x"]),
+            (VoicemailCommand.Audio.self, ["voicemail", "audio", "x"]),
+            (
+                MapsCommand.Image.self,
+                [
+                    "maps", "image", "--latitude", "0", "--longitude", "0", "--latitude-delta", "1",
+                    "--longitude-delta", "1",
+                ]
+            ),
+            (PhotosCommand.Image.self, ["photos", "image", "x"]),
+            (PhotosCommand.ContactSheet.self, ["photos", "contact-sheet", "x"]),
+        ]
+        for command in commands {
+            let help = Root.helpMessage(for: command.type)
+            XCTAssertFalse(help.contains("--json"), help)
+            XCTAssertTrue(help.contains("--output"), help)
+            XCTAssertThrowsError(try Root.parseAsRoot(command.arguments + ["--json"])) {
+                XCTAssertTrue(Root.message(for: $0).contains("has no --json"), Root.message(for: $0))
+            }
+        }
+        XCTAssertTrue(Root.helpMessage(for: MessagesCommand.Attachment.self).contains("--json"))
+    }
+
     func testLargeFileInAnArgumentFitsTheMessageLimit() async throws {
         app = try StubApp { _ in Self.text("true") }
         // Base64 of these bytes is all slashes: 9.3 MB, or 18.7 MB if each one is escaped.
@@ -466,7 +548,11 @@ final class OneShotCommandTests: XCTestCase {
         let lost = await runner.run("api", "photo_image_fetch")
         XCTAssertEqual(lost.exitCode, 1)
         XCTAssertTrue(lost.errors.contains("Use -o"), lost.errors)
+        let noted = await runner.run("photos", "list")
+        XCTAssertEqual(noted.exitCode, 1)
+        XCTAssertTrue(noted.output.isEmpty, noted.text)
     }
+
     func testAPICallsAnyToolWithFieldsAndInput() async throws {
         app = try StubApp { _ in Self.text("[1]") }
         var runner = CommandRunner(app: app, credential: try app.trustedCredential())
