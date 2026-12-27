@@ -74,6 +74,50 @@ final class ISO8601DateTests: XCTestCase {
         }
     }
 
+    /// In some time zones, daylight saving time starts at midnight, so a day starts at 1:00.
+    func testADateIsTheFirstMomentOfItsDay() throws {
+        for (identifier, string, expected) in [
+            ("Africa/Cairo", "2026-04-24", "2026-04-23T22:00:00Z"),
+            ("Africa/Cairo", "2026-04-23", "2026-04-22T22:00:00Z"),
+            ("America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z"),
+            ("America/Havana", "2026-03-08", "2026-03-08T05:00:00Z"),
+            ("Asia/Beirut", "2026-03-29", "2026-03-28T22:00:00Z"),
+            ("America/Los_Angeles", "2026-03-08", "2026-03-08T08:00:00Z"),
+        ] {
+            let timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+            let date = ISO8601DateFormatter.lenientDate(fromISO8601String: string, timeZone: timeZone)
+            XCTAssertEqual(date?.formatted(.iso8601), expected, "\(string) in \(identifier)")
+        }
+        for string in ["2026-02-29", "2026-02-30", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00"] {
+            XCTAssertNil(parse(string), string)
+        }
+    }
+
+    /// `ISO8601DateFormatter` reads February 30 as March 2.
+    func testImpossibleDatesAndTimesWithSecondsFail() {
+        for dateAndTime in ["2026-02-30T09:00:00", "2026-04-31T09:00:00", "2026-12-08T25:00:00", "2026-12-08T10:60:00"]
+        {
+            for fraction in ["", ".000"] {
+                for zone in ["", "Z", "+00:00", "-0800", "+02"] {
+                    let string = dateAndTime + fraction + zone
+                    XCTAssertNil(parse(string), string)
+                    let spaced = string.replacingOccurrences(of: "T", with: " ")
+                    XCTAssertNil(parse(spaced), spaced)
+                }
+            }
+        }
+        for zone in ["+99:00", "+24:00", "+02:60"] {
+            XCTAssertNil(parse("2026-12-08T10:00:00\(zone)"), zone)
+        }
+    }
+
+    func testFractionsOfASecondAreKept() throws {
+        let date = try XCTUnwrap(ISO8601DateFormatter.lenientDate(fromISO8601String: "2026-07-08T10:00:30.250Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, 1_783_504_830.25, accuracy: 0.001)
+        let local = try XCTUnwrap(ISO8601DateFormatter.lenientDate(fromISO8601String: "2026-07-08T10:00:30.250"))
+        XCTAssertEqual(local.timeIntervalSince1970.truncatingRemainder(dividingBy: 1), 0.25, accuracy: 0.001)
+    }
+
     /// The date that a string gives, in UTC.
     private func parse(_ string: String) -> String? {
         ISO8601DateFormatter.lenientDate(fromISO8601String: string)?.formatted(.iso8601)
