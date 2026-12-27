@@ -1592,11 +1592,17 @@ final class PhotosService: Service {
         return request
     }
 
+    /// The client that asks, as the picker window and its notification name it:
+    /// `clientName` after the cleaning that the approval dialog does, because a client can choose its name.
+    static func pickerAsker(clientName: String?) -> String {
+        let client = ClientName.sanitized(clientName ?? "")
+        return client == ClientName.unnamed ? "A client" : client
+    }
+
     /// The picker window's title, which says who asks and for what,
     /// such as "Claude asks for a photo: dog on a beach".
     static func pickerTitle(for request: PickRequest, clientName: String?) -> String {
-        let client: String = clientName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let asker: String = client.isEmpty ? "A client" : client
+        let asker = pickerAsker(clientName: clientName)
         let things: String
         switch (request.limit, request.mediaType) {
         case (1, .photo): things = "a photo"
@@ -1769,11 +1775,7 @@ final class PhotosService: Service {
 
         private static func notify(title: String, clientName: String?) {
             let content = UNMutableNotificationContent()
-            if let clientName {
-                content.title = "\(clientName) asks for photos"
-            } else {
-                content.title = "A client asks for photos"
-            }
+            content.title = "\(pickerAsker(clientName: clientName)) asks for photos"
             content.body = "Choose in the iMCP window \"\(title)\"."
             let request = UNNotificationRequest(
                 identifier: "photos-pick-\(UUID().uuidString)",

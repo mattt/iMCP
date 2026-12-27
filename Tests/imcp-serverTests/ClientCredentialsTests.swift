@@ -281,6 +281,18 @@ final class ClientCredentialsTests: XCTestCase {
         XCTAssertEqual(ClientCredentialStore.Request.servicesNote(for: []), "No services are turned on.")
     }
 
+    /// Utilities has no switch in Settings, but its tool is available while its binding is on.
+    func testServicesNoteIncludesUtilities() {
+        typealias Request = ClientCredentialStore.Request
+        func note(_ services: [String], utilities: Bool) -> String {
+            Request.servicesNote(for: Request.serviceNames(turnedOn: services, includingUtilities: utilities))
+        }
+        XCTAssertEqual(note([], utilities: true), "It can use Utilities.")
+        XCTAssertEqual(note([], utilities: false), "No services are turned on.")
+        XCTAssertEqual(note(["Calendar", "Weather"], utilities: true), "It can use Calendar, Utilities, and Weather.")
+        XCTAssertEqual(note(["Calendar"], utilities: false), "It can use Calendar.")
+    }
+
     func testLegacyNameNoteForVerifiedAndUnverifiedClients() throws {
         defaults.set(try JSONEncoder().encode(Set(["claude"])), forKey: "trustedClients")
         let store = makeStore()
@@ -657,8 +669,8 @@ final class ClientCredentialsTests: XCTestCase {
         )
     }
 
-    /// A connection that a credential or the dialog for an unverified client admitted
-    /// shows the name that the client reports, as before.
+    /// A connection that the dialog for an unverified client admitted, without a credential that iMCP issued,
+    /// shows the name that the client reports.
     func testUnverifiedConnectionShowsReportedNameInToolCalls() throws {
         let store = makeStore()
         for verification in [ClientVerification.failed(.notHardened), .unidentified] {
@@ -678,20 +690,33 @@ final class ClientCredentialsTests: XCTestCase {
                 ToolCallClient(name: nil, isVerified: false)
             )
         }
+    }
+
+    /// Tool calls name a client with a credential as the "Client Connected" notification does,
+    /// by the name in the credential's record, which the client can't change.
+    func testConnectionWithACredentialShowsItsStoredNameInToolCalls() throws {
+        let store = makeStore()
+        let stored = ToolCallClient(name: "Claude Desktop", isVerified: false)
+
+        // The dialog for an untrusted credential names its record, and so do tool calls after it.
+        let untrusted = try store.issue(name: "Claude Desktop", trusted: false).credential
+        guard case .ask(let request) = store.evaluate(credential: untrusted, claimedName: "Messages")
+        else { return XCTFail("An untrusted credential must ask") }
+        XCTAssertEqual(request.admission.toolCallClient(reportedName: "Messages", claimedName: nil), stored)
 
         // A trusted credential decides before a verified signature.
         let credential = try store.issue(name: "Claude Desktop", trusted: true).credential
-        guard
-            case .approve(let record) = store.evaluate(
-                credential: credential,
-                verification: Self.verified(),
-                claimedName: "Claude"
-            )
-        else { return XCTFail("A trusted credential must approve") }
-        XCTAssertEqual(
-            record.admission.toolCallClient(reportedName: "Claude", claimedName: nil),
-            ToolCallClient(name: "Claude", isVerified: false)
-        )
+        for verification in [ClientVerification.unidentified, Self.verified()] {
+            guard
+                case .approve(let record) = store.evaluate(
+                    credential: credential,
+                    verification: verification,
+                    claimedName: "Messages"
+                )
+            else { return XCTFail("A trusted credential must approve") }
+            XCTAssertEqual(record.displayName, "Claude Desktop")
+            XCTAssertEqual(record.admission.toolCallClient(reportedName: "Messages", claimedName: nil), stored)
+        }
     }
 
     /// The log's public text names a verified client and its team,
