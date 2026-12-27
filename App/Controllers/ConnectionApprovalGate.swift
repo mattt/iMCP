@@ -1,5 +1,7 @@
 import MCP
 
+import struct Foundation.UUID
+
 /// The approval state of one MCP connection.
 ///
 /// The SDK runs each request in its own task
@@ -102,8 +104,8 @@ extension MCP.Server {
     /// only after the user approves the connection,
     /// and gives the handlers what the approval returned.
     ///
-    /// The handlers get the admission from the approval itself,
-    /// so they can't see anything that the client said before it.
+    /// The admission can hold what the client says about itself in `initialize`, such as its name,
+    /// but nothing from the client's other requests.
     ///
     /// - Parameters:
     ///   - transport: The transport for the connection.
@@ -150,6 +152,23 @@ extension MCP.Server {
         withMethodHandler(type) { parameters in
             try await gate.requireApproval()
             return try await handler(parameters)
+        }
+    }
+
+    /// Registers the handler for tool calls,
+    /// which refuses them until the user approves the connection,
+    /// and runs `handler` with the connection and `client` in ``ToolCallContext``.
+    @discardableResult
+    func withToolCallHandler(
+        gate: ConnectionApprovalGate,
+        connectionID: UUID,
+        client: ToolCallClient,
+        handler: @escaping @Sendable (CallTool.Parameters) async throws -> CallTool.Result
+    ) -> Self {
+        withApprovedMethodHandler(CallTool.self, gate: gate) { parameters in
+            try await ToolCallContext.withCall(connectionID: connectionID, client: client) {
+                try await handler(parameters)
+            }
         }
     }
 }

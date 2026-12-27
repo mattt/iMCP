@@ -96,7 +96,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/photos.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Photos</strong></td>
-    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. With "Allow tools that make changes" on, save an image or a video to the library.</td>
+    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, find the objects, text, cats, and dogs in photos, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. The analysis of what photos show runs on your Mac and is not saved; it does not name people, and the text it returns can include private information that a photo shows. With "Allow tools that make changes" on, save an image or a video to the library.</td>
   </tr>
   <tr>
     <th width="48">
@@ -252,9 +252,10 @@ and sends only after you click its button.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
-When a trusted credential admitted it, even for a signed client,
-or when iMCP couldn't verify the client's signature,
-the window gives the name that the client reports.
+When a credential that iMCP created admitted it, even for a signed client,
+the window gives the name that iMCP keeps with the credential,
+which the "Client Connected" notification also shows.
+Otherwise, the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
