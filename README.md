@@ -96,7 +96,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/photos.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Photos</strong></td>
-    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. With "Allow tools that make changes" on, save an image or a video to the library.</td>
+    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, find the objects, text, cats, and dogs in photos, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. The analysis of what photos show runs on your Mac and is not saved; it does not name people, and the text it returns can include private information that a photo shows. With "Allow tools that make changes" on, save an image or a video to the library.</td>
   </tr>
   <tr>
     <th width="48">
