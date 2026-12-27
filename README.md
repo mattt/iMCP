@@ -811,10 +811,16 @@ Before you use the other commands, open iMCP and log in:
 imcp auth login
 ```
 
-iMCP asks whether to let the command connect.
+The command prints a login code, and iMCP asks whether to let the command connect.
+Click "Allow" only if iMCP shows the same code.
+If iMCP asks about a login that you didn't start,
+or your terminal doesn't show the code, click "Don't Allow".
 
 > [!IMPORTANT]
-> After you log in, every program that you run can use `imcp`
+> The code helps you match iMCP's window with the command that you just ran.
+> It isn't protection against harmful software on your Mac,
+> and it doesn't limit who can use the login:
+> after you log in, every program that you run can use `imcp`
 > to get to the services that are on,
 > not only the commands that you type.
 > To end this access, run `imcp auth logout`.

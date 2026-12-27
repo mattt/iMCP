@@ -82,6 +82,14 @@
             verification: .unidentified
         )
 
+        static let loginRequest = ClientCredentialStore.Request(
+            claimedName: CommandLineClient.name,
+            record: nil,
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: false,
+            loginCode: LoginCode("048213")
+        )
+
         // MARK: - Outbound confirmation
 
         static let sendMessageRequest = OutboundConfirmationRequest(

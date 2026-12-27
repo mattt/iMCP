@@ -23,8 +23,11 @@ struct AuthCommand: ParsableCommand {
                 Examples:
                   imcp auth login
 
-                iMCP shows a dialog. When you allow it, imcp keeps a credential in your Keychain,
+                This command prints a short code, and iMCP shows a dialog with a code.
+                Allow it only if both codes are the same. Then imcp keeps a credential in your Keychain,
                 and later commands connect without a dialog.
+
+                The code isn't a password. It goes to standard error, and this command has no --json.
                 """
         )
 
@@ -34,10 +37,15 @@ struct AuthCommand: ParsableCommand {
         func run() throws {
             try reportingFailures { environment in
                 try environment.requireNoEnvironmentCredential()
-                environment.printMessage("Allow \"Command Line\" in the iMCP window to continue.")
-                let reply = try ToolSession.login(environment: environment, timeout: Self.timeout) { credential in
-                    try store(credential, environment: environment)
-                }
+                let reply = try ToolSession.login(
+                    environment: environment,
+                    timeout: Self.timeout,
+                    showCode: { code in
+                        environment.printMessage("Login code: \(code.text)")
+                        environment.printMessage("Click Allow in the iMCP window only if it shows the same code.")
+                    },
+                    save: { try store($0, environment: environment) }
+                )
                 switch reply.error {
                 case nil where reply.saved == true:
                     environment.printMessage("Logged in. Commands can now connect to iMCP.")
@@ -59,6 +67,7 @@ struct AuthCommand: ParsableCommand {
                         code: .failure,
                         message: """
                             iMCP doesn't take another login now, because one is open or was denied moments ago. \
+                            If a window asks about a login that you didn't start, don't allow it. \
                             Wait 30 seconds and try again.
                             """
                     )

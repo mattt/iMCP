@@ -696,9 +696,15 @@ final class ClientCredentialStore {
         var wasTrustedByName: Bool
         /// What iMCP found out about the client's code signature.
         var verification: ClientVerification = .unidentified
+        /// The code that the dialog shows for a login of the command-line client, or `nil` for any other request.
+        ///
+        /// iMCP makes the code. No other request shows one,
+        /// and the text that a program can choose, such as its name, appears only in quotation marks in a note.
+        var loginCode: LoginCode?
+
         /// Whether the request is a login of the command-line client,
         /// which gets a trusted credential when the person allows it.
-        var isLogin = false
+        var isLogin: Bool { loginCode != nil }
 
         /// The client whose signature iMCP verified, if it passes every check.
         var verifiedClient: VerifiedClient? {
@@ -799,7 +805,10 @@ final class ClientCredentialStore {
         var identityNote: String? {
             guard verifiedClient == nil else { return nil }
             if isLogin {
-                return "iMCP can’t tell which program asked. Allow this only if you just ran “imcp auth login”."
+                return """
+                    iMCP can’t tell which program asked. \
+                    Allow this only if you just ran “imcp auth login” and your terminal shows the same code.
+                    """
             }
             if let record {
                 return "It has the credential that iMCP created for “\(record.name)”."

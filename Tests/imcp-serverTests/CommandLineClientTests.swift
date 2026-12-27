@@ -30,10 +30,10 @@ final class CommandLineClientTests: XCTestCase {
     // MARK: - Hello
 
     func testNewFieldsRoundTrip() throws {
-        let login = LocalSocketHello(credential: "imcp_old", login: true)
+        let login = LocalSocketHello(credential: "imcp_old", login: true, showsCode: true)
         XCTAssertEqual(
             String(decoding: try login.encoded(), as: UTF8.self),
-            #"{"credential":"imcp_old","login":true,"version":1}"# + "\n"
+            #"{"credential":"imcp_old","login":true,"showsCode":true,"version":1}"# + "\n"
         )
         XCTAssertEqual(try LocalSocketHello.decode(try login.encoded().dropLast()), login)
 
@@ -51,6 +51,7 @@ final class CommandLineClientTests: XCTestCase {
     func testHelloWithoutNewFieldsIsAnMCPSessionThatCanPrompt() throws {
         let hello = try LocalSocketHello.decode(Data(#"{"version":1,"credential":"imcp_x"}"#.utf8))
         XCTAssertNil(hello.login)
+        XCTAssertNil(hello.showsCode)
         XCTAssertNil(hello.prompt)
         XCTAssertNil(hello.logout)
         XCTAssertEqual(hello.purpose, .session(prompts: true))
@@ -64,16 +65,21 @@ final class CommandLineClientTests: XCTestCase {
     func testPurpose() {
         XCTAssertEqual(LocalSocketHello(prompt: false).purpose, .session(prompts: false))
         XCTAssertEqual(LocalSocketHello(prompt: true).purpose, .session(prompts: true))
-        XCTAssertEqual(LocalSocketHello(login: true).purpose, .login)
+        XCTAssertEqual(LocalSocketHello(login: true, showsCode: true).purpose, .login(showsCode: true))
+        // A command from before the code asks for a login that the app refuses.
+        XCTAssertEqual(LocalSocketHello(login: true).purpose, .login(showsCode: false))
+        XCTAssertEqual(LocalSocketHello(login: true, showsCode: false).purpose, .login(showsCode: false))
+        XCTAssertEqual(LocalSocketHello(showsCode: true).purpose, .session(prompts: true))
         XCTAssertEqual(LocalSocketHello(login: false, logout: false).purpose, .session(prompts: true))
         XCTAssertEqual(LocalSocketHello(logout: true).purpose, .logout)
-        XCTAssertEqual(LocalSocketHello(login: true, prompt: false).purpose, .login)
+        XCTAssertEqual(LocalSocketHello(login: true, prompt: false).purpose, .login(showsCode: false))
         XCTAssertNil(LocalSocketHello(login: true, logout: true).purpose)
     }
 
     func testFieldsOfTheWrongTypeFailTheHello() {
         XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"version":1,"prompt":"no"}"#.utf8)))
         XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"version":1,"login":1}"#.utf8)))
+        XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"version":1,"login":true,"showsCode":"yes"}"#.utf8)))
     }
 
     func testOlderDecoderAcceptsNewFields() throws {
@@ -82,7 +88,14 @@ final class CommandLineClientTests: XCTestCase {
             var version: Int
             var credential: String?
         }
-        let line = try LocalSocketHello(credential: "imcp_x", login: true, prompt: false, logout: false).encoded()
+        let line = try LocalSocketHello(
+            credential: "imcp_x",
+            login: true,
+            showsCode: true,
+            prompt: false,
+            logout: false
+        )
+        .encoded()
         let older = try JSONDecoder().decode(OlderHello.self, from: line.dropLast())
         XCTAssertEqual(older.version, 1)
         XCTAssertEqual(older.credential, "imcp_x")
@@ -156,19 +169,56 @@ final class CommandLineClientTests: XCTestCase {
     // MARK: - Login and logout
 
     func testLoginRequestNamesTheCommandLineAndSharesNoDialog() {
-        let request = makeStore().loginRequest
+        let code = LoginCode.generate()
+        let request = makeStore().loginRequest(code: code)
         XCTAssertTrue(request.isLogin)
+        XCTAssertEqual(request.loginCode, code)
         XCTAssertEqual(request.claimedName, "Command Line")
         XCTAssertEqual(request.title, "Allow “Command Line” to connect to iMCP?")
         XCTAssertNil(request.alwaysAllowNote)
         XCTAssertNotNil(request.cooldownKey)
         XCTAssertEqual(
             request.identityNote,
-            "iMCP can’t tell which program asked. Allow this only if you just ran “imcp auth login”."
+            "iMCP can’t tell which program asked. "
+                + "Allow this only if you just ran “imcp auth login” and your terminal shows the same code."
         )
         XCTAssertEqual(request.sharedAccessNote, "Other apps and scripts that run imcp get the same access.")
         let (first, second) = (UUID(), UUID())
         XCTAssertNotEqual(request.approvalKey(connectionID: first), request.approvalKey(connectionID: second))
+    }
+
+    func testLoginCodesAreSixDigitsAndDiffer() {
+        let codes = (0 ..< 200).map { _ in LoginCode.generate() }
+        for code in codes {
+            XCTAssertEqual(LoginCode(code.digits), code)
+        }
+        // With a million codes, 200 random ones almost never share more than a few.
+        XCTAssertGreaterThan(Set(codes.map(\.digits)).count, 190)
+        XCTAssertEqual(Set(codes.flatMap(\.digits)).count, 10, "Every digit occurs")
+    }
+
+    func testLoginCodeText() throws {
+        let code = try XCTUnwrap(LoginCode("048213"))
+        XCTAssertEqual(code.text, "048 213")
+        XCTAssertEqual(code.spokenText, "0 4 8, 2 1 3")
+    }
+
+    func testOnlySixDigitsAreALoginCode() {
+        for text in ["", "12345", "1234567", "12345a", "123 45", "١٢٣٤٥٦", "12345\n", "\u{1B}[2J12"] {
+            XCTAssertNil(LoginCode(text), text)
+        }
+    }
+
+    func testAnotherClientCannotShowALoginCode() {
+        let decision = makeStore().evaluate(credential: nil, claimedName: "Command Line\nLogin code\n048 213")
+        guard case .ask(let request) = decision else { return XCTFail("An unknown client needs approval") }
+        XCTAssertNil(request.loginCode)
+        XCTAssertFalse(request.isLogin)
+        XCTAssertFalse(request.title.contains("048"))
+        XCTAssertEqual(
+            request.identityNote,
+            "iMCP can’t verify the app that calls itself “Command Line Login code 048 213”."
+        )
     }
 
     func testApprovedLoginIssuesATrustedCredential() throws {
@@ -225,7 +275,7 @@ final class CommandLineClientTests: XCTestCase {
     }
 
     func testDeniedLoginMakesTheNextOneWait() {
-        let request = makeStore().loginRequest
+        let request = makeStore().loginRequest(code: .generate())
         var queue = ApprovalQueue<ClientCredentialStore.Request, Int>()
         let start = ContinuousClock.now
         func enqueue(_ id: UUID, at now: ContinuousClock.Instant)

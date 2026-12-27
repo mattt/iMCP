@@ -552,15 +552,18 @@ final class ServerController: ObservableObject {
     ///
     /// - Parameters:
     ///   - connectionID: The connection that sent the login.
+    ///   - sendCode: Sends the code that the dialog shows to `imcp`, and returns whether it could.
     ///   - isPeerWaiting: Whether `imcp` still waits for the answer.
     private func loginCommandLineClient(
         connectionID: UUID,
+        sendCode: (LoginCode) -> Bool,
         isPeerWaiting: @escaping () -> Bool,
         finish: @escaping (CommandLineClient.LoginOutcome) -> Void
     ) {
         // `imcp` can quit before the request is in the queue, where closing the connection would find it.
         guard isPeerWaiting() else { return finish(.denied) }
-        let request = credentials.loginRequest
+        let code = LoginCode.generate()
+        let request = credentials.loginRequest(code: code)
         log.notice("Login requested for client: \(request.claimedName)")
         let waiter = ApprovalWaiter(
             approve: { [weak self] _ in
@@ -588,6 +591,12 @@ final class ServerController: ObservableObject {
             waiter: waiter,
             now: .now
         )
+        if case .rejected = admission {
+            log.notice("Refused a login: one was denied moments ago, or too many requests are waiting")
+            return finish(.busy)
+        }
+        // The terminal gets the code before the dialog can show it, even if the dialog waits for others.
+        guard sendCode(code) else { return cancelApproval(for: connectionID) }
         switch admission {
         case .show(let deadline):
             scheduleExpiry(at: deadline)
@@ -596,11 +605,8 @@ final class ServerController: ObservableObject {
             }
         case .queued(let deadline):
             scheduleExpiry(at: deadline)
-        case .coalesced:
+        case .coalesced, .rejected:
             break
-        case .rejected:
-            log.notice("Refused a login: one was denied moments ago, or too many requests are waiting")
-            finish(.busy)
         }
     }
 
@@ -691,13 +697,16 @@ final class ServerController: ObservableObject {
                 await self?.recordTrustedClientUse(for: connectionID)
             }
             await networkManager.setCommandLineClientHandlers(
-                login: { [weak self] connectionID, isPeerWaiting in
+                login: { [weak self] connectionID, sendCode, isPeerWaiting in
                     guard let self else { return .failed }
                     return await withCheckedContinuation { continuation in
                         let resumeGate = ResumeGate()
                         Task { @MainActor in
-                            self.loginCommandLineClient(connectionID: connectionID, isPeerWaiting: isPeerWaiting) {
-                                outcome in
+                            self.loginCommandLineClient(
+                                connectionID: connectionID,
+                                sendCode: sendCode,
+                                isPeerWaiting: isPeerWaiting
+                            ) { outcome in
                                 Task {
                                     guard await resumeGate.shouldResume() else { return }
                                     continuation.resume(returning: outcome)
@@ -1178,7 +1187,12 @@ actor ServerNetworkManager {
 
     /// Asks the person to approve the command-line client for a connection that sent a login.
     /// The second argument tells whether `imcp` still waits for the answer.
-    typealias LoginHandler = @Sendable (UUID, @escaping @Sendable () -> Bool) async -> CommandLineClient.LoginOutcome
+    typealias LoginHandler =
+        @Sendable (
+            UUID,
+            _ sendCode: @escaping @Sendable (LoginCode) -> Bool,
+            _ isPeerWaiting: @escaping @Sendable () -> Bool
+        ) async -> CommandLineClient.LoginOutcome
     private var loginHandler: LoginHandler?
 
     /// Removes earlier logins after `imcp` saved the credential of a new one.
@@ -1396,13 +1410,20 @@ actor ServerNetworkManager {
             return
         }
 
-        // A login or a logout gets one line in answer, and no MCP session.
+        // A login or a logout gets lines of its own in answer, and no MCP session.
         let prompts: Bool
         switch hello.purpose {
         case .session(let sessionPrompts):
             prompts = sessionPrompts
-        case .login:
+        case .login(showsCode: true):
             await login(connectionID, descriptor: descriptor)
+            return
+        case .login(showsCode: false):
+            // The end of the connection makes such an `imcp` say to check that iMCP is up to date.
+            // It would misread a line that it doesn't know.
+            log.error("Rejected connection \(connectionID): its login can't show a code")
+            unapprovedConnections.remove(connectionID)
+            close(descriptor)
             return
         case .logout:
             let reply = await logoutHandler?(hello.credential) ?? LocalSocketReply(error: LocalSocketReply.failed)
@@ -1501,7 +1522,11 @@ actor ServerNetworkManager {
         let monitor = SocketPeerMonitor(descriptor: descriptor) {
             Task { await closedHandler?(connectionID) }
         }
-        var outcome = await loginHandler(connectionID) { LocalSocket.isPeerWaiting(on: descriptor) }
+        var outcome = await loginHandler(
+            connectionID,
+            { LocalSocketReply(code: $0.digits).write(to: descriptor) },
+            { LocalSocket.isPeerWaiting(on: descriptor) }
+        )
         await monitor.stop()
         awaitingApproval.remove(connectionID)
 

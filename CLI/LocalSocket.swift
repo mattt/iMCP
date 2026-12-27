@@ -604,8 +604,13 @@ struct LocalSocketHello: Codable, Equatable {
     /// Whether the connection asks the app to approve the command-line client and issue it a credential,
     /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
     ///
-    /// This field and the two after it are optional in version 1, like ``evidence``.
+    /// This field and the three after it are optional in version 1, like ``evidence``.
     var login: Bool?
+
+    /// Whether `imcp` shows the ``LoginCode`` that the app sends for a ``login``.
+    ///
+    /// The app refuses a login without it: the dialog would show a code that the terminal doesn't.
+    var showsCode: Bool?
 
     /// Whether the app can ask the person to approve the connection.
     ///
@@ -623,6 +628,7 @@ struct LocalSocketHello: Codable, Equatable {
         evidence: ClientEvidence? = nil,
         unidentifiedReason: String? = nil,
         login: Bool? = nil,
+        showsCode: Bool? = nil,
         prompt: Bool? = nil,
         logout: Bool? = nil
     ) {
@@ -631,12 +637,13 @@ struct LocalSocketHello: Codable, Equatable {
         self.evidence = evidence
         self.unidentifiedReason = unidentifiedReason
         self.login = login
+        self.showsCode = showsCode
         self.prompt = prompt
         self.logout = logout
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, credential, evidence, unidentifiedReason, login, prompt, logout
+        case version, credential, evidence, unidentifiedReason, login, showsCode, prompt, logout
     }
 
     /// What a connection asks the app for.
@@ -644,7 +651,8 @@ struct LocalSocketHello: Codable, Equatable {
         /// An MCP session. `prompts` is whether the app can ask the person to approve it.
         case session(prompts: Bool)
         /// Approval of the command-line client, and a credential for it.
-        case login
+        /// `showsCode` is whether `imcp` shows the code to compare with the app's dialog.
+        case login(showsCode: Bool)
         /// Removal of the record for the hello's credential.
         case logout
     }
@@ -654,7 +662,7 @@ struct LocalSocketHello: Codable, Equatable {
     var purpose: Purpose? {
         switch (login == true, logout == true) {
         case (true, true): nil
-        case (true, false): .login
+        case (true, false): .login(showsCode: showsCode == true)
         case (false, true): .logout
         case (false, false): .session(prompts: prompt != false)
         }
@@ -670,6 +678,7 @@ struct LocalSocketHello: Codable, Equatable {
         unidentifiedReason = try? container.decodeIfPresent(String.self, forKey: .unidentifiedReason)
         // A value of the wrong type fails the hello: these fields decide what the app does.
         login = try container.decodeIfPresent(Bool.self, forKey: .login)
+        showsCode = try container.decodeIfPresent(Bool.self, forKey: .showsCode)
         prompt = try container.decodeIfPresent(Bool.self, forKey: .prompt)
         logout = try container.decodeIfPresent(Bool.self, forKey: .logout)
     }
@@ -731,7 +740,9 @@ struct LocalSocketHello: Codable, Equatable {
 
 /// A line that the app writes in answer to a hello that asks for a login or a logout.
 ///
-/// A logout gets one line. After a login's line with a credential, `imcp` saves the credential
+/// A logout gets one line. A login that the app takes gets a line with a ``code`` at once,
+/// and a line with a credential or an error when the person answers the dialog.
+/// After the line with a credential, `imcp` saves the credential
 /// and answers with ``saved``. The app then removes the earlier login and writes a last line.
 /// Without that answer, the app removes the new credential, and the earlier login stays.
 struct LocalSocketReply: Codable, Equatable {
@@ -749,6 +760,8 @@ struct LocalSocketReply: Codable, Equatable {
     /// The app couldn't store or remove the record.
     static let failed = "failed"
 
+    /// The digits of the ``LoginCode`` that the app's dialog shows for this login.
+    var code: String?
     /// The credential that the app issued for a login.
     var credential: String?
     /// Why the app refused, such as ``denied`` or ``expired``.
@@ -777,6 +790,55 @@ struct LocalSocketReply: Codable, Equatable {
     /// Decodes a reply from a line without its newline.
     static func decode(_ line: Data) throws -> Self {
         try JSONDecoder().decode(Self.self, from: line)
+    }
+}
+
+/// A short code that the terminal and the app's dialog both show for one login,
+/// so that a person can match the dialog with the `imcp auth login` that they just ran.
+///
+/// The app makes the code and sends it over the login's connection.
+/// `imcp` has checked the app's code signature by then, so no other program can choose the code.
+/// If `imcp` made it, a program could choose what the dialog shows.
+///
+/// The code isn't a secret and grants nothing: nobody types it, and the app never reads one.
+/// It shows up a dialog that the person didn't ask for.
+/// It doesn't stop a program that runs as the person and can write to their terminal,
+/// because such a program can start a login itself and print the code that it gets.
+struct LoginCode: Equatable, Sendable {
+    /// The number of digits. The app has one login open at a time, so nobody can try many codes at once.
+    static let length = 6
+
+    /// The code without spaces, such as `048213`.
+    ///
+    /// Digits have no look-alikes among themselves, and are easy to read aloud in any language.
+    let digits: String
+
+    /// Returns `nil` unless `digits` is a code, so that `imcp` prints nothing else in its place.
+    init?(_ digits: String) {
+        guard digits.utf8.count == Self.length, digits.utf8.allSatisfy({ (0x30 ... 0x39).contains($0) }) else {
+            return nil
+        }
+        self.digits = digits
+    }
+
+    private init(random generator: inout some RandomNumberGenerator) {
+        digits = (0 ..< Self.length).map { _ in String(Int.random(in: 0 ... 9, using: &generator)) }.joined()
+    }
+
+    /// Returns a new random code.
+    static func generate() -> LoginCode {
+        var generator = SystemRandomNumberGenerator()
+        return LoginCode(random: &generator)
+    }
+
+    /// The code as the terminal and the dialog show it, such as `048 213`.
+    var text: String { "\(digits.prefix(3)) \(digits.suffix(3))" }
+
+    /// The code for VoiceOver, which otherwise reads it as two large numbers and can leave out a leading zero.
+    var spokenText: String {
+        [digits.prefix(3), digits.suffix(3)]
+            .map { $0.map(String.init).joined(separator: " ") }
+            .joined(separator: ", ")
     }
 }
 

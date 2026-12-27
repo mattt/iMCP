@@ -96,7 +96,13 @@ final class ToolSession {
         }
     }
 
+    /// How long the app has to send the code of a login, which it does without asking the person.
+    static let codeTimeout: Duration = .seconds(15)
+
     /// Asks the app for a login, and saves the credential that it issues.
+    ///
+    /// The app first sends the code that its dialog shows.
+    /// An app that doesn't know the code sends nothing, or a line without one, and the login fails.
     ///
     /// The app removes the earlier login only after `save` returns and it hears about it.
     /// If `save` throws, the app removes the new credential.
@@ -105,6 +111,8 @@ final class ToolSession {
     static func login(
         environment: CommandEnvironment,
         timeout: Duration,
+        codeTimeout: Duration = codeTimeout,
+        showCode: (LoginCode) -> Void,
         save: (String) throws -> Void
     ) throws -> LocalSocketReply {
         let descriptor = try connect(environment)
@@ -122,7 +130,17 @@ final class ToolSession {
             }
         }
         // If the app closed the connection already, there is no reply to read.
-        try? writeAll(LocalSocketHello(login: true).encoded(), to: descriptor)
+        try? writeAll(LocalSocketHello(login: true, showsCode: true).encoded(), to: descriptor)
+        let noCode = """
+            iMCP didn't send a login code. Check that its server is on and that it's up to date. \
+            If you just updated iMCP, quit it and open it again.
+            """
+        let first = try readReply(timeout: codeTimeout, or: noCode)
+        guard first.error == nil else { return first }
+        guard let code = first.code.flatMap(LoginCode.init) else {
+            throw CommandFailure(code: .unavailable, message: noCode)
+        }
+        showCode(code)
         let reply = try readReply(
             timeout: timeout,
             or: "iMCP closed the connection without an answer. Check that its server is on and it's up to date."

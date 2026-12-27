@@ -131,7 +131,7 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertEqual(login.exitCode, 0, login.errors)
         let credential = try XCTUnwrap(runner.credentials.credential)
         XCTAssertFalse((login.text + login.errors).contains(credential))
-        XCTAssertEqual(app.hellos.last, LocalSocketHello(login: true))
+        XCTAssertEqual(app.hellos.last, LocalSocketHello(login: true, showsCode: true))
 
         let beep = await runner.run("utilities", "beep", "--sound", "Glass")
         XCTAssertEqual(beep.exitCode, 0, beep.errors)
@@ -156,6 +156,94 @@ final class OneShotCommandTests: XCTestCase {
         let denied = await runner.run("auth", "status", "--json")
         XCTAssertEqual(denied.exitCode, 4)
         XCTAssertEqual(denied.text, #"{"approved":false,"credentialSource":null}"# + "\n")
+    }
+
+    func testTheTerminalAndTheDialogShowTheSameCode() async throws {
+        app = try StubApp()
+        app.loginOutcome = .approved(credential: "")
+        var shown: [String] = []
+        for isTerminal in [true, false, false] {
+            var runner = CommandRunner(app: app)
+            runner.isOutputTerminal = isTerminal
+            let login = await runner.run("auth", "login")
+            XCTAssertEqual(login.exitCode, 0, login.errors)
+            let code = try XCTUnwrap(app.dialogs.last?.loginCode)
+            XCTAssertTrue(login.errors.hasPrefix("Login code: \(code.text)\n"), login.errors)
+            XCTAssertTrue(login.output.isEmpty, "The code is a message, not a result")
+            shown.append(code.text)
+        }
+        XCTAssertEqual(app.dialogs.count, 3)
+        XCTAssertGreaterThan(Set(shown).count, 1, "Each login has its own code")
+        let json = await CommandRunner(app: app).run("auth", "login", "--json")
+        XCTAssertEqual(json.exitCode, 64)
+        XCTAssertEqual(app.dialogs.count, 3)
+    }
+
+    /// Neither a credential without a code nor a line that isn't a code gets a person to compare anything.
+    func testLoginFailsWithAnAppThatSendsNoCode() async throws {
+        app = try StubApp()
+        app.loginOutcome = .approved(credential: "")
+        let runner = CommandRunner(app: app, credential: "imcp_old")
+        for reply in [
+            LocalSocketReply(credential: "imcp_new"), LocalSocketReply(), LocalSocketReply(code: "\u{1B}[2J12"),
+        ] {
+            app.loginProtocol = .first(reply)
+            let login = await runner.run("auth", "login")
+            XCTAssertEqual(login.exitCode, 3)
+            XCTAssertTrue(login.errors.contains("quit it and open it again"), login.errors)
+            XCTAssertFalse(login.errors.contains("Login code:"), login.errors)
+            XCTAssertEqual(runner.credentials.credential, "imcp_old")
+        }
+    }
+
+    func testLoginStopsWaitingForAnAppThatDoesNotKnowIt() async throws {
+        app = try StubApp()
+        app.loginProtocol = .silent
+        let path = app.path
+        nonisolated(unsafe) var environment = CommandEnvironment.system
+        environment.connect = { try LocalSocket.connect(to: path) }
+        environment.credentials = FakeCredentialStore()
+        let failure = await Task.detached { () -> CommandFailure? in
+            do {
+                _ = try ToolSession.login(
+                    environment: environment,
+                    timeout: .seconds(5),
+                    codeTimeout: .milliseconds(200),
+                    showCode: { _ in XCTFail("There is no code") },
+                    save: { _ in XCTFail("There is no credential") }
+                )
+                return nil
+            } catch {
+                return error as? CommandFailure
+            }
+        }.value
+        XCTAssertEqual(failure?.code, .unavailable)
+        XCTAssertEqual(failure?.message.contains("quit it and open it again"), true)
+    }
+
+    /// A command from before the code sends a login without `showsCode`, and reads the answer as it did then.
+    func testAppRefusesALoginThatCannotShowTheCode() async throws {
+        app = try StubApp()
+        app.loginOutcome = .approved(credential: "")
+        let path = app.path
+        let environment = { () -> CommandEnvironment in
+            var environment = CommandEnvironment.system
+            environment.connect = { try LocalSocket.connect(to: path) }
+            environment.credentials = FakeCredentialStore()
+            return environment
+        }()
+        XCTAssertThrowsError(
+            try ToolSession.exchange(
+                LocalSocketHello(login: true),
+                environment: environment,
+                timeout: .seconds(5)
+            )
+        ) {
+            XCTAssertEqual(($0 as? CommandFailure)?.code, .unavailable)
+            XCTAssertEqual(($0 as? CommandFailure)?.message.contains("up to date"), true)
+        }
+        XCTAssertTrue(app.dialogs.isEmpty)
+        XCTAssertEqual(app.trustedCount, 0)
     }
 
     func testDeniedAndExpiredLogins() async throws {
@@ -191,6 +279,9 @@ final class OneShotCommandTests: XCTestCase {
         app.loginOutcome = .busy
         let busy = await runner.run("auth", "login")
         XCTAssertEqual(busy.exitCode, 1)
+        // Another program can have the open login, so its dialog must not look like this one's.
+        XCTAssertFalse(busy.errors.contains("Login code:"), busy.errors)
+        XCTAssertTrue(busy.errors.contains("a login that you didn't start, don't allow it"), busy.errors)
         app.loginOutcome = .disabled
         let disabled = await runner.run("auth", "login")
         XCTAssertEqual(disabled.exitCode, 3)

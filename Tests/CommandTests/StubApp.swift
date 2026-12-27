@@ -41,6 +41,21 @@ final class StubApp: @unchecked Sendable {
     private var _hellos: [LocalSocketHello] = []
     private var _calls: [CallTool.Parameters] = []
 
+    /// Which app answers a login.
+    enum LoginProtocol {
+        /// The app sends the code of its dialog, and then the answer.
+        case code
+        /// The app sends this line in place of the code.
+        case first(LocalSocketReply)
+        /// The app ignores the login and waits for an MCP message, as iMCP 1.9.1 does.
+        case silent
+    }
+
+    var loginProtocol = LoginProtocol.code
+    private var _dialogs: [ClientCredentialStore.Request] = []
+    /// The requests that the app showed in a dialog for a login.
+    var dialogs: [ClientCredentialStore.Request] { lock.withLock { _dialogs } }
+
     /// How the person answers a login.
     var loginOutcome: CommandLineClient.LoginOutcome?
 
@@ -101,7 +116,26 @@ final class StubApp: @unchecked Sendable {
         Task { @MainActor in
             var sessions = CredentialSessions()
             switch hello.purpose {
-            case .login:
+            case .login(showsCode: false):
+                close(descriptor)
+            case .login(showsCode: true):
+                switch loginProtocol {
+                case .code:
+                    // The app refuses these without a dialog.
+                    if loginOutcome == .busy || loginOutcome == .disabled { break }
+                    let code = LoginCode.generate()
+                    lock.withLock { _dialogs.append(store.loginRequest(code: code)) }
+                    _ = LocalSocketReply(code: code.digits).write(to: descriptor)
+                case .first(let reply):
+                    _ = reply.write(to: descriptor)
+                case .silent:
+                    let line = await Task.detached {
+                        try? LocalSocket.readLine(from: descriptor, maximumLength: 1024, timeout: .seconds(5))
+                    }.value
+                    XCTAssertNil(line, "The command closes the connection")
+                    close(descriptor)
+                    return
+                }
                 var outcome = loginOutcome ?? .denied
                 if case .approved = outcome {
                     outcome = (try? store.login()).map { .approved(credential: $0.credential) } ?? .failed

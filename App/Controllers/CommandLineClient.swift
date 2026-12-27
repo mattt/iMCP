@@ -85,18 +85,18 @@ extension ClientCredentialStore {
         return record
     }
 
-    /// The request that a login puts in the approval dialog.
+    /// The request that a login puts in the approval dialog, which shows `code`.
     ///
     /// The request names no credential and no signature, so it shares no dialog with another client.
     /// After a denial, iMCP refuses logins for a while: see ``Request/cooldownKey``.
-    var loginRequest: Request {
+    func loginRequest(code: LoginCode) -> Request {
         Request(
             claimedName: CommandLineClient.name,
             record: nil,
             hasUnrecognizedCredential: false,
             wasTrustedByName: false,
             verification: .unidentified,
-            isLogin: true
+            loginCode: code
         )
     }
 
