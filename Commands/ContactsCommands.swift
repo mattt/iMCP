@@ -239,31 +239,12 @@ extension ContactsCommand {
             try Labeled.validate(email, flag: "--email")
         }
 
-        /// Throws unless `addresses` is an object with an address for each label.
-        ///
-        /// The tool ignores a key that it doesn't know, and would replace the contact's address with an empty one.
-        private static func validate(addresses: Value) throws {
-            let keys: Set<String> = ["street", "city", "state", "postalCode", "country"]
-            guard case .object(let labels) = addresses else {
-                throw ValidationError("The input isn't a JSON object with an address for each label.")
-            }
-            for (label, address) in labels {
-                guard case .object(let parts) = address, !parts.isEmpty else {
-                    throw ValidationError("The address \"\(label)\" isn't a JSON object with parts.")
-                }
-                for (key, part) in parts {
-                    guard keys.contains(key), case .string = part else {
-                        throw ValidationError(
-                            "The address \"\(label)\" can have only a street, city, state, postalCode, and country, each a string. \"\(key)\" isn't one."
-                        )
-                    }
-                }
-            }
-        }
-
         func inputs() throws -> [String: (any ToolInput)?] {
             let addresses = try input.value()
-            if let addresses { try Self.validate(addresses: addresses) }
+            // The tool checks each address. It takes null as no addresses at all, and would change nothing.
+            if let addresses, addresses.objectValue == nil {
+                throw ValidationError("The input isn't a JSON object with an address for each label.")
+            }
             return [
                 "family-name": familyName,
                 "organization-name": organizationName,
@@ -287,7 +268,8 @@ extension ContactsCommand {
 
                 This command adds to your contacts.
                 For postal addresses, --input reads a JSON object with an address for each label.
-                An address has a street, city, state, postalCode, and country.
+                An address has a street, city, state, postalCode, and country,
+                or the field names of a contact card, such as streetAddress.
 
                 Tool: contacts_create
                 """
@@ -325,7 +307,11 @@ extension ContactsCommand {
                 iMCP keeps one value for each label, and its results don't show labels,
                 so look at the contact in the Contacts app first.
                 For postal addresses, --input reads a JSON object with an address for each label.
-                An address has a street, city, state, postalCode, and country.
+                An address has a street, city, state, postalCode, and country,
+                or the field names of a contact card, such as streetAddress.
+                An empty object, {}, removes every address.
+                To remove every phone number or email address, send {} as phoneNumbers or emailAddresses:
+                  echo '{"identifier": "<id>", "phoneNumbers": {}}' | imcp api contacts_update --input -
 
                 Tool: contacts_update
                 """

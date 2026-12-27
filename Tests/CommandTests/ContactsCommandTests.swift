@@ -1,3 +1,4 @@
+import Contacts
 import Foundation
 import MCP
 import XCTest
@@ -98,11 +99,63 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
             try toolCall("contacts", "edit", "c1", "--input", file.path).arguments,
             ["identifier": "c1", "postalAddresses": ["home": ["street": "1 Main St", "city": "Portland"]]]
         )
-        for text in [
-            "[]", #"{"home":"1 Main St"}"#, #"{"home":{}}"#, #"{"home":{"streetAddress":"1 Main St"}}"#,
-        ] {
+        // The tool takes null as no addresses, and would change nothing.
+        for text in ["[]", "null", #""1 Main St""#, "{"] {
             try Data(text.utf8).write(to: file)
             assertUsageError("contacts", "edit", "c1", "--input", file.path)
+        }
+    }
+
+    /// Runs the command with the tool's own reading of the arguments, and with a contact that is never saved.
+    @MainActor
+    func testTheToolChecksEachAddress() async throws {
+        let app = try StubApp { call in
+            let contact = CNMutableContact()
+            let old = CNMutablePostalAddress()
+            old.street = "Old"
+            contact.postalAddresses = [CNLabeledValue(label: CNLabelWork, value: old)]
+            do {
+                try contact.populate(from: call.arguments ?? [:])
+            } catch {
+                return (try? CallTool.Result(toolError: error)) ?? CallTool.Result(content: [], isError: true)
+            }
+            let streets = contact.postalAddresses.map { "\"\($0.value.street)\"" }.joined(separator: ",")
+            return CallTool.Result(
+                content: [.text(text: "[\(streets)]", annotations: nil, _meta: nil)],
+                isError: false
+            )
+        }
+        defer { app.stop() }
+        var runner = CommandRunner(app: app, credential: try app.trustedCredential())
+
+        let accepted = [
+            #"{"home":{"street":"1 Main St"}}"#: #"["1 Main St"]"#,
+            #"{"home":{"streetAddress":"1 Main St","addressLocality":"Portland"}}"#: #"["1 Main St"]"#,
+            #"{"home":{"street":"1 Main St","city":null}}"#: #"["1 Main St"]"#,
+            "{}": "[]",
+        ]
+        for (input, streets) in accepted {
+            runner.input = Data(input.utf8)
+            let outcome = await runner.run("contacts", "edit", "c1", "--input", "-", "--json")
+            XCTAssertEqual(outcome.exitCode, 0, outcome.errors)
+            XCTAssertEqual(outcome.text, streets + "\n", input)
+        }
+
+        let refused = [
+            #"{"home":"1 Main St"}"#: "postalAddresses.home must be an object",
+            #"{"home":{}}"#: "at least one of",
+            #"{"home":{"street":5}}"#: "postalAddresses.home.street must be a string",
+            #"{"home":{"zip":"97201"}}"#: "unknown field \"zip\"",
+            #"{"home":{"street":""}}"#: "postalAddresses.home is empty",
+        ]
+        for (input, message) in refused {
+            runner.input = Data(input.utf8)
+            for command in [["edit", "c1"], ["create", "--given-name", "Jane"]] {
+                let outcome = await runner.run(["contacts"] + command + ["--input", "-"])
+                XCTAssertEqual(outcome.exitCode, 1, input)
+                XCTAssertTrue(outcome.errors.contains(message), outcome.errors)
+                XCTAssertTrue(outcome.output.isEmpty, outcome.text)
+            }
         }
     }
 

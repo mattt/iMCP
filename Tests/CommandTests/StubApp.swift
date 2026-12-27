@@ -235,6 +235,10 @@ struct CommandRunner {
     }
 
     func run(_ arguments: String...) async -> CommandOutcome {
+        await run(arguments)
+    }
+
+    func run(_ arguments: [String]) async -> CommandOutcome {
         nonisolated(unsafe) let runner = self
         return await withCheckedContinuation { continuation in
             Thread.detachNewThread { continuation.resume(returning: runner.runBlocking(arguments)) }
