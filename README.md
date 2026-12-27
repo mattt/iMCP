@@ -147,6 +147,9 @@ Then follow the instructions for your AI app:
 - [ChatGPT desktop app](#connect-to-the-chatgpt-desktop-app)
 - [Claude Code, llama.cpp, and other clients](#connect-to-other-clients)
 
+You can also use iMCP without an AI app,
+from the [command line](#command-line).
+
 ### Download and open the app
 
 First, [download the iMCP app](https://iMCP.app/download)
@@ -783,11 +786,90 @@ then open the web UI at <http://localhost:9931>.
 > from "llama.cpp" in that time,
 > no iMCP tools appear until you restart the server.
 
+### Command line
+
+> [!NOTE]
+> The `imcp` command is a beta.
+> Its commands, flags, and text output can change in any release.
+
+You can also use iMCP from Terminal and from scripts, without an AI app.
+Your copy of iMCP has the `imcp` command inside it, at
+`/Applications/iMCP.app/Contents/Helpers/imcp`.
+To run it by name, link to it from a folder on your `PATH`:
+
+```console
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/iMCP.app/Contents/Helpers/imcp /usr/local/bin/imcp
+```
+
+If you installed iMCP somewhere else, change the first path.
+Keep the name `imcp` for the link.
+
+Before you use the other commands, open iMCP and log in:
+
+```console
+imcp auth login
+```
+
+The command prints a login code, and iMCP asks whether to let the command connect.
+Click "Allow" only if iMCP shows the same code.
+If iMCP asks about a login that you didn't start,
+or your terminal doesn't show the code, click "Don't Allow".
+
+> [!IMPORTANT]
+> The code helps you match iMCP's window with the command that you just ran.
+> It isn't protection against harmful software on your Mac,
+> and it doesn't limit who can use the login:
+> after you log in, every program that you run can use `imcp`
+> to get to the services that are on,
+> not only the commands that you type.
+> To end this access, run `imcp auth logout`.
+
+Each service in iMCP has its own commands.
+A command works only when its [service is on](#turn-on-services),
+and a command that changes something also needs
+[permission to make changes](#allow-tools-that-make-changes).
+
+```console
+imcp status
+imcp calendar events list --start 2026-12-26 --end 2026-12-31
+imcp mail search --sender ann@example.com --unread
+imcp reminders create --title "Buy milk" --list Groceries
+imcp calendar list --json | jq -r '.[].title'
+```
+
+Run `imcp --help` for the list of services,
+and add `--help` to any command to see its flags and examples.
+
+Use `--json` in scripts.
+It prints the result of the iMCP tool behind the command,
+with the tool's own field names and values.
+Messages go to standard error, so they don't mix with the JSON.
+The text output is for people to read, so don't parse it.
+Most commands that write an image or a recording to a file
+don't have `--json`.
+
+The exit code says what happened:
+
+| Code | Meaning                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| 0    | The command succeeded.                                                   |
+| 1    | The command failed, or the tool returned an error.                       |
+| 2    | You declined or interrupted the command.                                 |
+| 3    | iMCP isn't open, its server is off, or it failed the signature check.    |
+| 4    | iMCP hasn't approved the command. Run `imcp auth login`.                 |
+| 5    | The service, the tool, or its permission to make changes is off.         |
+| 64   | The command has a wrong or missing argument.                             |
+
+MCP clients start iMCP with `imcp-server`, not with `imcp`.
+Keep that path in the clients that you already set up.
+
 ## Technical Details
 
 ### App & CLI
 
-iMCP is a macOS app that bundles a command-line executable, `imcp-server`.
+iMCP is a macOS app that bundles a command-line executable, `imcp`.
+MCP clients start it through a link named `imcp-server`.
 
 - [`iMCP.app`](/App/) provides UI for configuring services and — most importantly —
   a means of interacting with macOS system permissions,
@@ -807,7 +889,9 @@ and checks the other's code signature.
 The CLI accepts only an app signed by team `TTY35UM57S`
 with the identifier `co.dododo.iMCP`,
 and the app accepts only a CLI signed by the same team
-with the identifier `imcp-server`.
+with the identifier `imcp-server`,
+or `imcp`, which a later release can use.
+See [`Signing.xcconfig`](/CLI/Signing.xcconfig).
 Requests from MCP clients are read by the CLI from `stdin`
 and relayed to the app;
 responses from the app are received by the CLI and written to `stdout`.
@@ -872,7 +956,8 @@ Debug builds made with `CODE_SIGNING_ALLOWED=NO` are signed ad hoc,
 so they have no team to check and no App Sandbox entitlement.
 In Debug builds only,
 each side also accepts a peer that has the expected identifier
-(`imcp-server`, `iMCP` or `co.dododo.iMCP` for the app,
+(`imcp-server` or `imcp` for the CLI,
+`iMCP` or `co.dododo.iMCP` for the app,
 or `SignatureService` or `co.dododo.iMCP.SignatureService` for the service),
 and an unsandboxed app listens at
 `~/Library/Caches/co.dododo.iMCP/imcp.sock`,

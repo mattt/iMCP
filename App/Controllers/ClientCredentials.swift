@@ -112,6 +112,10 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     var signature: ClientSignature?
     /// When this client last connected or ran a tool, or `nil` if not recorded yet.
     var lastUsedAt: Date? = nil
+    /// Whether `imcp auth login` made the record, or `nil` for a record of any other client.
+    ///
+    /// The name doesn't tell: another client can report the same one.
+    var isCommandLine: Bool? = nil
 
     /// The name to show for the client: the signing identifier for a signature,
     /// or the stored name for a credential.
@@ -549,12 +553,19 @@ final class ClientCredentialStore {
     ///
     /// - Returns: The credential, which iMCP can't show again,
     ///   and the stored record.
-    func issue(name: String, trusted: Bool) throws -> (credential: String, record: ClientRecord) {
+    func issue(
+        name: String,
+        trusted: Bool,
+        isCommandLine: Bool = false
+    ) throws -> (credential: String, record: ClientRecord) {
         let credential = ClientCredential.generate()
         guard let id = ClientCredential.identifier(for: credential) else {
             preconditionFailure("A generated credential has an identifier")
         }
-        let record = ClientRecord(id: id, name: name, issuedAt: now(), isTrusted: trusted)
+        var record = ClientRecord(id: id, name: name, issuedAt: now(), isTrusted: trusted)
+        if isCommandLine {
+            record.isCommandLine = true
+        }
         try storage.save(record)
         records[id] = record
         return (credential, record)
@@ -685,6 +696,16 @@ final class ClientCredentialStore {
         var wasTrustedByName: Bool
         /// What iMCP found out about the client's code signature.
         var verification: ClientVerification = .unidentified
+        /// The code that the dialog shows for a login of the command-line client, or `nil` for any other request.
+        ///
+        /// iMCP makes the code, and no other request shows one.
+        /// The name that an unverified program reports appears only in quotation marks in a note.
+        /// The title can show text that a developer chose: the signing identifier of a verified client.
+        var loginCode: LoginCode?
+
+        /// Whether the request is a login of the command-line client,
+        /// which gets a trusted credential when the person allows it.
+        var isLogin: Bool { loginCode != nil }
 
         /// The client whose signature iMCP verified, if it passes every check.
         var verifiedClient: VerifiedClient? {
@@ -728,8 +749,10 @@ final class ClientCredentialStore {
         /// a client could change its name to evade a cooldown,
         /// or claim another client's name to lock that client out.
         /// The limits on open and waiting requests bound such clients instead.
+        ///
+        /// A login has a key of its own: iMCP sets its name, so no other client can use the key.
         var cooldownKey: String? {
-            clientKey
+            isLogin ? "command-line-login" : clientKey
         }
 
         // MARK: Dialog text
@@ -751,6 +774,12 @@ final class ClientCredentialStore {
         var title: String {
             if let verifiedClient {
                 return "Allow “\(verifiedClient.signature.identifier)” to connect to iMCP?"
+            }
+            if isLogin {
+                // iMCP gives the client this name itself. The name doesn't show who asked:
+                // a program can send the login and then become the genuine `imcp` with `exec`,
+                // so the signature check passes. See ``identityNote``.
+                return "Allow “\(claimedName)” to connect to iMCP?"
             }
             return "Allow an unverified app to connect to iMCP?"
         }
@@ -776,6 +805,12 @@ final class ClientCredentialStore {
         /// or `nil` for a verified client.
         var identityNote: String? {
             guard verifiedClient == nil else { return nil }
+            if isLogin {
+                return """
+                    iMCP can’t tell which program asked. \
+                    Allow this only if you just ran “imcp auth login” and your terminal shows the same code.
+                    """
+            }
             if let record {
                 return "It has the credential that iMCP created for “\(record.name)”."
             }
@@ -792,6 +827,7 @@ final class ClientCredentialStore {
         /// An unsandboxed process can also hand an app's connection to another process,
         /// so trusting an app's signature trusts such processes too.
         var sharedAccessNote: String? {
+            if isLogin { return "Other apps and scripts that run imcp get the same access." }
             guard let verifiedClient else { return nil }
             guard verifiedClient.isApplication else {
                 return "Other apps that run it get the same access."
@@ -813,7 +849,7 @@ final class ClientCredentialStore {
         ///
         /// iMCP issues a credential only for an unverified client without one that iMCP knows.
         var alwaysAllowNote: String? {
-            guard verifiedClient == nil, record == nil else { return nil }
+            guard verifiedClient == nil, record == nil, !isLogin else { return nil }
             return "iMCP gives you a credential to add to the client’s settings."
         }
 

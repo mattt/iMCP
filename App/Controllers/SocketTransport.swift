@@ -18,6 +18,8 @@ actor SocketTransport: Transport {
     private let continuation: AsyncThrowingStream<Data, Swift.Error>.Continuation
     private var isConnected = false
     private var isClosed = false
+    private var closesAfterDenial = false
+    private var isSendingLastMessage = false
 
     /// Creates a transport that owns `descriptor` and closes it when the transport disconnects.
     init(descriptor: Int32, logger: Logger? = nil) {
@@ -68,6 +70,10 @@ actor SocketTransport: Transport {
 
     /// Closes the socket, whether or not the transport connected.
     func disconnect() async {
+        closeNow()
+    }
+
+    private func closeNow() {
         guard !isClosed else { return }
         isClosed = true
         isConnected = false
@@ -75,9 +81,42 @@ actor SocketTransport: Transport {
         continuation.finish()
     }
 
+    /// Sends nothing more except the error response that denies `initialize`,
+    /// and closes the socket after it.
+    ///
+    /// A client can send other requests with `initialize`, and their answers can come first,
+    /// so the transport looks for the denial itself.
+    func disconnectAfterDenial() {
+        closesAfterDenial = true
+    }
+
+    /// Whether `message` is the error response that ``ConnectionApprovalGate`` denies `initialize` with.
+    private static func isDenial(_ message: Data) -> Bool {
+        struct Response: Decodable {
+            struct Failure: Decodable { var code: Int }
+            var error: Failure?
+        }
+        let response = try? JSONDecoder().decode(Response.self, from: message)
+        return response?.error?.code == MCPError.connectionClosed.code
+    }
+
     func send(_ data: Data) async throws {
-        guard isConnected else {
+        guard isConnected, !isSendingLastMessage else {
             throw MCPError.transportError(POSIXError(.ENOTCONN))
+        }
+        // The actor can start another send while this one waits for the write.
+        // Only this message goes out; a later send fails.
+        let isLastMessage = closesAfterDenial
+        if isLastMessage {
+            guard Self.isDenial(data) else {
+                throw MCPError.transportError(POSIXError(.ENOTCONN))
+            }
+            isSendingLastMessage = true
+        }
+        defer {
+            if isLastMessage {
+                closeNow()
+            }
         }
 
         var message = data
@@ -102,6 +141,36 @@ actor SocketTransport: Transport {
     }
 }
 
+/// Watches a socket whose peer only waits for an answer, and reports once if the peer goes away.
+final class SocketPeerMonitor: Sendable {
+    private let source: any DispatchSourceRead
+    private let cancellation = DispatchGroup()
+
+    /// Starts watching `descriptor`, which must stay open until ``stop()`` returns.
+    init(descriptor: Int32, onClose: @escaping @Sendable () -> Void) {
+        source = DispatchSource.makeReadSource(
+            fileDescriptor: descriptor,
+            queue: DispatchQueue(label: "me.mattt.iMCP.socket-peer")
+        )
+        cancellation.enter()
+        source.setCancelHandler { [cancellation] in cancellation.leave() }
+        source.setEventHandler { [source] in
+            guard !source.isCancelled, !LocalSocket.isPeerWaiting(on: descriptor) else { return }
+            source.cancel()
+            onClose()
+        }
+        source.activate()
+    }
+
+    /// Stops watching, and returns when the descriptor is no longer in use.
+    func stop() async {
+        source.cancel()
+        await withCheckedContinuation { continuation in
+            cancellation.notify(queue: .global()) { continuation.resume() }
+        }
+    }
+}
+
 /// Splits a byte stream into newline-delimited messages.
 ///
 /// Not thread-safe: use it from one serial queue.
@@ -117,9 +186,13 @@ final class LineFramer: @unchecked Sendable {
 
     /// Adds `data` and returns the complete, nonblank messages it finishes.
     func append(_ data: Data) throws -> [Data] {
+        // What was pending has no newline, so only the new bytes are searched.
+        // Searching all of a long message again for each chunk takes quadratic time.
+        var searched = pending.count
         pending.append(data)
         var messages: [Data] = []
-        while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
+        while let newline = pending[(pending.startIndex + searched)...].firstIndex(of: UInt8(ascii: "\n")) {
+            searched = 0
             let message = Data(pending[..<newline])
             pending.removeSubrange(...newline)
             guard message.count <= maximumLength else { throw MessageTooLong() }

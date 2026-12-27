@@ -5,6 +5,14 @@ import Ontology
 import XCTest
 
 final class ContactsTests: XCTestCase {
+    func testSearchKeepsTheContactsThatEveryFilterFinds() {
+        let (a, b, c) = (CNMutableContact(), CNMutableContact(), CNMutableContact())
+        XCTAssertEqual(ContactsService.contactsInEveryResult([[a, b, c], [c, a]]), [a, c])
+        XCTAssertEqual(ContactsService.contactsInEveryResult([[a, b, c], [c, a], [c]]), [c])
+        XCTAssertEqual(ContactsService.contactsInEveryResult([[b, a]]), [b, a])
+        XCTAssertEqual(ContactsService.contactsInEveryResult([[a], []]), [])
+    }
+
     // MARK: - Arguments
 
     private func contactWithLists() -> CNMutableContact {

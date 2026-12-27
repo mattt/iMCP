@@ -44,6 +44,10 @@ struct ConnectionApprovalView: View {
                 }
             }
 
+            if let code = request.loginCode {
+                LoginCodeView(code: code)
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(notes, id: \.self) { note in
                     Text(note)
@@ -51,15 +55,18 @@ struct ConnectionApprovalView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle(request.alwaysAllowLabel, isOn: $alwaysAllow)
-                    .toggleStyle(.checkbox)
-                if let note = request.alwaysAllowNote {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 20)
+            // A login always trusts the command-line client, so it has no checkbox.
+            if !request.isLogin {
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle(request.alwaysAllowLabel, isOn: $alwaysAllow)
+                        .toggleStyle(.checkbox)
+                    if let note = request.alwaysAllowNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
                 }
             }
 
@@ -95,6 +102,24 @@ struct ConnectionApprovalView: View {
             request.sharedAccessNote,
             request.legacyNameNote,
         ].compactMap { $0 }
+    }
+}
+
+/// The code of a login, which the terminal shows too.
+private struct LoginCodeView: View {
+    let code: LoginCode
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Login code")
+                .foregroundStyle(.secondary)
+            Text(code.text)
+                .font(.system(.largeTitle, design: .monospaced))
+                .fontWeight(.semibold)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Login code")
+        .accessibilityValue(code.spokenText)
     }
 }
 
@@ -311,6 +336,15 @@ class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
         ConnectionApprovalView(
             request: Fixtures.knownCredentialRequest,
             enabledServiceNames: ["Calendar"],
+            onApprove: { _ in },
+            onDeny: {}
+        )
+    }
+
+    #Preview("Command-line login") {
+        ConnectionApprovalView(
+            request: Fixtures.loginRequest,
+            enabledServiceNames: ["Calendar", "Contacts"],
             onApprove: { _ in },
             onDeny: {}
         )

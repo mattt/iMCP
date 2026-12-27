@@ -73,6 +73,12 @@ extension Tool {
 /// For any other error, the client gets only the domain and code.
 protocol ClientReadableError: LocalizedError {}
 
+/// An error that a tool throws when a setting in iMCP refuses the call.
+protocol ToolRefusalError: ClientReadableError {
+    /// Why the call was refused, or `nil` if the error is about something else.
+    var refusal: ToolRefusal? { get }
+}
+
 extension CallTool.Result {
     /// Creates the result that reports a tool's error to the client,
     /// or throws a `CancellationError` again if the call was cancelled.
@@ -86,7 +92,12 @@ extension CallTool.Result {
             throw error
         }
         let message = Self.message(for: error)
-        self.init(content: [.text(text: "Error: \(message)", annotations: nil, _meta: nil)], isError: true)
+        let text = "Error: \(message)"
+        if let refusal = (error as? any ToolRefusalError)?.refusal {
+            self.init(refusal: refusal, text: text)
+        } else {
+            self.init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: true)
+        }
     }
 
     /// Returns the text that tells the client what went wrong.
