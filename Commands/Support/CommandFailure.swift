@@ -42,6 +42,15 @@ struct CommandFailure: Error, Equatable {
         message: "Couldn't connect to iMCP. Open iMCP and check that its server is turned on."
     )
 
+    /// An app from before an update that is still running closes the connection of a newer `imcp`.
+    static let closedConnection = CommandFailure(
+        code: .unavailable,
+        message: """
+            iMCP closed the connection without an answer. Check that its server is on and that it's up to date. \
+            If you just updated iMCP, quit it and open it again.
+            """
+    )
+
     static func untrustedApp(_ error: any Error) -> CommandFailure {
         CommandFailure(code: .unavailable, message: "\(error).")
     }

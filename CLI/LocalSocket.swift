@@ -568,7 +568,7 @@ enum LocalSocket {
     }
 }
 
-/// The first line that `imcp-server` sends after it verifies the app,
+/// The first line that `imcp-server` or `imcp` sends after it verifies the app,
 /// before any MCP messages.
 struct LocalSocketHello: Codable, Equatable {
     /// The longest hello the app reads, excluding the newline.
@@ -578,8 +578,18 @@ struct LocalSocketHello: Codable, Equatable {
     /// in the client's MCP server settings.
     static let credentialEnvironmentVariable = "IMCP_CLIENT_CREDENTIAL"
 
-    /// The version of this exchange that this build sends and accepts.
-    static let currentVersion = 1
+    /// The version that `imcp-server` sends. Every release of iMCP accepts it.
+    static let serverVersion = 1
+
+    /// The version that the commands of `imcp` send, for a call, a login, or a logout.
+    ///
+    /// iMCP 1.10.0 and earlier accept only version 1, and ignore the fields that a command needs.
+    /// Such an app can still be running after an update.
+    /// It closes a connection with this version at once, and never opens a dialog for it.
+    static let commandVersion = 2
+
+    /// The versions of this exchange that this build accepts.
+    static let acceptedVersions: Set<Int> = [serverVersion, commandVersion]
 
     /// The version of this exchange.
     var version: Int
@@ -604,7 +614,7 @@ struct LocalSocketHello: Codable, Equatable {
     /// Whether the connection asks the app to approve the command-line client and issue it a credential,
     /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
     ///
-    /// This field and the three after it are optional in version 1, like ``evidence``.
+    /// This field and the three after it make the hello one of ``commandVersion``.
     var login: Bool?
 
     /// Whether `imcp` shows the ``LoginCode`` that the app sends for a ``login``.
@@ -616,15 +626,15 @@ struct LocalSocketHello: Codable, Equatable {
     ///
     /// With `false`, the app approves only a trusted credential and otherwise denies the connection at once,
     /// so that a command in a script never opens a dialog.
-    /// iMCP 1.10.0 and earlier ignore this field and can show a dialog.
     var prompt: Bool?
 
     /// Whether the connection asks the app to remove the record for ``credential``,
     /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
     var logout: Bool?
 
+    /// Creates a hello of ``commandVersion`` if it has a field that only `imcp` sends,
+    /// or else of ``serverVersion``.
     init(
-        version: Int = currentVersion,
         credential: String? = nil,
         evidence: ClientEvidence? = nil,
         unidentifiedReason: String? = nil,
@@ -633,7 +643,8 @@ struct LocalSocketHello: Codable, Equatable {
         prompt: Bool? = nil,
         logout: Bool? = nil
     ) {
-        self.version = version
+        let isCommand = [login, showsCode, prompt, logout].contains { $0 != nil }
+        version = isCommand ? Self.commandVersion : Self.serverVersion
         self.credential = credential
         self.evidence = evidence
         self.unidentifiedReason = unidentifiedReason
@@ -729,10 +740,10 @@ struct LocalSocketHello: Codable, Equatable {
 
     /// Decodes a hello from a line without its newline.
     ///
-    /// - Throws: ``Error/unsupportedVersion(_:)`` unless the hello's version is ``currentVersion``.
+    /// - Throws: ``Error/unsupportedVersion(_:)`` unless ``acceptedVersions`` has the hello's version.
     static func decode(_ line: Data) throws -> Self {
         let hello = try JSONDecoder().decode(Self.self, from: line)
-        guard hello.version == currentVersion else {
+        guard acceptedVersions.contains(hello.version) else {
             throw Error.unsupportedVersion(hello.version)
         }
         return hello

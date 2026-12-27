@@ -47,11 +47,16 @@ final class StubApp: @unchecked Sendable {
         case code
         /// The app sends this line in place of the code.
         case first(LocalSocketReply)
-        /// The app ignores the login and waits for an MCP message, as iMCP 1.9.1 does.
+        /// The app takes the login and never answers.
         case silent
     }
 
     var loginProtocol = LoginProtocol.code
+
+    /// Whether the app takes only the hello of `imcp-server` and closes any other connection,
+    /// as iMCP 1.10.0 and earlier do.
+    var isFromBeforeCommands = false
+
     private var _dialogs: [ClientCredentialStore.Request] = []
     /// The requests that the app showed in a dialog for a login.
     var dialogs: [ClientCredentialStore.Request] { lock.withLock { _dialogs } }
@@ -113,6 +118,7 @@ final class StubApp: @unchecked Sendable {
             let hello = try? LocalSocketHello.decode(line)
         else { return void(close(descriptor)) }
         lock.withLock { _hellos.append(hello) }
+        if isFromBeforeCommands, hello.version != 1 { return void(close(descriptor)) }
         Task { @MainActor in
             var sessions = CredentialSessions()
             switch hello.purpose {

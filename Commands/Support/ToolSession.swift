@@ -45,9 +45,7 @@ final class ToolSession {
     private var searched = 0
     private var lastID = 0
 
-    /// Connects to the app and initializes a session, and asks the app not to open a dialog.
-    ///
-    /// iMCP 1.10.0 and earlier don't know that request and can show a dialog.
+    /// Connects to the app and initializes a session that never opens a dialog.
     ///
     /// - Throws: ``CommandFailure`` with the code for an app that isn't running,
     ///   fails the signature check, or doesn't approve the credential.
@@ -90,11 +88,7 @@ final class ToolSession {
             )
             return try LocalSocketReply.decode(line)
         } catch {
-            throw CommandFailure(
-                code: .unavailable,
-                message:
-                    "iMCP closed the connection without an answer. Check that its server is on and it's up to date."
-            )
+            throw CommandFailure.closedConnection
         }
     }
 
@@ -266,11 +260,9 @@ final class ToolSession {
             }
             throw source == .environment ? CommandFailure.environmentCredentialNotApproved : .notApproved
         } catch is Closed {
-            // The app closes without an answer when its server is off or it rejects the signature of `imcp`.
-            throw CommandFailure(
-                code: .unavailable,
-                message: "iMCP closed the connection. Check that its server is on and that it's up to date."
-            )
+            // The app closes without an answer when its server is off, it rejects the signature of `imcp`,
+            // or it's from before ``LocalSocketHello/commandVersion``.
+            throw CommandFailure.closedConnection
         }
         // The tool's own time isn't limited: a tool can wait for the person.
         timeout = timeval()

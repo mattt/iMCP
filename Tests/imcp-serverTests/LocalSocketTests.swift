@@ -439,7 +439,7 @@ final class LocalSocketTests: XCTestCase {
     }
 
     func testHelloRejectsUnknownVersion() throws {
-        for version in [0, 2] {
+        for version in [0, 3] {
             let line = Data(#"{"version":\#(version)}"#.utf8)
             XCTAssertThrowsError(try LocalSocketHello.decode(line)) { error in
                 XCTAssertEqual(error as? LocalSocketHello.Error, .unsupportedVersion(version))
@@ -447,6 +447,7 @@ final class LocalSocketTests: XCTestCase {
         }
         XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"credential":"x"}"#.utf8)))
         XCTAssertEqual(try LocalSocketHello.decode(Data(#"{"version":1}"#.utf8)), LocalSocketHello())
+        XCTAssertEqual(try LocalSocketHello.decode(Data(#"{"version":2}"#.utf8)).version, 2)
     }
 
     func testHelloRoundTrips() throws {

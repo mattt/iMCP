@@ -33,14 +33,14 @@ final class CommandLineClientTests: XCTestCase {
         let login = LocalSocketHello(credential: "imcp_old", login: true, showsCode: true)
         XCTAssertEqual(
             String(decoding: try login.encoded(), as: UTF8.self),
-            #"{"credential":"imcp_old","login":true,"showsCode":true,"version":1}"# + "\n"
+            #"{"credential":"imcp_old","login":true,"showsCode":true,"version":2}"# + "\n"
         )
         XCTAssertEqual(try LocalSocketHello.decode(try login.encoded().dropLast()), login)
 
         let command = LocalSocketHello(credential: "imcp_x", prompt: false)
         XCTAssertEqual(
             String(decoding: try command.encoded(), as: UTF8.self),
-            #"{"credential":"imcp_x","prompt":false,"version":1}"# + "\n"
+            #"{"credential":"imcp_x","prompt":false,"version":2}"# + "\n"
         )
         XCTAssertEqual(try LocalSocketHello.decode(try command.encoded().dropLast()), command)
 
@@ -82,23 +82,16 @@ final class CommandLineClientTests: XCTestCase {
         XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"version":1,"login":true,"showsCode":"yes"}"#.utf8)))
     }
 
-    func testOlderDecoderAcceptsNewFields() throws {
-        /// The hello as the app decoded it before these fields.
-        struct OlderHello: Decodable {
-            var version: Int
-            var credential: String?
-        }
-        let line = try LocalSocketHello(
-            credential: "imcp_x",
-            login: true,
-            showsCode: true,
-            prompt: false,
-            logout: false
-        )
-        .encoded()
-        let older = try JSONDecoder().decode(OlderHello.self, from: line.dropLast())
-        XCTAssertEqual(older.version, 1)
-        XCTAssertEqual(older.credential, "imcp_x")
+    /// iMCP 1.10.0 and earlier accept only version 1, so they take `imcp-server` and refuse a command.
+    func testEachKindOfSessionSendsItsVersion() throws {
+        let server = LocalSocketHello.fromEnvironment([LocalSocketHello.credentialEnvironmentVariable: "imcp_x"])
+        XCTAssertEqual(server.credential, "imcp_x")
+        XCTAssertEqual(server.version, 1)
+        XCTAssertEqual(LocalSocketHello.fromEnvironment([:], unidentifiedReason: "reason").version, 1)
+
+        XCTAssertEqual(LocalSocketHello(credential: "imcp_x", prompt: false).version, 2)
+        XCTAssertEqual(LocalSocketHello(login: true, showsCode: true).version, 2)
+        XCTAssertEqual(LocalSocketHello(credential: "imcp_x", logout: true).version, 2)
     }
 
     func testReplyRoundTrips() throws {

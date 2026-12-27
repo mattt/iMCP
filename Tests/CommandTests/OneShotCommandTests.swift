@@ -114,6 +114,23 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertEqual(login.exitCode, 3)
     }
 
+    /// An app that was open during an update can't show a dialog for a command or keep it waiting.
+    func testAppFromBeforeCommandsRefusesThemAtOnce() async throws {
+        app = try StubApp()
+        app.isFromBeforeCommands = true
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+        let start = ContinuousClock.now
+        for command in ["beep", "login", "logout"] {
+            let outcome = await runner.run(command == "beep" ? "utilities" : "auth", command)
+            XCTAssertEqual(outcome.exitCode, 3, command)
+            XCTAssertTrue(outcome.errors.contains("quit it and open it again"), outcome.errors)
+        }
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        XCTAssertEqual(app.hellos.map(\.version), [2, 2, 2])
+        XCTAssertTrue(app.dialogs.isEmpty)
+        XCTAssertNotNil(runner.credentials.credential, "A failed logout keeps the credential")
+    }
+
     func testUnknownCredentialIsNotApproved() async throws {
         app = try StubApp()
         var runner = CommandRunner(app: app, credential: ClientCredential.generate())
