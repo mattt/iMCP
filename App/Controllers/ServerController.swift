@@ -203,7 +203,8 @@ enum ServiceRegistry {
             ),
             ServiceConfig(
                 name: "Photos",
-                summary: "Find photos and videos by album, date, type, or place, and view them as images.",
+                summary:
+                    "Find photos and videos by album, date, type, or place, view them as images, and find the objects and text in them on this Mac.",
                 iconName: "photo.on.rectangle",
                 color: .pink,
                 service: PhotosService.shared,
@@ -288,7 +289,7 @@ final class ServerController: ObservableObject {
     @AppStorage("musicEnabled") private var musicEnabled = false
     @AppStorage("notesEnabled") private var notesEnabled = false
     @AppStorage("phoneEnabled") private var phoneEnabled = false
-    @AppStorage("photosEnabled") private var photosEnabled = false
+    @AppStorage(PhotosService.enabledKey) private var photosEnabled = false
     @AppStorage("remindersEnabled") private var remindersEnabled = false
     @AppStorage("shortcutsEnabled") private var shortcutsEnabled = false
     @AppStorage("utilitiesEnabled") private var utilitiesEnabled = true  // Default enabled
@@ -461,10 +462,10 @@ final class ServerController: ObservableObject {
         approvalWindowController.showApprovalWindow(
             id: key,
             request: entry.request,
-            enabledServiceNames:
-                computedServiceConfigs
-                .filter { $0.binding.wrappedValue }
-                .map { $0.name },
+            enabledServiceNames: ClientCredentialStore.Request.serviceNames(
+                turnedOn: computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name),
+                includingUtilities: utilitiesEnabled
+            ),
             onApprove: { alwaysTrust in
                 self.finishApproval(key: key, approved: true, alwaysTrust: alwaysTrust)
             },
@@ -844,7 +845,8 @@ actor MCPConnectionManager {
         do {
             log.notice("Starting MCP server for connection: \(self.connectionID)")
             // Register handlers only after the user approves the connection.
-            // The handlers get the client from the approval, not from anything said before it.
+            // The handlers get the client from the approval,
+            // which uses the names in `initialize` only for a client that nothing else identifies.
             try await server.start(
                 transport: transport,
                 gate: approvalGate,
@@ -1420,7 +1422,11 @@ actor ServerNetworkManager {
             return ListTools.Result(tools: tools)
         }
 
-        await server.withApprovedMethodHandler(CallTool.self, gate: gate) { [weak self] params in
+        await server.withToolCallHandler(
+            gate: gate,
+            connectionID: connectionID,
+            client: client
+        ) { [weak self] params in
             guard let self = self else {
                 return CallTool.Result(
                     content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
@@ -1481,15 +1487,9 @@ actor ServerNetworkManager {
                             clientLabel: clientLabel,
                             clientName: clientName,
                             operation: {
-                                try await ToolCallContext.withCall(
-                                    connectionID: connectionID,
-                                    client: client,
-                                    operation: {
-                                        try await service.call(
-                                            tool: params.name,
-                                            with: params.arguments ?? [:]
-                                        )
-                                    }
+                                try await service.call(
+                                    tool: params.name,
+                                    with: params.arguments ?? [:]
                                 )
                             }
                         )
@@ -1544,6 +1544,9 @@ actor ServerNetworkManager {
         log.notice(
             "Updated service bindings: \(newBindings.count) services, on: \(enabled.joined(separator: ", "), privacy: .public)"
         )
+
+        // This runs at launch and after each change to a service's switch.
+        PhotosService.shared.warmVisionModelsIfNeeded()
 
         // Notify clients that tool availability may have changed.
         Task {
