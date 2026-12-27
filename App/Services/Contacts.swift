@@ -25,13 +25,13 @@ private let contactKeys =
     ] as [CNKeyDescriptor]
 
 /// The properties of a contact that `contacts_create` and `contacts_update` accept.
-private func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> {
+func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> {
     /// Describes a property whose value replaces a whole list of the contact.
     func list(_ values: String, _ value: String) -> String {
-        let description = "\(values) as an object with one \(value) for each label."
+        let description = "\(values) as an object with one \(value) for each label. An empty value is an error."
         guard isUpdate else { return description }
         return description
-            + " Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged."
+            + " Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged, or send an empty object to remove them all."
     }
 
     return [

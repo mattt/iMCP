@@ -106,6 +106,63 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(contact.postalAddresses.map(\.value.city), [""])
     }
 
+    func testAnEmptyValueIsAnErrorAndChangesNothing() throws {
+        let cases: [(name: String, value: Value, label: String)] = [
+            ("phoneNumbers", ["mobile": ""], "mobile"),
+            ("phoneNumbers", ["mobile": " \n\t"], "mobile"),
+            ("phoneNumbers", ["work": "3", "Boat": ""], "Boat"),
+            ("emailAddresses", ["home": ""], "home"),
+            ("emailAddresses", ["home": "\u{A0}"], "home"),
+            ("postalAddresses", ["work": ["street": ""]], "work"),
+            ("postalAddresses", ["work": ["streetAddress": " ", "city": "", "country": .null]], "work"),
+        ]
+        for (name, value, label) in cases {
+            let contact = contactWithLists()
+            XCTAssertThrowsError(try contact.populate(from: ["familyName": "Chen", name: value]), "\(name) \(value)") {
+                XCTAssertEqual(
+                    $0.localizedDescription,
+                    "Invalid argument: \(name).\(label) is empty. To leave a value out of the list, omit its label. To remove every value, send an empty object, {}, as \(name)."
+                )
+            }
+            XCTAssertEqual(contact.familyName, "")
+            XCTAssertEqual(contact.phoneNumbers.map(\.value.stringValue), ["1", "2"])
+            XCTAssertEqual(contact.emailAddresses.map(\.value), ["a@example.com"])
+            XCTAssertEqual(contact.postalAddresses.map(\.value.street), ["1 Main St"])
+
+            // contacts_create fills a new contact in the same way.
+            XCTAssertThrowsError(try CNMutableContact().populate(from: ["givenName": "Avery", name: value]))
+        }
+    }
+
+    func testAnEmptyObjectRemovesEveryValue() throws {
+        let contact = contactWithLists()
+        try contact.populate(from: ["phoneNumbers": [:]])
+        XCTAssertEqual(contact.phoneNumbers, [])
+        XCTAssertEqual(contact.emailAddresses.count, 1)
+        XCTAssertEqual(contact.postalAddresses.count, 1)
+        try contact.populate(from: ["emailAddresses": [:], "postalAddresses": [:]])
+        XCTAssertEqual(contact.emailAddresses, [])
+        XCTAssertEqual(contact.postalAddresses, [])
+    }
+
+    func testAnAddressCanHaveAnEmptyField() throws {
+        let contact = contactWithLists()
+        try contact.populate(from: ["postalAddresses": ["work": ["street": "", "city": "Portland"]]])
+        XCTAssertEqual(contact.postalAddresses.map(\.value.city), ["Portland"])
+    }
+
+    func testTheListsSayHowToRemoveValues() throws {
+        for isUpdate in [true, false] {
+            let properties = contactProperties(isUpdate: isUpdate)
+            for name in ["phoneNumbers", "emailAddresses", "postalAddresses"] {
+                let schema = try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(properties[name]))
+                let description = try XCTUnwrap(schema.objectValue?["description"]?.stringValue)
+                XCTAssertTrue(description.contains("An empty value is an error"), description)
+                XCTAssertEqual(description.contains("send an empty object to remove them all"), isUpdate, description)
+            }
+        }
+    }
+
     func testAListReplacesOnlyItsOwnValues() throws {
         let contact = contactWithLists()
         try contact.populate(from: ["phoneNumbers": ["mobile": "3"], "emailAddresses": .null])

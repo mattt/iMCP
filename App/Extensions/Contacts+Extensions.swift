@@ -29,7 +29,7 @@ extension CNMutableContact {
     /// Populate a contact from provided arguments dictionary
     ///
     /// The phone numbers, email addresses, and postal addresses each replace the contact's whole list.
-    /// - Throws: An error that names the first value of the wrong type, before the contact changes.
+    /// - Throws: An error that names the first value that is empty or of the wrong type, before the contact changes.
     func populate(from arguments: [String: Value]) throws {
         try Self.validate(arguments)
 
@@ -56,7 +56,7 @@ extension CNMutableContact {
         // Set phone numbers
         if case let .object(phoneNumbers) = arguments["phoneNumbers"] {
             self.phoneNumbers = phoneNumbers.compactMap { entry in
-                guard case let .string(value) = entry.value, !value.isEmpty else { return nil }
+                guard case let .string(value) = entry.value else { return nil }
                 return CNLabeledValue(
                     label: CNContactLabel.from(string: entry.key),
                     value: CNPhoneNumber(stringValue: value)
@@ -67,7 +67,7 @@ extension CNMutableContact {
         // Set email addresses
         if case let .object(emailAddresses) = arguments["emailAddresses"] {
             self.emailAddresses = emailAddresses.compactMap { entry in
-                guard case let .string(value) = entry.value, !value.isEmpty else { return nil }
+                guard case let .string(value) = entry.value else { return nil }
                 return CNLabeledValue(
                     label: CNContactLabel.from(string: entry.key),
                     value: value as NSString
@@ -102,10 +102,9 @@ extension CNMutableContact {
         }
     }
 
-    /// Throws unless each argument has the type that ``populate(from:)`` reads.
+    /// Throws unless each argument has a value that ``populate(from:)`` can read.
     ///
-    /// Without this check, a value of the wrong type would be left out of the list that replaces the contact's own,
-    /// and the value that the contact had would be lost.
+    /// Each list replaces the contact's own, so a value that was left out without an error would be lost.
     /// An argument that is null counts as absent, as it does for the other tools.
     private static func validate(_ arguments: [String: Value]) throws {
         for name in ["givenName", "familyName", "organizationName", "jobTitle"] {
@@ -121,9 +120,10 @@ extension CNMutableContact {
         ] {
             let form = "an object with a string for each label, such as \(example)"
             for (label, value) in try object(name, in: arguments, form: form) ?? [:] {
-                guard case .string = value else {
+                guard case .string(let text) = value else {
                     throw ArgumentError.invalid("\(name).\(label) must be a string; \(name) is \(form)")
                 }
+                if isBlank(text) { throw emptyValue(label, of: name) }
             }
         }
 
@@ -187,7 +187,21 @@ extension CNMutableContact {
         guard !names.isEmpty else {
             throw ArgumentError.invalid("\(path) must have at least one of \(accepted)")
         }
+        if addressFields.allSatisfy({ isBlank(address[keyPath: $0.property]) }) {
+            throw emptyValue(label, of: "postalAddresses")
+        }
         return address
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy(\.isWhitespace)
+    }
+
+    /// The error for a label without a value, which says how to do what the caller may have wanted.
+    private static func emptyValue(_ label: String, of name: String) -> ArgumentError {
+        .invalid(
+            "\(name).\(label) is empty. To leave a value out of the list, omit its label. To remove every value, send an empty object, {}, as \(name)."
+        )
     }
 
     private static func object(
