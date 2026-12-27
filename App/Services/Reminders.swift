@@ -42,7 +42,8 @@ func recurrenceRuleSchema(for noun: String, description: String) -> JSONSchema {
             "interval": .integer(
                 description: "Repeat every N units of the frequency",
                 default: .int(1),
-                minimum: 1
+                minimum: 1,
+                maximum: 999
             ),
             "daysOfTheWeek": .array(
                 description:
@@ -521,7 +522,7 @@ final class RemindersService: Service {
             // inputSchema is advertised, not enforced: `completed` belongs to
             // the update schema only, and a create that carried it would
             // otherwise silently create a completed reminder.
-            try Self.rejectUnknownKeys(arguments, allowed: Set(reminderProperties.keys))
+            try arguments.rejectUnknownKeys(allowed: Set(reminderProperties.keys))
 
             let reminder = EKReminder(eventStore: self.eventStore)
             reminder.title = title
@@ -631,8 +632,7 @@ final class RemindersService: Service {
 
             // inputSchema is advertised, not enforced: an unexpected key is
             // an error, not a silent no-op.
-            try Self.rejectUnknownKeys(
-                arguments,
+            try arguments.rejectUnknownKeys(
                 allowed: Set(reminderProperties.keys).union([
                     "identifier", "completed", "completion_date",
                 ])
@@ -740,7 +740,7 @@ final class RemindersService: Service {
                 )
             }
 
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier"])
 
             // Deletion uses its own store because removing a reminder runs a
             // consent check that can fail with EKErrorDomain 29 on the shared
@@ -817,7 +817,7 @@ final class RemindersService: Service {
                     userInfo: [NSLocalizedDescriptionKey: "List title is required"]
                 )
             }
-            try Self.rejectUnknownKeys(arguments, allowed: ["title", "color"])
+            try arguments.rejectUnknownKeys(allowed: ["title", "color"])
             let color = try Self.colorChange(arguments["color"])
 
             // Prefer the source of the default list (usually iCloud), falling back
@@ -891,7 +891,7 @@ final class RemindersService: Service {
                 )
             }
 
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name", "title"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier", "name", "title"])
             let list = try self.list(arguments)
 
             guard list.allowsContentModifications, !list.isImmutable else {
@@ -966,7 +966,7 @@ final class RemindersService: Service {
                 )
             }
 
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier", "name"])
             let list = try self.list(arguments)
 
             guard list.allowsContentModifications, !list.isImmutable, !list.isSubscribed else {
@@ -1008,7 +1008,7 @@ final class RemindersService: Service {
             annotations: .init(title: "Reminders Due Today", readOnlyHint: true, openWorldHint: false)
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["include_overdue"])
+            try arguments.rejectUnknownKeys(allowed: ["include_overdue"])
             let includeOverdue = try Self.boolArgument(arguments["include_overdue"], default: true)
             return try await self.view(.today(includeOverdue: includeOverdue))
         }
@@ -1035,7 +1035,7 @@ final class RemindersService: Service {
             )
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["days"])
+            try arguments.rejectUnknownKeys(allowed: ["days"])
             let days: Int?
             switch arguments["days"] {
             case nil: days = nil
@@ -1056,7 +1056,7 @@ final class RemindersService: Service {
             )
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: [])
+            try arguments.rejectUnknownKeys(allowed: [])
             return try await self.view(.overdue)
         }
 
@@ -1093,9 +1093,9 @@ final class RemindersService: Service {
             )
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(
-                arguments,
-                allowed: ["query", "include_completed", "list", "list_id", "limit", "offset"]
+            try arguments.rejectUnknownKeys(allowed: [
+                "query", "include_completed", "list", "list_id", "limit", "offset",
+            ]
             )
             guard case .string(let query) = arguments["query"] else {
                 throw RemindersInputError(code: "invalid_query", message: "query is required.")
@@ -1158,7 +1158,7 @@ final class RemindersService: Service {
             annotations: .init(title: "Get Reminder", readOnlyHint: true, openWorldHint: false)
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier"])
             guard case .string(let identifier) = arguments["identifier"],
                 let reminder = self.eventStore.calendarItem(withIdentifier: identifier)
                     as? EKReminder
@@ -1187,7 +1187,7 @@ final class RemindersService: Service {
             annotations: .init(title: "Get Reminder List", readOnlyHint: true, openWorldHint: false)
         ) { arguments in
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier", "name"])
             let list = try self.list(arguments)
             let reminders = try await self.fetch(
                 self.eventStore.predicateForReminders(in: [list])
@@ -1259,9 +1259,7 @@ final class RemindersService: Service {
                 )
             }
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(
-                arguments,
-                allowed: ["identifiers", "completed", "completion_date"]
+            try arguments.rejectUnknownKeys(allowed: ["identifiers", "completed", "completion_date"]
             )
             let plan = try Self.batchPlan(arguments["identifiers"])
             let completed = try Self.boolArgument(arguments["completed"], default: true)
@@ -1366,7 +1364,7 @@ final class RemindersService: Service {
                 )
             }
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifiers"])
+            try arguments.rejectUnknownKeys(allowed: ["identifiers"])
             let plan = try Self.batchPlan(arguments["identifiers"])
             // Deletion uses its own store; see reminders_delete.
             return self.runBatch(operation: "delete", plan: plan, store: EKEventStore()) {
@@ -1418,7 +1416,7 @@ final class RemindersService: Service {
                 openWorldHint: true
             )
         ) { arguments in
-            try Self.rejectUnknownKeys(arguments, allowed: ["query"])
+            try arguments.rejectUnknownKeys(allowed: ["query"])
             guard case .string(let query) = arguments["query"],
                 !query.trimmingCharacters(in: .whitespaces).isEmpty
             else {
@@ -1472,7 +1470,7 @@ final class RemindersService: Service {
                 )
             }
             try await self.requireAccess()
-            try Self.rejectUnknownKeys(arguments, allowed: ["identifier", "name", "title", "color"])
+            try arguments.rejectUnknownKeys(allowed: ["identifier", "name", "title", "color"])
             let list = try self.list(arguments)
             guard list.allowsContentModifications, !list.isImmutable else {
                 throw RemindersInputError(
@@ -2006,17 +2004,7 @@ final class RemindersService: Service {
         case .absent: break
         }
 
-        switch newStart {
-        case .set(let components): reminder.startDateComponents = components
-        case .clear: reminder.startDateComponents = nil
-        case .absent: break
-        }
-
-        switch newDue {
-        case .set(let components): reminder.dueDateComponents = components
-        case .clear: reminder.dueDateComponents = nil
-        case .absent: break
-        }
+        Self.setDates(of: reminder, start: newStart, due: newDue)
 
         if case .set(let priority) = newPriority {
             reminder.priority = priority
@@ -2037,6 +2025,31 @@ final class RemindersService: Service {
         }
         if let completionDate {
             reminder.completionDate = completionDate
+        }
+    }
+
+    /// Changes when a reminder starts and when it's due.
+    static func setDates(
+        of reminder: EKReminder,
+        start: PropertyChange<DateComponents>,
+        due: PropertyChange<DateComponents>
+    ) {
+        let oldDue = reminder.dueDateComponents
+
+        switch start {
+        case .set(let components): reminder.startDateComponents = components
+        case .clear: reminder.startDateComponents = nil
+        case .absent: break
+        }
+
+        switch due {
+        case .set(let components): reminder.dueDateComponents = components
+        case .clear: reminder.dueDateComponents = nil
+        case .absent:
+            // EventKit drops the time of the due date when a start loses or gains a time.
+            if case .set = start, oldDue?.hour != nil {
+                reminder.dueDateComponents = oldDue
+            }
         }
     }
 
@@ -2098,28 +2111,10 @@ final class RemindersService: Service {
     }
 
     /// A property as the update tools see it: untouched, changed, or cleared.
-    private enum PropertyChange<Value> {
+    enum PropertyChange<Value> {
         case absent
         case set(Value)
         case clear
-    }
-
-    /// inputSchema is advertised, not enforced and the schemas declare
-    /// `additionalProperties: false`, so an unexpected key is an error rather
-    /// than an ignored one that silently narrows the requested change.
-    private static func rejectUnknownKeys(
-        _ arguments: [String: Value],
-        allowed: Set<String>
-    ) throws {
-        if let unknown = arguments.keys.filter({ !allowed.contains($0) }).sorted().first {
-            throw NSError(
-                domain: "RemindersError",
-                code: 2,
-                userInfo: [
-                    NSLocalizedDescriptionKey: "Unknown property \"\(unknown)\"."
-                ]
-            )
-        }
     }
 
     private static func stringChange(
@@ -2328,12 +2323,12 @@ final class RemindersService: Service {
         var interval = 1
         if let intervalValue = config["interval"] {
             interval = try Self.integerValue(intervalValue, description: "Recurrence interval")
-            guard interval >= 1 else {
+            guard (1 ... 999).contains(interval) else {
                 throw NSError(
                     domain: "RemindersError",
                     code: 2,
                     userInfo: [
-                        NSLocalizedDescriptionKey: "Recurrence interval must be at least 1."
+                        NSLocalizedDescriptionKey: "Recurrence interval must be 1 to 999."
                     ]
                 )
             }

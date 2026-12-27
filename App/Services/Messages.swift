@@ -22,6 +22,9 @@ private let maxLoadedParticipants = 100
 private let maxChatParticipants = 100
 private let defaultAttachmentMaxBytes = 25 * 1024 * 1024
 
+/// The most messages that one `messages_fetch` call reads to find those that match `query` or `isRead`.
+private let maxScannedMessages = 50_000
+
 /// Files are served base64-encoded, so one read allocates several times the
 /// file's size; the ceiling keeps a single call from taking the process down.
 private let maxAttachmentMaxBytes = 100 * 1024 * 1024
@@ -37,18 +40,13 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     /// panel delegate enables that folder for that panel alone.
     private var activePanelAcceptsAttachments = false
 
-    func activate() async throws {
-        try await activate(offeringUpgrade: true)
-    }
-
     /// Makes sure the database is reachable, asking for the Messages folder when nothing is
-    /// granted yet. `offeringUpgrade` decides what happens with a grant on `chat.db` alone, as
-    /// earlier versions requested: that grant cannot reach the write-ahead log next to it,
-    /// where Messages keeps everything since its last checkpoint, so the newest messages stay
-    /// invisible for hours. The menu-bar toggle passes `true` and offers the folder; tool calls
-    /// pass `false` and keep working with the old grant instead of parking the whole server
-    /// behind a modal alert that nobody may be there to answer.
-    private func activate(offeringUpgrade: Bool) async throws {
+    /// granted yet. A grant on `chat.db` alone, as earlier versions requested, cannot reach
+    /// the write-ahead log next to it, where Messages keeps everything since its last checkpoint,
+    /// so the newest messages stay invisible for hours. This offers the folder in its place.
+    ///
+    /// Only the switch in the menu or in Settings calls this. Tool calls use `checkDatabaseAccess`.
+    func activate() async throws {
         log.debug("Starting message service activation")
 
         if canAccessDatabaseAtDefaultPath {
@@ -65,9 +63,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 // Existing installs already hold the Messages folder grant;
                 // offer the Attachments grant they are missing. Dismissing
                 // keeps the service on; only attachment reads stay limited.
-                if offeringUpgrade,
-                    UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil
-                {
+                if UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil {
                     await offerAttachmentsGrant()
                 }
                 return
@@ -76,19 +72,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             case nil:
                 break
             }
-        }
-
-        if upgrading, !offeringUpgrade {
-            let isFirstWarning = fileGrantWarningLogged.withLock { logged in
-                defer { logged = true }
-                return !logged
-            }
-            if isFirstWarning {
-                log.warning(
-                    "The Messages grant covers chat.db alone, so messages since its last checkpoint are not visible. Switch Messages off and on in the iMCP menu to grant the Messages folder."
-                )
-            }
-            return
         }
 
         log.debug("Opening folder picker for manual database selection")
@@ -111,17 +94,41 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
         storeBookmark(for: selectedURL)
 
         // The Attachments subfolder needs a grant of its own (see
-        // withAttachmentsGrantScope). Offer it in the same user-initiated
-        // flow only — a tool call that just walked the Messages picker must
-        // not stack a second modal panel on top. Declining leaves only
+        // withAttachmentsGrantScope). Declining leaves only
         // messages_attachment_read unable to read files.
-        if offeringUpgrade,
-            UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil
-        {
+        if UserDefaults.standard.data(forKey: messagesAttachmentsBookmarkKey) == nil {
             await offerAttachmentsGrant()
         }
 
         log.debug("Successfully activated message service")
+    }
+
+    /// Throws unless the database is readable, without asking for access.
+    ///
+    /// A tool call can arrive when nobody is at the Mac,
+    /// so it must not park the server behind an alert or a folder picker,
+    /// and concurrent calls must not stack them.
+    /// A grant on `chat.db` alone still works here, with a warning in the log.
+    private func checkDatabaseAccess() throws {
+        if canAccessDatabaseAtDefaultPath {
+            return
+        }
+        guard UserDefaults.standard.data(forKey: messagesDatabaseBookmarkKey) != nil else {
+            throw DatabaseAccessError.accessNotGranted
+        }
+        guard canAccessDatabaseUsingBookmark, let grant = try? resolveBookmarkedGrant() else {
+            throw DatabaseAccessError.grantUnusable
+        }
+        guard case .file = grant else { return }
+        let isFirstWarning = fileGrantWarningLogged.withLock { logged in
+            defer { logged = true }
+            return !logged
+        }
+        if isFirstWarning {
+            log.warning(
+                "The Messages grant covers chat.db alone, so messages since its last checkpoint are not visible. Switch Messages off and on in the iMCP menu to grant the Messages folder."
+            )
+        }
     }
 
     var isActivated: Bool {
@@ -178,7 +185,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
 
             // The grant must stay open until the last read: SQLite opens the write-ahead log lazily.
             let access = try self.openDatabase()
@@ -212,10 +219,12 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                         format: .dateTime
                     ),
                     "query": .string(
-                        description: "Search term to filter messages by content"
+                        description:
+                            "Search term to filter messages by content. Searches the newest \(maxScannedMessages) messages that match the other arguments; truncated is true if there are more and the limit wasn't reached. To search the older ones, pass searchedBackTo from the result as end"
                     ),
                     "isRead": .boolean(
-                        description: "If true, fetch read messages; if false, unread incoming; if omitted, fetch all"
+                        description:
+                            "If true, fetch read messages; if false, unread incoming; if omitted, fetch all. Reads as many messages as query does"
                     ),
                     "limit": .integer(
                         description: "Maximum messages to return",
@@ -236,7 +245,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             )
         ) { arguments in
             log.debug("Starting message fetch with arguments: \(arguments)")
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
 
             let participants = try Self.participants(from: arguments["participants"])
 
@@ -281,7 +290,6 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             let access = try self.openDatabase()
             defer { access.stop() }
             let db = access.database
-            var messages: [[String: Value]] = []
 
             log.debug("Fetching handles for participants: \(participants)")
             let handles = try db.fetchParticipant(matching: participants)
@@ -299,83 +307,14 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             if let dateRange {
                 predicates.append(.dateRange(dateRange))
             }
-            let request = FetchRequest<Message>(
-                predicate: .and(predicates),
-                limit: max(limit ?? defaultLimit, 1024)
+            return try Self.messages(
+                matching: .and(predicates),
+                query: searchTerm,
+                isRead: isReadFilter,
+                limit: limit ?? defaultLimit,
+                in: db,
+                attachments: { includeAttachments ? try self.attachments(ofMessages: $0, in: access) : [:] }
             )
-
-            let fetched = try db.fetch(request)
-            // Attachments are listed in one query per page (chat.db joins them by message rowid).
-            let attachmentsByMessage: [String: [[String: Value]]] =
-                includeAttachments
-                ? try self.attachments(ofMessages: fetched.map { $0.id.rawValue }, in: access)
-                : [:]
-
-            // Each chat is looked up once. The first message in a chat includes
-            // the chat's details, and later messages refer to the chat by its @id.
-            var conversations: Set<Chat.ID> = []
-
-            for message in fetched {
-                guard messages.count < (limit ?? defaultLimit) else { break }
-                let attachments = attachmentsByMessage[message.id.rawValue] ?? []
-                guard let text = Self.text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
-
-                if let isReadFilter {
-                    if isReadFilter {
-                        guard message.isRead else { continue }
-                    } else {
-                        guard !message.isFromMe, !message.isRead else { continue }
-                    }
-                }
-
-                let sender: String
-                if message.isFromMe {
-                    sender = "me"
-                } else if message.sender == nil {
-                    sender = "unknown"
-                } else {
-                    sender = message.sender!.rawValue
-                }
-
-                if let searchTerm {
-                    guard text.localizedCaseInsensitiveContains(searchTerm) else {
-                        continue
-                    }
-                }
-
-                var object: [String: Value] = [
-                    "@id": .string(message.id.description),
-                    "sender": [
-                        "@id": .string(sender)
-                    ],
-                    "text": .string(text),
-                    "createdAt": .string(message.date.formatted(.iso8601)),
-                    "isRead": .bool(message.isRead),
-                ]
-                if let readAt = message.readAt {
-                    object["dateRead"] = .string(readAt.formatted(.iso8601))
-                }
-                if !attachments.isEmpty {
-                    object["attachment"] = .array(attachments.map { .object($0) })
-                }
-
-                if let chatID = message.chatID {
-                    if conversations.insert(chatID).inserted {
-                        object["isPartOf"] = .object(try self.conversation(for: chatID, in: db))
-                    } else {
-                        object["isPartOf"] = ["@id": .string(chatID.rawValue)]
-                    }
-                }
-
-                messages.append(object)
-            }
-
-            log.debug("Successfully fetched \(messages.count) messages")
-            return [
-                "@context": "https://schema.org",
-                "@type": "Conversation",
-                "hasPart": Value.array(messages.map({ .object($0) })),
-            ]
         }
 
         Tool(
@@ -401,7 +340,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.activate(offeringUpgrade: false)
+            try self.checkDatabaseAccess()
             guard let id = arguments["id"]?.stringValue, !id.isEmpty else {
                 throw AttachmentError.missingID
             }
@@ -427,6 +366,115 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             }
             return try self.readAttachment(id: id, maxBytes: maxBytes)
         }
+    }
+
+    /// The answer of `messages_fetch`: the newest messages that match the predicate and the filters.
+    ///
+    /// The database can't filter by text or read state, so this reads messages, newest first,
+    /// until enough of them pass, or until it has read `maxScanned`.
+    ///
+    /// - Parameter attachments: Lists the attachments of the messages with these identifiers, by message.
+    static func messages(
+        matching predicate: MessagePredicate,
+        query: String?,
+        isRead: Bool?,
+        limit: Int,
+        maxScanned: Int = maxScannedMessages,
+        in db: iMessage.Database,
+        attachments: ([String]) throws -> [String: [[String: Value]]]
+    ) throws -> [String: Value] {
+        var messages: [[String: Value]] = []
+        // Each chat is looked up once. The first message in a chat includes
+        // the chat's details, and later messages refer to the chat by its @id.
+        var conversations: Set<Chat.ID> = []
+
+        // A message can arrive between two pages and move the ones after it into the next page.
+        var scanned: Set<Message.ID> = []
+        var oldestDate: Date?
+        var offset = 0
+        var hasMore = true
+        let maxScanned = max(maxScanned, min(limit, Int(Int32.max) - 1))
+        while hasMore, messages.count < limit, offset < maxScanned {
+            try Task.checkCancellation()
+            // Every page sorts the messages again, so pages grow to keep their number small.
+            let count = min(max(limit, 1024, offset), maxScanned - offset)
+            // The extra message at the end tells whether any are left.
+            // The one at the start is the last one of the page before.
+            let overlap = min(offset, 1)
+            let fetched = try db.fetch(
+                FetchRequest<Message>(predicate: predicate, limit: overlap + count + 1, offset: offset - overlap)
+            )
+            // Messages deleted since the page before move unread ones ahead of this page.
+            // Stop there, so that the result says where to go on.
+            if overlap == 1 {
+                guard let first = fetched.first, scanned.contains(first.id) else { break }
+            }
+            hasMore = fetched.count > overlap + count
+            offset += count
+            let page = fetched.dropFirst(overlap).prefix(count).filter { !scanned.contains($0.id) }
+            scanned.formUnion(page.map(\.id))
+            oldestDate = page.last?.date ?? oldestDate
+            let attachmentsByMessage = try attachments(page.map(\.id.rawValue))
+
+            for message in page {
+                guard messages.count < limit else { break }
+                let attachments = attachmentsByMessage[message.id.rawValue] ?? []
+                guard let text = text(message.text, hasAttachments: !attachments.isEmpty) else { continue }
+
+                if let isRead {
+                    guard message.isRead == isRead, isRead || !message.isFromMe else { continue }
+                }
+                if let query {
+                    guard text.localizedCaseInsensitiveContains(query) else { continue }
+                }
+
+                let sender = message.isFromMe ? "me" : message.sender?.rawValue ?? "unknown"
+                var object: [String: Value] = [
+                    "@id": .string(message.id.description),
+                    "sender": [
+                        "@id": .string(sender)
+                    ],
+                    "text": .string(text),
+                    "createdAt": .string(message.date.formatted(.iso8601)),
+                    "isRead": .bool(message.isRead),
+                ]
+                if let readAt = message.readAt {
+                    object["dateRead"] = .string(readAt.formatted(.iso8601))
+                }
+                if !attachments.isEmpty {
+                    object["attachment"] = .array(attachments.map { .object($0) })
+                }
+
+                if let chatID = message.chatID {
+                    if conversations.insert(chatID).inserted {
+                        object["isPartOf"] = .object(try conversation(for: chatID, in: db))
+                    } else {
+                        object["isPartOf"] = ["@id": .string(chatID.rawValue)]
+                    }
+                }
+
+                messages.append(object)
+            }
+        }
+
+        log.debug("Fetched \(messages.count) messages from \(scanned.count)")
+        var result: [String: Value] = [
+            "@context": "https://schema.org",
+            "@type": "Conversation",
+            "hasPart": .array(messages.map { .object($0) }),
+        ]
+        if hasMore, messages.count < limit {
+            result["truncated"] = true
+            if let oldestDate {
+                // `end` is exclusive and this has no fractions of a second,
+                // so the next second keeps every message that isn't read yet.
+                let end = Date(
+                    timeIntervalSinceReferenceDate: oldestDate.timeIntervalSinceReferenceDate.rounded(.down) + 1
+                )
+                result["searchedBackTo"] = .string(end.formatted(.iso8601))
+            }
+        }
+        return result
     }
 
     /// The answer of `messages_chats`.
@@ -901,7 +949,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
     /// Describes the chat a message belongs to:
     /// its identifier, its display name (group chats) and its participants.
-    private func conversation(
+    private static func conversation(
         for chatID: Chat.ID,
         in db: iMessage.Database
     ) throws -> [String: Value] {
@@ -927,6 +975,8 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     private enum DatabaseAccessError: ClientReadableError {
+        case accessNotGranted
+        case grantUnusable
         case noBookmarkFound
         case securityScopeAccessFailed
         case invalidParticipants
@@ -937,6 +987,12 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
 
         var errorDescription: String? {
             switch self {
+            case .accessNotGranted:
+                return
+                    "The Messages folder (~/Library/Messages) has not been granted; switch Messages off and on in the iMCP menu and select it when asked"
+            case .grantUnusable:
+                return
+                    "Could not read the Messages database through the stored grant; switch Messages off and on in the iMCP menu to grant the Messages folder again"
             case .noBookmarkFound:
                 return "No stored bookmark found for database access"
             case .securityScopeAccessFailed:
@@ -1057,7 +1113,7 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
             case .directory:
                 database = try iMessage.Database(path: grant.databaseURL.path, mode: .live)
             case .file:
-                // Warned about once, in activate(offeringUpgrade:).
+                // Warned about once, in checkDatabaseAccess().
                 database = try iMessage.Database(path: grant.databaseURL.path, mode: .immutable)
             }
             return DatabaseAccess(

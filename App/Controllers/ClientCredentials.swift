@@ -132,7 +132,7 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// How a connection that this record approves without a dialog was admitted.
     var admission: ClientAdmission {
-        ClientAdmission(verifiedSignature: signature)
+        ClientAdmission(verifiedSignature: signature, credentialName: signature == nil ? name : nil)
     }
 }
 
@@ -149,18 +149,23 @@ struct ClientAdmission: Equatable, Sendable {
     /// a trusted signature, or the dialog for a verified client.
     /// `nil` if a credential or the dialog for an unverified client admitted it.
     var verifiedSignature: ClientSignature?
+    /// The name in the record of the credential that the client presented,
+    /// if iMCP issued it and no verified signature admitted the connection.
+    var credentialName: String?
 
     /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
-    /// For a verified signature, the name is the signing identifier,
-    /// which the approval dialog, the "Client Connected" notification, and Settings show.
+    /// For a verified signature, the name is the signing identifier.
+    /// For a credential that iMCP issued, it's the name in the credential's record,
+    /// which the client can't change.
+    /// The approval dialog, the "Client Connected" notification, and Settings show the same names.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
     ///
     /// `claimedName` is the `name` that the client sends there, even if it also sends a title.
     func toolCallClient(reportedName: String?, claimedName: String?) -> ToolCallClient {
         ToolCallClient(
-            name: verifiedSignature?.identifier ?? reportedName,
+            name: verifiedSignature?.identifier ?? credentialName ?? reportedName,
             isVerified: verifiedSignature != nil,
             team: verifiedSignature?.team,
             claimedName: claimedName
@@ -172,7 +177,8 @@ struct ClientAdmission: Equatable, Sendable {
 ///
 /// See ``ClientAdmission/toolCallClient(reportedName:claimedName:)``.
 struct ToolCallClient: Equatable, Sendable {
-    /// The signing identifier of a verified client, or else the name that the client reports.
+    /// The signing identifier of a verified client, or else the name in its credential's record,
+    /// or else the name that the client reports.
     var name: String?
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
@@ -690,7 +696,10 @@ final class ClientCredentialStore {
         /// Connections that share a dialog share its request's key,
         /// so they have the same verified signature, or none.
         var admission: ClientAdmission {
-            ClientAdmission(verifiedSignature: verifiedClient?.signature)
+            ClientAdmission(
+                verifiedSignature: verifiedClient?.signature,
+                credentialName: verifiedClient == nil ? record?.name : nil
+            )
         }
 
         /// The key that identifies the client, or `nil` if nothing does.
@@ -806,6 +815,19 @@ final class ClientCredentialStore {
         var alwaysAllowNote: String? {
             guard verifiedClient == nil, record == nil else { return nil }
             return "iMCP gives you a credential to add to the client’s settings."
+        }
+
+        /// The names of the services that a client can use, for ``servicesNote(for:)``.
+        ///
+        /// Utilities has no switch in Settings, so it isn't among the services that are turned on there,
+        /// but clients can still use its tool.
+        static func serviceNames(turnedOn names: [String], includingUtilities: Bool) -> [String] {
+            guard includingUtilities else { return names }
+            let utilities = "Utilities"
+            var names = names
+            let index = names.firstIndex { $0.localizedStandardCompare(utilities) == .orderedDescending }
+            names.insert(utilities, at: index ?? names.endIndex)
+            return names
         }
 
         /// The sentence that names the services that the client can use.

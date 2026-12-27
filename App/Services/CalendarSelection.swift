@@ -190,6 +190,17 @@ struct CalendarSelection: Codable, Equatable {
         return calendar
     }
 
+    /// The default calendar, as the destination of a new event for a request that names no calendar.
+    ///
+    /// The error for a default calendar that isn't shared leaves out its title,
+    /// because the request didn't give it.
+    func defaultDestination<C: CalendarSelectable>(_ calendar: C?) throws -> C? {
+        if let calendar, !isSelected(calendar.selectionIdentifier) {
+            throw CalendarSelectionError.defaultNotShared
+        }
+        return calendar
+    }
+
     func requireWrite<C: CalendarSelectable>(
         _ calendar: C?,
         editable: Bool,
@@ -223,6 +234,7 @@ enum CalendarSelectionError: ClientReadableError, Equatable, CustomStringConvert
     case restricted(String)
     case ownershipRequired(String)
     case notShared(String)
+    case defaultNotShared
 
     var description: String { localizedDescription }
 
@@ -250,6 +262,10 @@ enum CalendarSelectionError: ClientReadableError, Equatable, CustomStringConvert
             return
                 "The calendar \"\(title)\" isn't shared with iMCP. "
                 + "The person using iMCP can choose calendars in Settings, under Calendar."
+        case .defaultNotShared:
+            return
+                "The default calendar isn't shared with iMCP. "
+                + "Pass calendarIdentifier with an identifier from calendars_list to choose another."
         }
     }
 }
