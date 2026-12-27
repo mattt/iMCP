@@ -789,21 +789,15 @@ enum CodeRequirement {
     /// The team that signs iMCP and `imcp-server`.
     static let teamIdentifier = "TTY35UM57S"
 
-    /// The signing identifier of `imcp`, which runs as `imcp-server` through a link in the app bundle.
-    ///
-    /// Xcode signs a command-line tool with its product name,
-    /// not its `PRODUCT_BUNDLE_IDENTIFIER`.
-    static let serverSigningIdentifier = "imcp"
-
-    /// The signing identifier of the tool before it was renamed.
-    ///
-    /// This app accepts it for one release, so an earlier tool can connect to this app.
-    /// An app from before the rename doesn't accept the present identifier,
-    /// so this tool can't connect to an earlier app that is still running after an update.
-    static let legacyServerSigningIdentifier = "imcp-server"
-
     /// The signing identifiers that the app accepts in the process that connects to it.
-    static let clientSigningIdentifiers = [serverSigningIdentifier, legacyServerSigningIdentifier]
+    ///
+    /// - `imcp-server` is the identifier of every released tool, and of this one.
+    ///   `IMCP_SIGNING_IDENTIFIER` in `CLI/Signing.xcconfig` sets it, and says when it can change.
+    /// - `imcp` is the product name, which a later release can sign with.
+    ///   This app accepts it so that the tool of that release can connect
+    ///   while this app is still running after an update.
+    ///   The linker also gives it to a Debug build made with `CODE_SIGNING_ALLOWED=NO`.
+    static let clientSigningIdentifiers = ["imcp-server", "imcp"]
 
     /// The signing identifier of the iMCP app.
     static let appSigningIdentifier = LocalSocket.appBundleIdentifier

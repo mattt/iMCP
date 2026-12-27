@@ -1455,6 +1455,8 @@
 		};
 		F8F44EBB2D5908D00075D79C /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = F8F44EB72D5908D00075D79C /* CLI */;
+			baseConfigurationReferenceRelativePath = Signing.xcconfig;
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
@@ -1472,6 +1474,8 @@
 		};
 		F8F44EBC2D5908D00075D79C /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = F8F44EB72D5908D00075D79C /* CLI */;
+			baseConfigurationReferenceRelativePath = Signing.xcconfig;
 			buildSettings = {
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;

@@ -63,7 +63,7 @@ final class LocalSocketTests: XCTestCase {
     func testReleaseRequirementsPinTeamAndIdentifier() {
         XCTAssertEqual(
             CodeRequirement.releaseClient,
-            #"anchor apple generic and (identifier "imcp" or identifier "imcp-server")"#
+            #"anchor apple generic and (identifier "imcp-server" or identifier "imcp")"#
                 + #" and certificate leaf[subject.OU] = "TTY35UM57S""#
         )
         XCTAssertEqual(
@@ -72,10 +72,19 @@ final class LocalSocketTests: XCTestCase {
         )
     }
 
+    /// iMCP 1.9.1 and earlier accept only `imcp-server`. The file says when this can change.
+    func testTheToolIsSignedWithAnIdentifierThatEarlierAppsAccept() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../CLI/Signing.xcconfig")
+        let settings = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        XCTAssertTrue(settings.contains("IMCP_SIGNING_IDENTIFIER = imcp-server"))
+        XCTAssertTrue(CodeRequirement.clientSigningIdentifiers.contains("imcp-server"))
+    }
+
     func testDebugRequirementsExtendReleaseRequirements() {
         XCTAssertEqual(
             CodeRequirement.debugClient,
-            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp" or identifier "imcp-server""#
+            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp-server" or identifier "imcp""#
         )
         XCTAssertEqual(
             CodeRequirement.debugServer,

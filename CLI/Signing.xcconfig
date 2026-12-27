@@ -1,0 +1,21 @@
+// The code-signing identifier of `imcp`.
+//
+// The product is named `imcp`, and Xcode would sign it with that name.
+// iMCP 1.9.1 and earlier accept only a tool with the identifier `imcp-server`.
+// After an update, such an app can still be running and get connections from the new tool,
+// so the new tool keeps the identifier of the old one for one more release.
+//
+// When it can change: iMCP 1.10.0 is the first app that accepts both identifiers.
+// Set this to `imcp` in the release after it.
+// See `CodeRequirement.clientSigningIdentifiers` in LocalSocket.swift.
+//
+// What the change does to the Keychain: the access list of the item that `imcp auth login` saves
+// names the program by its signing identifier and team.
+// To macOS, the tool with the new identifier is another program,
+// so it asks the person before it lets the tool read the item,
+// and a command that can't show that question fails.
+// The person can choose "Always Allow", or run `imcp auth login` again, which makes a new item.
+// Say so in the notes of that release.
+IMCP_SIGNING_IDENTIFIER = imcp-server
+
+OTHER_CODE_SIGN_FLAGS = $(inherited) --identifier $(IMCP_SIGNING_IDENTIFIER)

@@ -883,8 +883,9 @@ and checks the other's code signature.
 The CLI accepts only an app signed by team `TTY35UM57S`
 with the identifier `co.dododo.iMCP`,
 and the app accepts only a CLI signed by the same team
-with the identifier `imcp`,
-or `imcp-server` for a CLI from an earlier release.
+with the identifier `imcp-server`,
+or `imcp`, which a later release can use.
+See [`Signing.xcconfig`](/CLI/Signing.xcconfig).
 Requests from MCP clients are read by the CLI from `stdin`
 and relayed to the app;
 responses from the app are received by the CLI and written to `stdout`.
@@ -949,7 +950,8 @@ Debug builds made with `CODE_SIGNING_ALLOWED=NO` are signed ad hoc,
 so they have no team to check and no App Sandbox entitlement.
 In Debug builds only,
 each side also accepts a peer that has the expected identifier
-(`imcp-server`, `iMCP` or `co.dododo.iMCP` for the app,
+(`imcp-server` or `imcp` for the CLI,
+`iMCP` or `co.dododo.iMCP` for the app,
 or `SignatureService` or `co.dododo.iMCP.SignatureService` for the service),
 and an unsandboxed app listens at
 `~/Library/Caches/co.dododo.iMCP/imcp.sock`,
