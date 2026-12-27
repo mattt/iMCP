@@ -507,6 +507,93 @@ enum FilesText {
         if String(data: sample, encoding: .windowsCP1252) != nil { return (.windows1252, 0) }
         return nil
     }
+
+    /// The encoding of the text in a whole file, or nil if that isn't sure.
+    ///
+    /// `detect` looks only at the start of a file, which can be ASCII when a later part isn't,
+    /// and it gives a legacy encoding to any bytes that decode as one.
+    /// This is stricter, because text added in the wrong encoding damages the file.
+    ///
+    /// - Parameter needsWholeFile: Whether the answer has to tell UTF-8 from a legacy encoding.
+    ///   Without it, a file can count as UTF-8 when only its start does. ASCII text is the same in both.
+    static func certainEncoding(descriptor: Int32, size: Int, needsWholeFile: Bool) throws -> Encoding? {
+        func read(at offset: Int, count: Int) throws -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: count)
+            var length = pread(descriptor, &bytes, count, off_t(offset))
+            while length < 0, errno == EINTR { length = pread(descriptor, &bytes, count, off_t(offset)) }
+            guard length >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return Array(bytes.prefix(length))
+        }
+        let sample = try read(at: 0, count: 8192)
+        guard let detected = detect(sample: Data(sample), isWholeFile: size <= sample.count) else { return nil }
+        switch detected.encoding {
+        case .utf16LittleEndian, .utf16BigEndian:
+            // UTF-32 starts with the same mark as little-endian UTF-16, and then has two NULs.
+            let isUTF32 = sample.starts(with: [0xFF, 0xFE, 0, 0])
+            return isUTF32 || size % 2 != 0 ? nil : detected.encoding
+        case .utf8 where detected.bomLength > 0:
+            return .utf8
+        case .utf8, .windows1252:
+            guard needsWholeFile else { return detected.encoding }
+        }
+
+        var scan = LegacyScan()
+        var offset = 0
+        while true {
+            let chunk = try read(at: offset, count: 1_048_576)
+            guard !chunk.isEmpty else { return scan.encoding }
+            chunk.forEach { scan.add($0) }
+            offset += chunk.count
+        }
+    }
+
+    /// Reads bytes one at a time to tell UTF-8 from Windows text.
+    private struct LegacyScan {
+        private var hasNUL = false
+        /// Whether a byte has no character in Windows-1252.
+        private var hasUndefined = false
+        private var hasInvalidUTF8 = false
+        private var hasMultibyteUTF8 = false
+        /// How many bytes the current character still needs, and the values that its next byte can have.
+        private var needed = 0
+        private var next: ClosedRange<UInt8> = 0x80 ... 0xBF
+
+        /// The encoding, or nil for bytes that aren't text, or that have UTF-8 and other characters together.
+        var encoding: Encoding? {
+            if hasNUL { return nil }
+            if !hasInvalidUTF8, needed == 0 { return .utf8 }
+            return hasMultibyteUTF8 || hasUndefined ? nil : .windows1252
+        }
+
+        mutating func add(_ byte: UInt8) {
+            if byte == 0 { hasNUL = true }
+            if [0x81, 0x8D, 0x8F, 0x90, 0x9D].contains(byte) { hasUndefined = true }
+            if needed > 0 {
+                if next.contains(byte) {
+                    needed -= 1
+                    next = 0x80 ... 0xBF
+                    if needed == 0 { hasMultibyteUTF8 = true }
+                    return
+                }
+                hasInvalidUTF8 = true
+                needed = 0
+            }
+            next = 0x80 ... 0xBF
+            switch byte {
+            case 0x00 ... 0x7F: break
+            case 0xC2 ... 0xDF: needed = 1
+            case 0xE0 ... 0xEF:
+                needed = 2
+                if byte == 0xE0 { next = 0xA0 ... 0xBF }
+                if byte == 0xED { next = 0x80 ... 0x9F }
+            case 0xF0 ... 0xF4:
+                needed = 3
+                if byte == 0xF0 { next = 0x90 ... 0xBF }
+                if byte == 0xF4 { next = 0x80 ... 0x8F }
+            default: hasInvalidUTF8 = true
+            }
+        }
+    }
 }
 
 // MARK: - Hashes and dates
