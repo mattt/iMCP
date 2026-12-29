@@ -1726,7 +1726,11 @@ actor ServerNetworkManager {
                 )
             }
 
-            await self.connectionUsedHandler?(connectionID)
+            // The handler needs the main actor, which an open alert can hold for as long as it's on screen,
+            // so the call doesn't wait for it.
+            if let connectionUsedHandler = await self.connectionUsedHandler {
+                Task { await connectionUsedHandler(connectionID) }
+            }
 
             let toolName = loggableToolNames.label(for: params.name)
             log.notice(
