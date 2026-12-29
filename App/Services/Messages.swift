@@ -927,11 +927,13 @@ final class MessageService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     /// The other filters and options of `messages_fetch` that don't need parsing.
+    /// A blank `query` is no filter, as in `messages_chats`.
     static func filters(
         from arguments: [String: Value]
     ) throws -> (query: String?, isRead: Bool?, limit: Int?, attachments: Bool) {
-        (
-            query: try arguments.string("query"),
+        let query = try arguments.string("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (
+            query: query.isEmpty ? nil : query,
             isRead: try arguments.bool("isRead"),
             limit: try arguments.integer("limit"),
             attachments: try arguments.bool("attachments") ?? false

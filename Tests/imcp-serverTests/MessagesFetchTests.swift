@@ -438,6 +438,14 @@ final class MessagesFetchTests: XCTestCase {
         }
     }
 
+    func testABlankQueryIsNoFilter() throws {
+        for query: Value in ["", "  \n", .null] {
+            XCTAssertNil(try MessageService.filters(from: ["query": query]).query)
+        }
+        XCTAssertEqual(try MessageService.filters(from: ["query": " lunch "]).query, "lunch")
+        XCTAssertThrowsError(try MessageService.filters(from: ["query": 1]))
+    }
+
     /// The sorted identifiers of the messages that match, read as `messages_fetch` reads them.
     private func fetch(_ value: Value?, in chatID: Chat.ID? = nil, adding sql: String = "") throws -> [String] {
         let database = try makeDatabase(adding: sql)
