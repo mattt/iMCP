@@ -159,6 +159,24 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testEventsCreateSaysThatTheEndIsBeforeTheStart() throws {
+        for arguments: [String: Value] in [
+            ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T09:00:00Z"],
+            ["start": "2026-12-28", "end": "2026-12-27", "isAllDay": true],
+        ] {
+            XCTAssertThrowsError(try CalendarService.createDates(from: arguments)) {
+                XCTAssertTrue($0.localizedDescription.contains("is before start date"), "\($0)")
+            }
+        }
+        let day = try CalendarService.createDates(from: [
+            "start": "2026-12-28T10:00:00", "end": "2026-12-28", "isAllDay": true,
+        ])
+        XCTAssertTrue(day.endIsDateOnly)
+        XCTAssertNoThrow(
+            try CalendarService.createDates(from: ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T10:00:00Z"])
+        )
+    }
+
     func testEventRecurrenceFromAnObject() throws {
         let weekly = try XCTUnwrap(
             CalendarService.recurrenceRule(from: [
