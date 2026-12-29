@@ -851,15 +851,16 @@ don't have `--json`.
 
 The exit code says what happened:
 
-| Code | Meaning                                                                  |
-| ---- | ------------------------------------------------------------------------ |
-| 0    | The command succeeded.                                                   |
-| 1    | The command failed, or the tool returned an error.                       |
-| 2    | You declined or interrupted the command.                                 |
-| 3    | iMCP isn't open, its server is off, or it failed the signature check.    |
-| 4    | iMCP hasn't approved the command. Run `imcp auth login`.                 |
-| 5    | The service, the tool, or its permission to make changes is off.         |
-| 64   | The command has a wrong or missing argument.                             |
+| Code | Meaning                                                                             |
+| ---- | ----------------------------------------------------------------------------------- |
+| 0    | The command succeeded.                                                              |
+| 1    | The command or its tool failed, or you clicked Cancel in an iMCP window.            |
+| 2    | You said no to the command's question or to a login, or closed the photo picker.    |
+| 3    | iMCP isn't open, its server is off, or it failed the signature check.               |
+| 4    | iMCP hasn't approved the command. Run `imcp auth login`.                            |
+| 5    | The service, the tool, or its permission to make changes is off.                    |
+| 64   | The command has a wrong or missing argument.                                        |
+| 130  | You interrupted the command with Control-C. Your shell reports this code.           |
 
 MCP clients start iMCP with `imcp-server`, not with `imcp`.
 Keep that path in the clients that you already set up.

@@ -308,14 +308,15 @@ final class CommandLineClientTests: XCTestCase {
         }
     }
 
-    func testCommandLineNotifiesAfterAPause() throws {
-        var record = try makeStore().login().record
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertTrue(CommandLineClient.notifies(for: record, now: now))
-        record.lastUsedAt = now.addingTimeInterval(-30)
-        XCTAssertFalse(CommandLineClient.notifies(for: record, now: now))
-        record.lastUsedAt = now.addingTimeInterval(-CommandLineClient.notificationInterval)
-        XCTAssertTrue(CommandLineClient.notifies(for: record, now: now))
+    func testCommandLineNotifiesAfterAPause() {
+        var notifications = CommandLineClient.Notifications()
+        let start = ContinuousClock.now
+        XCTAssertTrue(notifications.connect(recordID: "a", now: start))
+        XCTAssertFalse(notifications.connect(recordID: "a", now: start.advanced(by: .seconds(30))))
+        // The pause counts from the last connection, not from the last notification.
+        XCTAssertFalse(notifications.connect(recordID: "a", now: start.advanced(by: .seconds(10 * 60))))
+        XCTAssertTrue(notifications.connect(recordID: "a", now: start.advanced(by: .seconds(20 * 60))))
+        XCTAssertTrue(notifications.connect(recordID: "b", now: start.advanced(by: .seconds(20 * 60))))
     }
 
     func testPeerMonitorReportsThatImcpQuit() async throws {

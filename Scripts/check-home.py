@@ -16,7 +16,8 @@ from pathlib import Path
 class HomeClient:
     def __init__(self, server: Path):
         self.process = subprocess.Popen(
-            [str(server.resolve())],
+            # The tool is a link to imcp, and runs the server only by its own name.
+            [str(server.absolute())],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

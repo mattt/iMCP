@@ -45,10 +45,10 @@ if Invocation.isProxy(arguments: CommandLine.arguments) {
     // MCP clients start the tool by the name `imcp-server`, and pass no arguments that it reads.
     try await runProxy()
 } else {
-    if CommandLine.arguments.dropFirst().first != MCPCommand.configuration.commandName {
-        // An interrupt cancels a command. Closing the socket cancels its tool call in the app.
-        // The proxy shuts down on its own when it gets the signal.
-        signal(SIGINT) { _ in _exit(CommandExitCode.cancelled.rawValue) }
-    }
+    // An interrupt cancels a command. Closing the socket cancels its tool call in the app.
+    // The signal itself has to end the command, because only then does a shell stop a script's loop.
+    // A script starts a command that has `&` with the signal ignored, so restore the default action.
+    // The proxy shuts down on its own when it gets the signal.
+    signal(SIGINT, SIG_DFL)
     await runCommandLine()
 }

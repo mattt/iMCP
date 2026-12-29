@@ -5,6 +5,8 @@ final class RootCommandTests: XCTestCase {
     func testOnlyTheNameImcpServerSelectsTheProxy() {
         XCTAssertTrue(Invocation.isProxy(arguments: ["imcp-server"]))
         XCTAssertTrue(Invocation.isProxy(arguments: ["/Applications/iMCP.app/Contents/MacOS/imcp-server", "--help"]))
+        // A disk that ignores case starts the tool by any spelling of its name.
+        XCTAssertTrue(Invocation.isProxy(arguments: ["/Applications/iMCP.app/Contents/MacOS/iMCP-server"]))
         XCTAssertFalse(Invocation.isProxy(arguments: ["/Applications/iMCP.app/Contents/Helpers/imcp"]))
         XCTAssertFalse(Invocation.isProxy(arguments: ["imcp", "imcp-server"]))
         XCTAssertFalse(Invocation.isProxy(arguments: ["imcp-server-2"]))

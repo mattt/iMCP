@@ -184,7 +184,7 @@ enum LocalSocket {
     ///     connected descriptor is a copy of the iMCP app.
     static func listen(
         at path: String,
-        backlog: Int32 = 16,
+        backlog: Int32 = 128,
         isServer: (Int32) -> Bool
     ) throws -> Int32 {
         var address = try address(for: path)

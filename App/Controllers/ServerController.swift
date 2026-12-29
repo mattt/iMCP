@@ -302,6 +302,7 @@ final class ServerController: ObservableObject {
     /// The open connections that each credential or trusted signature let in or was issued to,
     /// so that removing a trusted client closes them.
     private var credentialSessions = CredentialSessions()
+    private var commandLineNotifications = CommandLineClient.Notifications()
 
     // MARK: - AppStorage for Disabled Tools
     @AppStorage("disabledTools") private var disabledToolsData = Data()
@@ -498,18 +499,7 @@ final class ServerController: ObservableObject {
                 showTrustError(error, clientName: request.displayName)
             }
 
-            // Ask for notification permission to alert on future trusted connections.
-            UNUserNotificationCenter.current().requestAuthorization(options: [
-                .alert, .sound, .badge,
-            ]) { granted, error in
-                if let error = error {
-                    log.error(
-                        "Failed to request notification permissions: \(error.localizedDescription)"
-                    )
-                } else {
-                    log.info("Notification permissions granted: \(granted)")
-                }
-            }
+            requestNotificationPermission()
         }
 
         log.notice(
@@ -523,6 +513,21 @@ final class ServerController: ObservableObject {
         if let newCredential {
             Task { @MainActor in
                 self.showNewCredential(newCredential, clientName: request.claimedName)
+            }
+        }
+    }
+
+    /// Asks for notification permission, to alert on future trusted connections.
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [
+            .alert, .sound, .badge,
+        ]) { granted, error in
+            if let error = error {
+                log.error(
+                    "Failed to request notification permissions: \(error.localizedDescription)"
+                )
+            } else {
+                log.info("Notification permissions granted: \(granted)")
             }
         }
     }
@@ -572,6 +577,7 @@ final class ServerController: ObservableObject {
                 self.objectWillChange.send()
                 do {
                     finish(.approved(credential: try self.credentials.login().credential))
+                    self.requestNotificationPermission()
                 } catch {
                     log.error(
                         "Failed to log in the command-line client: \(String(describing: error), privacy: .public)"
@@ -831,8 +837,8 @@ final class ServerController: ObservableObject {
             credentialSessions.approve(connectionID, recordID: record.id)
             recordTrustedClientUse(id: record.id)
             approve(record.admission)
-            // `record` has the time of the use before this one.
-            if record.isCommandLine != true || CommandLineClient.notifies(for: record) {
+            // Only `imcp` turns the dialog off.
+            if commandLineNotifications.connect(recordID: record.id) {
                 sendClientConnectionNotification(clientName: record.displayName)
             }
             return

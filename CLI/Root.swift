@@ -9,9 +9,11 @@ enum Invocation {
 
     /// Whether the tool runs the stdio proxy without parsing its arguments,
     /// which it does when the last path component of its first argument is ``proxyName``.
+    ///
+    /// The case doesn't matter, because on most disks a client can start the tool by any spelling.
     static func isProxy(arguments: [String]) -> Bool {
         guard let name = arguments.first else { return false }
-        return (name as NSString).lastPathComponent == proxyName
+        return (name as NSString).lastPathComponent.caseInsensitiveCompare(proxyName) == .orderedSame
     }
 }
 
