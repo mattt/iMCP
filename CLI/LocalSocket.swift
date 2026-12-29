@@ -498,6 +498,19 @@ enum LocalSocket {
         throw lastError
     }
 
+    /// Whether the peer of a connected socket still has it open and has sent nothing more.
+    ///
+    /// The app checks this while a login waits for the person,
+    /// when `imcp` only reads. Bytes from it then are an error, the same as end of file.
+    static func isPeerWaiting(on descriptor: Int32) -> Bool {
+        var byte: UInt8 = 0
+        while true {
+            let count = recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            if count < 0, errno == EINTR { continue }
+            return count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+    }
+
     /// Reads bytes up to and including the first newline, one byte at a time,
     /// so that nothing after the line is consumed.
     ///
@@ -527,9 +540,11 @@ enum LocalSocket {
                 tv_sec: Int(seconds),
                 tv_usec: max(1, Int32(attoseconds / 1_000_000_000_000))
             )
+            // After the peer closes the socket, macOS refuses the option with `EINVAL`.
+            // The line that the peer sent before it closed is still there, and a read can't block.
             guard
                 setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &interval, socklen_t(MemoryLayout<timeval>.size))
-                    == 0
+                    == 0 || errno == EINVAL
             else {
                 throw Error.posix(call: "setsockopt(SO_RCVTIMEO)", code: errno)
             }
@@ -553,7 +568,7 @@ enum LocalSocket {
     }
 }
 
-/// The first line that `imcp-server` sends after it verifies the app,
+/// The first line that `imcp-server` or `imcp` sends after it verifies the app,
 /// before any MCP messages.
 struct LocalSocketHello: Codable, Equatable {
     /// The longest hello the app reads, excluding the newline.
@@ -563,8 +578,18 @@ struct LocalSocketHello: Codable, Equatable {
     /// in the client's MCP server settings.
     static let credentialEnvironmentVariable = "IMCP_CLIENT_CREDENTIAL"
 
-    /// The version of this exchange that this build sends and accepts.
-    static let currentVersion = 1
+    /// The version that `imcp-server` sends. Every release of iMCP accepts it.
+    static let serverVersion = 1
+
+    /// The version that the commands of `imcp` send, for a call, a login, or a logout.
+    ///
+    /// iMCP 1.10.0 and earlier accept only version 1, and ignore the fields that a command needs.
+    /// Such an app can still be running after an update.
+    /// It closes a connection with this version at once, and never opens a dialog for it.
+    static let commandVersion = 2
+
+    /// The versions of this exchange that this build accepts.
+    static let acceptedVersions: Set<Int> = [serverVersion, commandVersion]
 
     /// The version of this exchange.
     var version: Int
@@ -586,20 +611,73 @@ struct LocalSocketHello: Codable, Equatable {
     /// This field is optional in version 1, like ``evidence``.
     var unidentifiedReason: String?
 
+    /// Whether the connection asks the app to approve the command-line client and issue it a credential,
+    /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
+    ///
+    /// This field and the three after it make the hello one of ``commandVersion``.
+    var login: Bool?
+
+    /// Whether `imcp` shows the ``LoginCode`` that the app sends for a ``login``.
+    ///
+    /// The app refuses a login without it: the dialog would show a code that the terminal doesn't.
+    var showsCode: Bool?
+
+    /// Whether the app can ask the person to approve the connection.
+    ///
+    /// With `false`, the app approves only a trusted credential and otherwise denies the connection at once,
+    /// so that a command in a script never opens a dialog.
+    var prompt: Bool?
+
+    /// Whether the connection asks the app to remove the record for ``credential``,
+    /// in place of an MCP session. The app answers with one ``LocalSocketReply`` line.
+    var logout: Bool?
+
+    /// Creates a hello of ``commandVersion`` if it has a field that only `imcp` sends,
+    /// or else of ``serverVersion``.
     init(
-        version: Int = currentVersion,
         credential: String? = nil,
         evidence: ClientEvidence? = nil,
-        unidentifiedReason: String? = nil
+        unidentifiedReason: String? = nil,
+        login: Bool? = nil,
+        showsCode: Bool? = nil,
+        prompt: Bool? = nil,
+        logout: Bool? = nil
     ) {
-        self.version = version
+        let isCommand = [login, showsCode, prompt, logout].contains { $0 != nil }
+        version = isCommand ? Self.commandVersion : Self.serverVersion
         self.credential = credential
         self.evidence = evidence
         self.unidentifiedReason = unidentifiedReason
+        self.login = login
+        self.showsCode = showsCode
+        self.prompt = prompt
+        self.logout = logout
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, credential, evidence, unidentifiedReason
+        case version, credential, evidence, unidentifiedReason, login, showsCode, prompt, logout
+    }
+
+    /// What a connection asks the app for.
+    enum Purpose: Equatable {
+        /// An MCP session. `prompts` is whether the app can ask the person to approve it.
+        case session(prompts: Bool)
+        /// Approval of the command-line client, and a credential for it.
+        /// `showsCode` is whether `imcp` shows the code to compare with the app's dialog.
+        case login(showsCode: Bool)
+        /// Removal of the record for the hello's credential.
+        case logout
+    }
+
+    /// What the connection asks for, or `nil` for a hello that asks for both a login and a logout,
+    /// which the app refuses.
+    var purpose: Purpose? {
+        switch (login == true, logout == true) {
+        case (true, true): nil
+        case (true, false): .login(showsCode: showsCode == true)
+        case (false, true): .logout
+        case (false, false): .session(prompts: prompt != false)
+        }
     }
 
     init(from decoder: any Decoder) throws {
@@ -610,6 +688,11 @@ struct LocalSocketHello: Codable, Equatable {
         // That connection then gets the credential flow instead of a refusal.
         evidence = try? container.decodeIfPresent(ClientEvidence.self, forKey: .evidence)
         unidentifiedReason = try? container.decodeIfPresent(String.self, forKey: .unidentifiedReason)
+        // A value of the wrong type fails the hello: these fields decide what the app does.
+        login = try container.decodeIfPresent(Bool.self, forKey: .login)
+        showsCode = try container.decodeIfPresent(Bool.self, forKey: .showsCode)
+        prompt = try container.decodeIfPresent(Bool.self, forKey: .prompt)
+        logout = try container.decodeIfPresent(Bool.self, forKey: .logout)
     }
 
     /// Returns a hello with the credential from `environment`.
@@ -657,13 +740,117 @@ struct LocalSocketHello: Codable, Equatable {
 
     /// Decodes a hello from a line without its newline.
     ///
-    /// - Throws: ``Error/unsupportedVersion(_:)`` unless the hello's version is ``currentVersion``.
+    /// - Throws: ``Error/unsupportedVersion(_:)`` unless ``acceptedVersions`` has the hello's version.
     static func decode(_ line: Data) throws -> Self {
         let hello = try JSONDecoder().decode(Self.self, from: line)
-        guard hello.version == currentVersion else {
+        guard acceptedVersions.contains(hello.version) else {
             throw Error.unsupportedVersion(hello.version)
         }
         return hello
+    }
+}
+
+/// A line that the app writes in answer to a hello that asks for a login or a logout.
+///
+/// A logout gets one line. A login that the app takes gets a line with a ``code`` at once,
+/// and a line with a credential or an error when the person answers the dialog.
+/// After the line with a credential, `imcp` saves the credential
+/// and answers with ``saved``. The app then removes the earlier login and writes a last line.
+/// Without that answer, the app removes the new credential, and the earlier login stays.
+struct LocalSocketReply: Codable, Equatable {
+    /// The longest reply that `imcp` reads, excluding the newline.
+    static let maximumLength = 1024
+
+    /// The person didn't allow the login.
+    static let denied = "denied"
+    /// Nobody answered the login's dialog in time, or too many requests were waiting.
+    static let expired = "expired"
+    /// Another login is open, or one was denied or expired moments ago.
+    static let busy = "busy"
+    /// iMCP is turned off.
+    static let disabled = "disabled"
+    /// The app couldn't store or remove the record.
+    static let failed = "failed"
+
+    /// The digits of the ``LoginCode`` that the app's dialog shows for this login.
+    var code: String?
+    /// The credential that the app issued for a login.
+    var credential: String?
+    /// Why the app refused, such as ``denied`` or ``expired``.
+    var error: String?
+    /// For a logout, whether the app had a record for the credential and removed it.
+    /// For a saved login, whether the app removed an earlier login.
+    var revoked: Bool?
+    /// Sent by `imcp`: whether it saved the credential of a login.
+    var saved: Bool?
+
+    /// Returns the reply as a line of JSON.
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var data = try encoder.encode(self)
+        data.append(UInt8(ascii: "\n"))
+        return data
+    }
+
+    /// Writes the reply to `descriptor` and returns whether all of it was written.
+    func write(to descriptor: Int32) -> Bool {
+        guard let line = try? encoded() else { return false }
+        return line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) } == line.count
+    }
+
+    /// Decodes a reply from a line without its newline.
+    static func decode(_ line: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: line)
+    }
+}
+
+/// A short code that the terminal and the app's dialog both show for one login,
+/// so that a person can match the dialog with the `imcp auth login` that they just ran.
+///
+/// The app makes the code and sends it over the login's connection.
+/// `imcp` has checked the app's code signature by then, so no other program can choose the code.
+/// If `imcp` made it, a program could choose what the dialog shows.
+///
+/// The code isn't a secret and grants nothing: nobody types it, and the app never reads one.
+/// It shows up a dialog that the person didn't ask for.
+/// It doesn't stop a program that runs as the person and can write to their terminal,
+/// because such a program can start a login itself and print the code that it gets.
+struct LoginCode: Equatable, Sendable {
+    /// The number of digits. The app has one login open at a time, so nobody can try many codes at once.
+    static let length = 6
+
+    /// The code without spaces, such as `048213`.
+    ///
+    /// Digits have no look-alikes among themselves, and are easy to read aloud in any language.
+    let digits: String
+
+    /// Returns `nil` unless `digits` is a code, so that `imcp` prints nothing else in its place.
+    init?(_ digits: String) {
+        guard digits.utf8.count == Self.length, digits.utf8.allSatisfy({ (0x30 ... 0x39).contains($0) }) else {
+            return nil
+        }
+        self.digits = digits
+    }
+
+    private init(random generator: inout some RandomNumberGenerator) {
+        digits = (0 ..< Self.length).map { _ in String(Int.random(in: 0 ... 9, using: &generator)) }.joined()
+    }
+
+    /// Returns a new random code.
+    static func generate() -> LoginCode {
+        var generator = SystemRandomNumberGenerator()
+        return LoginCode(random: &generator)
+    }
+
+    /// The code as the terminal and the dialog show it, such as `048 213`.
+    var text: String { "\(digits.prefix(3)) \(digits.suffix(3))" }
+
+    /// The code for VoiceOver, which otherwise reads it as two large numbers and can leave out a leading zero.
+    var spokenText: String {
+        [digits.prefix(3), digits.suffix(3)]
+            .map { $0.map(String.init).joined(separator: " ") }
+            .joined(separator: ", ")
     }
 }
 
@@ -676,11 +863,15 @@ enum CodeRequirement {
     /// The team that signs iMCP and `imcp-server`.
     static let teamIdentifier = "TTY35UM57S"
 
-    /// The signing identifier of `imcp-server`.
+    /// The signing identifiers that the app accepts in the process that connects to it.
     ///
-    /// Xcode signs a command-line tool with its product name,
-    /// not its `PRODUCT_BUNDLE_IDENTIFIER`.
-    static let serverSigningIdentifier = "imcp-server"
+    /// - `imcp-server` is the identifier of every released tool, and of this one.
+    ///   `IMCP_SIGNING_IDENTIFIER` in `CLI/Signing.xcconfig` sets it, and says when it can change.
+    /// - `imcp` is the product name, which a later release can sign with.
+    ///   This app accepts it so that the tool of that release can connect
+    ///   while this app is still running after an update, if this app's bundle still exists on disk.
+    ///   The linker also gives it to a Debug build made with `CODE_SIGNING_ALLOWED=NO`.
+    static let clientSigningIdentifiers = ["imcp-server", "imcp"]
 
     /// The signing identifier of the iMCP app.
     static let appSigningIdentifier = LocalSocket.appBundleIdentifier
@@ -724,8 +915,15 @@ enum CodeRequirement {
     /// The requirement that the app checks in its signature service.
     static let releaseSignatureService = signed(identifier: signatureServiceSigningIdentifier)
 
-    /// The requirement that the app checks in `imcp-server`.
-    static let releaseClient = signed(identifier: serverSigningIdentifier)
+    /// The requirement that the app checks in `imcp`, under its present or its earlier identifier.
+    static let releaseClient =
+        "anchor apple generic and (\(anyIdentifier(of: clientSigningIdentifiers)))"
+        + #" and certificate leaf[subject.OU] = "\#(teamIdentifier)""#
+
+    /// Returns requirement language that any one of `identifiers` satisfies.
+    static func anyIdentifier(of identifiers: [String]) -> String {
+        identifiers.map { #"identifier "\#($0)""# }.joined(separator: " or ")
+    }
 
     /// The requirement that `imcp-server` checks in the app.
     static let releaseServer = signed(identifier: appSigningIdentifier)
@@ -737,7 +935,7 @@ enum CodeRequirement {
         /// so the only thing to check is the identifier,
         /// which any process can claim.
         /// This code isn't compiled into Release builds.
-        static let debugClient = "(\(releaseClient)) or identifier \"\(serverSigningIdentifier)\""
+        static let debugClient = "(\(releaseClient)) or \(anyIdentifier(of: clientSigningIdentifiers))"
         static let debugServer =
             "(\(releaseServer)) or identifier \"\(appSigningIdentifier)\" or identifier \"\(unsignedAppSigningIdentifier)\""
         static let debugSignatureService =

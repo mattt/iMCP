@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 import MCP
 import XCTest
@@ -78,6 +79,17 @@ final class CalendarSelectionTests: XCTestCase {
         }
         selection.setSelected(false, for: other.selectionIdentifier)
         XCTAssertEqual(try selection.destination(identifier: nil, named: "WORK", in: all + [other]), work)
+    }
+
+    /// The client didn't name the calendar, so the error doesn't either.
+    func testAnUnsharedDefaultCalendarIsRefusedWithoutItsTitle() throws {
+        let selection = CalendarSelection(deselected: ["id-work"])
+        XCTAssertEqual(try selection.defaultDestination(home), home)
+        XCTAssertNil(try selection.defaultDestination(nil as Fake?))
+        XCTAssertThrowsError(try selection.defaultDestination(work)) {
+            XCTAssertFalse($0.localizedDescription.contains("Work"), $0.localizedDescription)
+            XCTAssertTrue($0.localizedDescription.contains("calendarIdentifier"), $0.localizedDescription)
+        }
     }
 
     func testDestinationIsNilWhenNothingIsNamed() throws {
@@ -480,5 +492,114 @@ final class CalendarSearchTests: XCTestCase {
             return searches
         }.value
         XCTAssertEqual(searches, 1)
+    }
+}
+
+/// Tests how `events_update` changes the dates of an event, with events that are never saved.
+final class CalendarEventDateTests: XCTestCase {
+    private let store = EKEventStore()
+
+    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0, _ second: Int = 0) -> Date {
+        let components = DateComponents(year: 2026, month: 5, day: day, hour: hour, minute: minute, second: second)
+        return Calendar.current.date(from: components)!
+    }
+
+    private func event(from start: Date, to end: Date, isAllDay: Bool = false) -> EKEvent {
+        let event = EKEvent(eventStore: store)
+        event.isAllDay = isAllDay
+        event.startDate = start
+        event.endDate = end
+        return event
+    }
+
+    func testAnAllDayEventThatBecomesTimedKeepsTheNewTimes() {
+        let event = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: event, start: date(28, 9), end: date(28, 10), isAllDay: false)
+        XCTAssertFalse(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(28, 9))
+        XCTAssertEqual(event.endDate, date(28, 10))
+    }
+
+    func testATimedEventThatBecomesAllDayCoversWholeDays() {
+        let event = event(from: date(27, 9), to: date(28, 10))
+        CalendarService.setDates(of: event, start: nil, end: nil, isAllDay: true)
+        XCTAssertTrue(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(27, 0))
+        XCTAssertEqual(event.endDate, date(28, 23, 59, 59))
+    }
+
+    /// EventKit moves the dates of an event in another time zone when the event becomes all-day.
+    func testAnEventInAnotherTimeZoneCoversItsOwnDay() throws {
+        for identifier in ["America/New_York", "Asia/Tokyo", "Europe/London", "Pacific/Honolulu"] {
+            let event = event(from: date(27, 9), to: date(27, 10))
+            event.timeZone = try XCTUnwrap(TimeZone(identifier: identifier))
+            CalendarService.setDates(of: event, start: nil, end: nil, isAllDay: true)
+            XCTAssertTrue(event.isAllDay)
+            XCTAssertEqual(event.startDate, date(27, 0), identifier)
+            XCTAssertEqual(event.endDate, date(27, 23, 59, 59), identifier)
+        }
+    }
+
+    /// EventKit removes or moves the alarms of an event when `isAllDay` changes.
+    func testAlarmsStayWhenIsAllDayChanges() {
+        let offsets: [TimeInterval] = [-86400, -3600, -600]
+
+        let timed = event(from: date(27, 9), to: date(27, 10))
+        timed.alarms = offsets.map { EKAlarm(relativeOffset: $0) }
+        CalendarService.setDates(of: timed, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(timed.alarms?.map(\.relativeOffset).sorted(), offsets)
+
+        let allDay = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        allDay.alarms = offsets.map { EKAlarm(relativeOffset: $0) }
+        CalendarService.setDates(of: allDay, start: date(28, 9), end: date(28, 10), isAllDay: false)
+        XCTAssertEqual(allDay.alarms?.map(\.relativeOffset).sorted(), offsets)
+    }
+
+    /// `events_create` sets the dates of an event that has none.
+    func testANewEventGetsItsDates() {
+        let allDay = EKEvent(eventStore: store)
+        CalendarService.setDates(of: allDay, start: date(28, 0), end: date(29, 0), isAllDay: true)
+        XCTAssertTrue(allDay.isAllDay)
+        XCTAssertEqual(allDay.startDate, date(28, 0))
+        XCTAssertEqual(allDay.endDate, date(28, 23, 59, 59))
+
+        let timed = EKEvent(eventStore: store)
+        CalendarService.setDates(of: timed, start: date(28, 9), end: date(29, 0), isAllDay: nil)
+        XCTAssertFalse(timed.isAllDay)
+        XCTAssertEqual(timed.startDate, date(28, 9))
+        XCTAssertEqual(timed.endDate, date(29, 0))
+    }
+
+    func testAnAllDayEventCanEndOnTheDayOfATimedStart() {
+        XCTAssertNoThrow(try CalendarService.requireOrder(start: date(27, 9), end: date(27, 0), isAllDay: true))
+        XCTAssertThrowsError(try CalendarService.requireOrder(start: date(27, 9), end: date(26, 0), isAllDay: true))
+        XCTAssertThrowsError(try CalendarService.requireOrder(start: date(27, 9), end: date(27, 0), isAllDay: false))
+    }
+
+    /// An event that ends at midnight doesn't reach into the day that starts then.
+    func testAnAllDayEventDoesNotCoverTheDayAfterAMidnightEnd() {
+        let evening = event(from: date(27, 20), to: date(28, 0))
+        CalendarService.setDates(of: evening, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(evening.startDate, date(27, 0))
+        XCTAssertEqual(evening.endDate, date(27, 23, 59, 59))
+
+        let moved = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: moved, start: nil, end: date(29, 0), isAllDay: nil)
+        XCTAssertEqual(moved.startDate, date(27, 0))
+        XCTAssertEqual(moved.endDate, date(28, 23, 59, 59))
+
+        // An event without a length still has its day.
+        let moment = event(from: date(27, 0), to: date(27, 0))
+        CalendarService.setDates(of: moment, start: nil, end: nil, isAllDay: true)
+        XCTAssertEqual(moment.startDate, date(27, 0))
+        XCTAssertEqual(moment.endDate, date(27, 23, 59, 59))
+    }
+
+    func testAnAllDayEventStaysOnWholeDaysWhenOneEndMoves() {
+        let event = event(from: date(27, 0), to: date(27, 23, 59, 59), isAllDay: true)
+        CalendarService.setDates(of: event, start: nil, end: date(29, 0), endIsDateOnly: true, isAllDay: nil)
+        XCTAssertTrue(event.isAllDay)
+        XCTAssertEqual(event.startDate, date(27, 0))
+        XCTAssertEqual(event.endDate, date(29, 23, 59, 59))
     }
 }

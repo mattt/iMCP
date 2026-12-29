@@ -9,9 +9,12 @@ import Foundation
 
 /// A validation failure with a stable machine-readable code and a message
 /// for the caller.
-struct RemindersInputError: ClientReadableError, Equatable {
+struct RemindersInputError: ToolRefusalError, Equatable {
     var code: String
     var message: String
+
+    /// A batch tool is refused when the tool that does the same to one reminder is turned off.
+    var refusal: ToolRefusal? { code == "tool_disabled" ? .toolDisabled : nil }
 
     var errorDescription: String? { message.contains("(\(code))") ? message : "\(message) (\(code))" }
 }
@@ -128,10 +131,17 @@ enum RemindersQuery {
 
     /// Parses a completion date: `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. A
     /// date-only value means local midnight.
+    ///
+    /// The string is an ISO 8601 date, so it's read in the Gregorian calendar,
+    /// in the time zone of `calendar`, whatever calendar the Mac uses.
     static func parseCompletionDate(
         _ string: String,
         calendar: Calendar = .current
     ) throws -> Date {
+        let timeZone = calendar.timeZone
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
         let parsed: ParsedDue
         do {
             parsed = try parseDue(string, calendar: calendar)

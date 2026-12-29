@@ -73,6 +73,12 @@ extension Tool {
 /// For any other error, the client gets only the domain and code.
 protocol ClientReadableError: LocalizedError {}
 
+/// An error that a tool throws when a setting in iMCP refuses the call.
+protocol ToolRefusalError: ClientReadableError {
+    /// Why the call was refused, or `nil` if the error is about something else.
+    var refusal: ToolRefusal? { get }
+}
+
 extension CallTool.Result {
     /// Creates the result that reports a tool's error to the client,
     /// or throws a `CancellationError` again if the call was cancelled.
@@ -86,7 +92,12 @@ extension CallTool.Result {
             throw error
         }
         let message = Self.message(for: error)
-        self.init(content: [.text(text: "Error: \(message)", annotations: nil, _meta: nil)], isError: true)
+        let text = "Error: \(message)"
+        if let refusal = (error as? any ToolRefusalError)?.refusal {
+            self.init(refusal: refusal, text: text)
+        } else {
+            self.init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: true)
+        }
     }
 
     /// Returns the text that tells the client what went wrong.
@@ -210,14 +221,14 @@ public enum ToolCallContext {
     /// For a connection that iMCP admitted by a verified code signature,
     /// this is the signing identifier, such as `com.anthropic.claude-code`,
     /// which the approval dialog showed.
+    /// For a client with a credential that iMCP issued, this is the name in the credential's record.
     /// Otherwise the client reports this name itself, and any process can send any name.
     /// Show it, but do not use it to decide what the call can do.
     @TaskLocal public static var clientName: String?
 
     /// Whether iMCP verified ``clientName``:
     /// `true` when it's the signing identifier of a client that a verified code signature admitted,
-    /// and `false` when the client reported it, or when there's no name.
-    /// A window that shows the name can say whether the client chose it.
+    /// and `false` when it comes from a credential's record or from the client, or when there's no name.
     @TaskLocal public static var clientNameIsVerified = false
 
     /// A locally trusted credential digest or signing team and identifier. Never supplied by the caller.
