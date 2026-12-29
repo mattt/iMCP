@@ -271,7 +271,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then.",
+                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then, unless the event also starts that day.",
                         format: .dateTime
                     ),
                     "calendar": .string(
@@ -700,7 +700,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then.",
+                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then, unless the event also starts that day.",
                         format: .dateTime
                     ),
                     "occurrence": .string(
