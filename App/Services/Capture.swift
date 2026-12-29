@@ -356,23 +356,14 @@ final class CaptureService: NSObject, Service {
             }()
 
             let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
-            recorder.record(forDuration: duration)
-
-            return try await withCheckedThrowingContinuation { continuation in
-                Task {
-                    defer { recorder.stop() }
-                    do {
-                        try await Task.sleep(for: .seconds(duration + 0.5))
-                        recorder.stop()
-                        let audioData = try Data(contentsOf: tempURL)
-                        try FileManager.default.removeItem(at: tempURL)
-                        let audioValue = Value.data(mimeType: format.mimeType, audioData)
-                        continuation.resume(returning: audioValue)
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
-            }
+            let audio = try await AudioRecording.record(
+                to: tempURL,
+                for: .seconds(duration + 0.5),
+                clock: ContinuousClock(),
+                start: { recorder.record(forDuration: duration) },
+                stop: { recorder.stop() }
+            )
+            return Value.data(mimeType: format.mimeType, audio)
         }
 
         Tool(

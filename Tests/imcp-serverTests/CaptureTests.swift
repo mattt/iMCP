@@ -5,6 +5,7 @@ import XCTest
 final class CaptureTests: XCTestCase {
     private let clock = FakeClock()
     private let camera = FakeCamera()
+    private let recorder = FakeRecorder()
 
     func testAPhotoAfterTheLongestDelay() async throws {
         let photo = request(after: .seconds(60))
@@ -73,7 +74,57 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(camera.events, ["start", "stop", "stop"], "The camera should stop after it starts")
     }
 
+    func testARecordingReturnsItsFileAndRemovesIt() async throws {
+        let (recording, file) = record(for: .seconds(300))
+        await clock.waitForSleepers(1)
+        XCTAssertEqual(recorder.events, ["start"])
+
+        clock.advance(by: .seconds(300))
+        let data = try await recording.value
+        XCTAssertEqual(data, Data("audio".utf8))
+        XCTAssertEqual(recorder.events.prefix(2), ["start", "stop"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testCancelingARecordingStopsItAndRemovesItsFile() async throws {
+        let (recording, file) = record(for: .seconds(300))
+        await clock.waitForSleepers(1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        recording.cancel()
+        await settle()
+        XCTAssertEqual(recorder.events, ["start", "stop"], "The recorder should stop at once")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(clock.sleeperCount, 0)
+
+        clock.advance(by: .seconds(300))
+        do {
+            _ = try await recording.value
+            XCTFail("The recording should be canceled")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
     // MARK: - Helpers
+
+    private func record(for duration: Duration) -> (Task<Data, Error>, file: URL) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (clock, recorder) = (clock, recorder)
+        let recording = Task {
+            try await AudioRecording.record(
+                to: file,
+                for: duration,
+                clock: clock,
+                start: {
+                    recorder.events.append("start")
+                    FileManager.default.createFile(atPath: file.path, contents: Data("audio".utf8))
+                },
+                stop: { recorder.events.append("stop") }
+            )
+        }
+        return (recording, file)
+    }
 
     private func request(after delay: Duration) -> Task<Value, Error> {
         let (clock, camera) = (clock, camera)
@@ -107,6 +158,17 @@ final class CaptureTests: XCTestCase {
         } catch {
             check(error)
         }
+    }
+}
+
+/// A recorder that notes when it starts and stops.
+private final class FakeRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var events: [String] {
+        get { lock.withLock { recorded } }
+        set { lock.withLock { recorded = newValue } }
     }
 }
 
