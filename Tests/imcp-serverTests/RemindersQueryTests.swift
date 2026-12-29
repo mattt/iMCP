@@ -479,6 +479,32 @@ final class RemindersQueryTests: XCTestCase {
         XCTAssertTrue(RemindersQuery.isDeleteDisabled(defaults: defaults))
     }
 
+    /// The batch used to go on to its last reminder after the client was gone.
+    func testACancelledBatchStopsBeforeTheNextReminder() async throws {
+        let call = Task {
+            var written: [String] = []
+            let result = RemindersService.runBatch(
+                operation: "delete",
+                plan: (unique: ["a", "b", "c"], duplicatesIgnored: []),
+                find: { _ in nil }
+            ) { identifier in
+                written.append(identifier)
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .changed
+            }
+            return (written, result)
+        }
+        let (written, result) = await call.value
+        XCTAssertEqual(written, ["a"])
+        let fields = try XCTUnwrap(result.objectValue)
+        XCTAssertEqual(fields["status"], "partial")
+        XCTAssertEqual(fields["succeeded"], ["a"])
+        XCTAssertEqual(fields["failed"], ["b", "c"])
+        let results = try XCTUnwrap(fields["results"]?.arrayValue).compactMap(\.objectValue)
+        XCTAssertEqual(results.map { $0["status"] }, ["succeeded", "skipped", "skipped"])
+        XCTAssertEqual(results.map { $0["code"] }, [nil, "skipped_after_cancel", "skipped_after_cancel"])
+    }
+
     /// The guard has to sit in the tool, not only in the settings helper: a
     /// caller that reaches `reminders_delete_batch` must be refused before any
     /// reminder is fetched.

@@ -1222,7 +1222,7 @@ final class RemindersService: Service {
         Tool(
             name: "reminders_complete",
             description:
-                "Complete or uncomplete up to 50 reminders. Each reminder is written once and never retried; the result lists succeeded, failed, and uncertain identifiers. An uncertain one may have changed: read it back with reminders_get before trying again. Completing a repeating reminder advances it by one occurrence.",
+                "Complete or uncomplete up to 50 reminders. Each reminder is written once and never retried; the result lists succeeded, failed, and uncertain identifiers. An uncertain one may have changed: read it back with reminders_get before trying again. If the call is cancelled partway, the remaining reminders are not changed and have status skipped. Completing a repeating reminder advances it by one occurrence.",
             inputSchema: .object(
                 properties: [
                     "identifiers": .array(
@@ -1280,11 +1280,12 @@ final class RemindersService: Service {
                     message: "completion_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM."
                 )
             }
-            return self.runBatch(
+            let store = self.eventStore
+            return Self.runBatch(
                 operation: completed ? "complete" : "uncomplete",
                 plan: plan,
-                store: self.eventStore
-            ) { store, identifier in
+                find: { store.calendarItem(withIdentifier: $0) as? EKReminder }
+            ) { identifier in
                 guard let reminder = store.calendarItem(withIdentifier: identifier) as? EKReminder
                 else { return .failed("reminder_not_found", "No reminder found with that identifier.") }
                 guard reminder.calendar?.allowsContentModifications != false else {
@@ -1336,7 +1337,7 @@ final class RemindersService: Service {
         Tool(
             name: "reminders_delete_batch",
             description:
-                "Delete up to 50 reminders. Each is deleted once and never retried; the result lists succeeded, failed, and uncertain identifiers. An uncertain one may already be gone: check with reminders_get before trying again.",
+                "Delete up to 50 reminders. Each is deleted once and never retried; the result lists succeeded, failed, and uncertain identifiers. An uncertain one may already be gone: check with reminders_get before trying again. If the call is cancelled partway, the remaining reminders are not deleted and have status skipped.",
             inputSchema: .object(
                 properties: [
                     "identifiers": .array(
@@ -1367,9 +1368,12 @@ final class RemindersService: Service {
             try arguments.rejectUnknownKeys(allowed: ["identifiers"])
             let plan = try Self.batchPlan(arguments["identifiers"])
             // Deletion uses its own store; see reminders_delete.
-            return self.runBatch(operation: "delete", plan: plan, store: EKEventStore()) {
-                store,
-                identifier in
+            let store = EKEventStore()
+            return Self.runBatch(
+                operation: "delete",
+                plan: plan,
+                find: { store.calendarItem(withIdentifier: $0) as? EKReminder }
+            ) { identifier in
                 guard let reminder = store.calendarItem(withIdentifier: identifier) as? EKReminder
                 else { return .failed("reminder_not_found", "No reminder found with that identifier.") }
                 guard reminder.calendar?.allowsContentModifications != false else {
@@ -1733,7 +1737,7 @@ final class RemindersService: Service {
     }
 
     /// What one write in a batch did.
-    private enum BatchOutcome {
+    enum BatchOutcome {
         case changed
         case unchanged
         case failed(String, String)
@@ -1742,12 +1746,13 @@ final class RemindersService: Service {
 
     /// Runs one write per identifier, in order, never retrying. After an
     /// uncertain write the rest are skipped, because they would likely stall
-    /// the same way and the first one needs checking.
-    private func runBatch(
+    /// the same way and the first one needs checking. After the call is
+    /// cancelled the rest are skipped too.
+    static func runBatch(
         operation: String,
         plan: (unique: [String], duplicatesIgnored: [String]),
-        store: EKEventStore,
-        _ write: (EKEventStore, String) -> BatchOutcome
+        find: (String) -> EKReminder?,
+        _ write: (String) -> BatchOutcome
     ) -> Value {
         var results: [Value] = []
         var statuses: [RemindersQuery.BatchStatus] = []
@@ -1764,13 +1769,17 @@ final class RemindersService: Service {
                 fields["status"] = .string("skipped")
                 fields["code"] = .string("skipped_after_uncertain")
                 fields["message"] = .string("Not attempted: an earlier write in this batch was uncertain.")
+            } else if Task.isCancelled {
+                status = .skipped
+                fields["status"] = .string("skipped")
+                fields["code"] = .string("skipped_after_cancel")
+                fields["message"] = .string("Not attempted: the call was cancelled before this reminder.")
             } else {
-                let existing = store.calendarItem(withIdentifier: identifier) as? EKReminder
-                if let existing {
+                if let existing = find(identifier) {
                     fields["title"] = .string(existing.title ?? "")
                     if let list = existing.calendar?.title { fields["list"] = .string(list) }
                 }
-                switch write(store, identifier) {
+                switch write(identifier) {
                 case .changed:
                     status = .succeeded
                     fields["status"] = .string("succeeded")
