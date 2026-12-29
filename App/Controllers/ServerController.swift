@@ -498,18 +498,7 @@ final class ServerController: ObservableObject {
                 showTrustError(error, clientName: request.displayName)
             }
 
-            // Ask for notification permission to alert on future trusted connections.
-            UNUserNotificationCenter.current().requestAuthorization(options: [
-                .alert, .sound, .badge,
-            ]) { granted, error in
-                if let error = error {
-                    log.error(
-                        "Failed to request notification permissions: \(error.localizedDescription)"
-                    )
-                } else {
-                    log.info("Notification permissions granted: \(granted)")
-                }
-            }
+            requestNotificationPermission()
         }
 
         log.notice(
@@ -523,6 +512,21 @@ final class ServerController: ObservableObject {
         if let newCredential {
             Task { @MainActor in
                 self.showNewCredential(newCredential, clientName: request.claimedName)
+            }
+        }
+    }
+
+    /// Asks for notification permission, to alert on future trusted connections.
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [
+            .alert, .sound, .badge,
+        ]) { granted, error in
+            if let error = error {
+                log.error(
+                    "Failed to request notification permissions: \(error.localizedDescription)"
+                )
+            } else {
+                log.info("Notification permissions granted: \(granted)")
             }
         }
     }
@@ -572,6 +576,7 @@ final class ServerController: ObservableObject {
                 self.objectWillChange.send()
                 do {
                     finish(.approved(credential: try self.credentials.login().credential))
+                    self.requestNotificationPermission()
                 } catch {
                     log.error(
                         "Failed to log in the command-line client: \(String(describing: error), privacy: .public)"
