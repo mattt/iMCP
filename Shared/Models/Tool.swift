@@ -119,6 +119,8 @@ extension CallTool.Result {
             message = systemError.localizedDescription
                 .adding(systemError.localizedFailureReason)
                 .adding(systemError.localizedRecoverySuggestion)
+        } else if domain == "MKErrorDomain", let text = mapKitMessages[code] {
+            message = text
         }
         // Foundation's description of an error without one ends with the second form.
         if !message.contains("(\(domain) \(code))"), !message.contains("(\(domain) error \(code).)") {
@@ -130,7 +132,22 @@ extension CallTool.Result {
         return message
     }
 
-    /// The domains of the `NSError`s that iMCP's services create, whose messages iMCP writes.
+    /// What to say for each `MKError.Code`.
+    ///
+    /// iMCP writes these texts, because MapKit's own can name a place from the request.
+    /// The helper shares this file and doesn't use MapKit, so the codes are numbers.
+    private static let mapKitMessages: [Int: String] = [
+        1: "Apple Maps couldn't complete the request.",
+        2: "Apple Maps couldn't be reached or failed. Check the internet connection and try again.",
+        3: "Apple Maps got too many requests. Wait a minute and try again.",
+        4: "Apple Maps found no such place.",
+        5: "Apple Maps found no route between these places.",
+        6: "Apple Maps sent an answer that couldn't be read.",
+    ]
+
+    /// The domains of the `NSError`s that iMCP's services create, whose messages iMCP writes,
+    /// and of the MusicKit errors that are plain cases with one fixed text each.
+    /// `MusicDataRequest.Error` isn't one of those: its text comes from Apple Music's answer.
     ///
     /// The client gets only the domain and code of an error in a domain that isn't listed.
     private static let clientReadableDomains: Set<String> = [
@@ -139,6 +156,8 @@ extension CallTool.Result {
         "ContactsService",
         "LocationServiceError",
         "MapsServiceError",
+        "MusicKit.MusicSubscription.Error",
+        "MusicKit.MusicTokenRequestError",
         "MusicServiceError",
         "RemindersError",
         "ShortcutsError",

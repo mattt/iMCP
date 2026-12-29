@@ -171,11 +171,21 @@ extension ISO8601DateFormatter {
             offset = TimeInterval((sign == "-" ? -1 : 1) * (hours * 60 + minutes) * 60)
         }
 
+        let timeZone = utc == nil && sign == nil ? timeZone : .gmt
+        let secondFraction = fraction.flatMap { TimeInterval("0\($0)") } ?? 0
+        // ISO 8601 lets a day end at 24:00, which is when the next day starts.
+        if time == "24:00", second ?? "00" == "00", secondFraction == 0 {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            return startOfDay(from: String(day), in: timeZone)
+                .flatMap { calendar.dateInterval(of: .day, for: $0)?.end }?
+                .addingTimeInterval(-offset)
+        }
+
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = utc == nil && sign == nil ? timeZone : .gmt
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let secondFraction = fraction.flatMap { TimeInterval("0\($0)") } ?? 0
         return formatter.date(from: "\(day) \(time):\(second ?? "00")")?
             .addingTimeInterval(secondFraction - offset)
     }

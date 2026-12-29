@@ -239,7 +239,9 @@ While it is on, a tool's own switch still turns that one tool off.
 Services that already had tools that make changes
 (Calendar, Contacts, Home, Mail, Music, Phone, Reminders and Shortcuts)
 start with **Allow tools that make changes** on,
-so an update changes nothing for them.
+so their tools stay available after an update.
+Home and Shortcuts also ask you in a window
+before each change to your home and each run of a shortcut.
 A service that gets such tools later
 can start with the switch off until you turn it on.
 
@@ -1085,6 +1087,7 @@ Reading, listing, and searching are always allowed:
   and stops at a limit or after a time budget of 10 seconds by default,
   and says when it did.
   It reads only text files up to 2 MiB, and never follows a link out of a folder.
+- `files_tags` returns the Finder tags of a file or folder, or of several at once.
 
 Changing files needs the service's **Allow tools that make changes** setting
 in the Files settings, where it is off by default.
@@ -1101,12 +1104,15 @@ is refused and not written through.
   that `files_stat` or `files_read` returned and the file still matches,
   or pass `overwrite`.
   A replaced file doesn't go to the Trash, so the default is to refuse.
-- `files_append` adds text to the end of a file.
+- `files_append` adds text to the end of a file, in the file's own encoding.
+  It refuses a file whose encoding isn't clear.
 - `files_mkdir` creates a folder, and the folders above it.
 - `files_move` moves or renames a file or folder
   between shared folders, and never replaces one that is there.
 - `files_trash` moves a file or folder to the Trash.
   iMCP never deletes anything for good.
+- `files_set_tags` adds, replaces, or removes the Finder tags of a file or folder,
+  or of several at once.
 
 The Photos tool `photos_save` saves an image or a video
 that a client sends as base64 `data`,

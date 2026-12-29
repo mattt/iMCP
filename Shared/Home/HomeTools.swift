@@ -61,7 +61,8 @@ enum HomeTools {
         ) -> Tool {
             Tool(
                 name: name,
-                description: description,
+                description: read
+                    ? description : "\(description) The person approves each change in a window on the Mac.",
                 inputSchema: .object(
                     properties: .init(uniqueKeysWithValues: properties.sorted { $0.key < $1.key }),
                     required: required,

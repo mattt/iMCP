@@ -171,7 +171,7 @@ enum ServiceRegistry {
             ),
             ServiceConfig(
                 name: "Messages",
-                summary: "Read your message history with specific people, including attachments.",
+                summary: "List your conversations, and read your message history, including attachments.",
                 iconName: "message.fill",
                 color: .green,
                 service: MessageService.shared,
@@ -179,7 +179,8 @@ enum ServiceRegistry {
             ),
             ServiceConfig(
                 name: "Music",
-                summary: "See what's playing in Music, control playback, and search the Apple Music catalog.",
+                summary:
+                    "See what's playing in Music, control playback, read your playlists and library, search the Apple Music catalog, and add to your library.",
                 iconName: "music.note",
                 color: .black,
                 service: MusicService.shared,
@@ -1740,7 +1741,11 @@ actor ServerNetworkManager {
                 )
             }
 
-            await self.connectionUsedHandler?(connectionID)
+            // The handler needs the main actor, which an open alert can hold for as long as it's on screen,
+            // so the call doesn't wait for it.
+            if let connectionUsedHandler = await self.connectionUsedHandler {
+                Task { await connectionUsedHandler(connectionID) }
+            }
 
             let toolName = loggableToolNames.label(for: params.name)
             log.notice(

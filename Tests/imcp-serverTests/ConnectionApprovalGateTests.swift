@@ -1,5 +1,7 @@
 import Foundation
 import MCP
+import MapKit
+import MusicKit
 import XCTest
 
 /// Tests that no request reaches a tool handler
@@ -393,6 +395,44 @@ final class ToolErrorResultTests: XCTestCase {
             let described = try await text(for: error)
             XCTAssertEqual(described, "Error: The operation failed (ExampleError 7)")
         }
+    }
+
+    /// MapKit's own text isn't used, because it can name a place from the request.
+    func testAMapKitErrorSaysWhatHappenedWithoutItsOwnText() async throws {
+        let codes: [(MKError.Code, String)] = [
+            (.unknown, "Apple Maps couldn't complete the request."),
+            (.serverFailure, "Apple Maps couldn't be reached or failed. Check the internet connection and try again."),
+            (.loadingThrottled, "Apple Maps got too many requests. Wait a minute and try again."),
+            (.placemarkNotFound, "Apple Maps found no such place."),
+            (.directionsNotFound, "Apple Maps found no route between these places."),
+            (.decodingFailed, "Apple Maps sent an answer that couldn't be read."),
+        ]
+        for (code, expected) in codes {
+            let error = NSError(
+                domain: MKErrorDomain,
+                code: Int(code.rawValue),
+                userInfo: [
+                    NSLocalizedDescriptionKey: "No route to 1 Example Street",
+                    NSLocalizedFailureReasonErrorKey: "1 Example Street",
+                ]
+            )
+            let described = try await text(for: error)
+            XCTAssertEqual(described, "Error: \(expected) (MKErrorDomain \(code.rawValue))")
+        }
+    }
+
+    /// These MusicKit errors are plain cases, so their texts can't hold anything from the request.
+    func testAMusicKitErrorKeepsItsText() async throws {
+        for error in [
+            MusicTokenRequestError.userNotSignedIn, .permissionDenied, .privacyAcknowledgementRequired,
+        ] {
+            let description = try XCTUnwrap(error.errorDescription)
+            let described = try await text(for: error)
+            XCTAssertTrue(described.hasPrefix("Error: \(description)"), described)
+            XCTAssertFalse(described.contains("The operation failed"), described)
+        }
+        let subscription = try await text(for: MusicSubscription.Error.permissionDenied)
+        XCTAssertFalse(subscription.contains("The operation failed"), subscription)
     }
 
     func testAnErrorWithoutAMessageIsDescribedByItsDomainAndCode() async throws {

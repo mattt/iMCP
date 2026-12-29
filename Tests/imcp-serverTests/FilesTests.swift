@@ -781,6 +781,14 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(try finderTags(shared.appendingPathComponent("Folder")), ["Done"])
         XCTAssertEqual(try label(file), 2)
 
+        // A misspelled argument is refused, because ignoring it would add the tags instead of replacing them.
+        do {
+            _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": ["Work"], "Mode": "replace"])
+            XCTFail("An unknown argument must be refused")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(#"unknown property "Mode""#), "\(error)")
+        }
+
         // Clearing every tag removes the attributes, and an unknown color is refused.
         _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [], "mode": "replace"])
         XCTAssertEqual(try finderTags(file), [])
@@ -792,6 +800,17 @@ final class FilesTests: XCTestCase {
             )
             XCTFail("An unknown color must be refused")
         } catch {}
+        for (tag, expected) in [
+            (["name": "A", "color": 6], "color has the wrong type"),
+            (["name": "A", "colour": "red"], #"unknown property "colour""#),
+        ] as [(Value, String)] {
+            do {
+                _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [tag]])
+                XCTFail("The tag must be refused: \(tag)")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(expected), "\(error)")
+            }
+        }
 
         // Tags can't be set while changes are off.
         let off = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })

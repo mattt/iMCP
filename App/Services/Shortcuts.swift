@@ -35,7 +35,8 @@ final class ShortcutsService: Service {
 
         Tool(
             name: "shortcuts_run",
-            description: "Run a shortcut by name, optionally with text input",
+            description:
+                "Run a shortcut by name, optionally with text input. The person approves each run in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "name": .string(
