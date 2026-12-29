@@ -103,6 +103,8 @@ extension OutboundConfirming {
         _ request: OutboundConfirmationRequest,
         then perform: () async throws -> T
     ) async throws -> T {
+        // A call that was cancelled before it asks must not open a window, which takes the focus.
+        try Task.checkCancellation()
         let answer = await confirm(request)
         // The caller may have been cancelled while the window was up. Check before acting on
         // the answer, so a cancelled call can't still send, and so a cancellation is reported
