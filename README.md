@@ -508,12 +508,20 @@ Choose a sending permission locally for the trusted client.
 - **Remote sending to any address** permits new messages and replies to any
   single address, including a different Reply-To.
 
-Both remote options skip Mac approval. AI can invent content or act without
-your consent. Before sending a reply in any mode, iMCP reads the original
-again and checks the account, mailbox, message, headers, selected body and
-addresses against the preview. If the check fails, review the original and
-prepare a new preview or send manually in Mail. No email or tool can grant
-an exception. These checks cannot verify the accuracy of new text.
+Both remote options skip Mac approval. For replies, the sending address must
+match a To or Cc address that Apple Mail reports for the original message,
+even when the client specifies a sender. The comparison ignores case and keeps
+any `+tag`. The address must belong to the receiving account and have an SMTP
+profile or alias. If a relay, forwarding rule or Bcc hides the matching address,
+open the original in Mail and check From before replying. iMCP cannot verify
+how a provider such as Hide My Email will rewrite the address.
+
+AI can invent content or act without your consent. Before sending a reply in
+any mode, iMCP reads the original again and checks the account, mailbox,
+message, headers, selected body and addresses against the preview. If the
+check fails, review the original and prepare a new preview or send manually
+in Mail. No email or tool can grant an exception. These checks cannot verify
+the accuracy of new text.
 
 The remote options permit sending quoted history.
 Anyone using the same trusted credential or signing identity can do this across

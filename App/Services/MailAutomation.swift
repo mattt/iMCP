@@ -89,10 +89,15 @@ enum MailAutomation {
     }
 
     /// Use a configured identity, never the default account. Ambiguity needs an explicit choice.
-    static func sender(_ requested: String?, recipients: [String], configured: [String]) throws -> String {
+    static func sender(
+        _ requested: String?,
+        recipients: [String],
+        configured: [String],
+        requireRecipientMatch: Bool = false
+    ) throws -> String {
         let delivered = Set(recipients.map { $0.lowercased() })
         let matches = configured.filter { delivered.contains($0.lowercased()) }
-        let allowed = matches.isEmpty ? configured : matches
+        let allowed = matches.isEmpty && !requireRecipientMatch ? configured : matches
         let addresses =
             requested.map { choice in
                 allowed.filter { $0.caseInsensitiveCompare(choice) == .orderedSame }

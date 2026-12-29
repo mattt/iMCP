@@ -1418,6 +1418,91 @@ final class RemoteMailboxTests: XCTestCase {
         try RemoteMail.DeliveryMode.unrestricted.validate(author: nil, recipient: draft.recipient)
     }
 
+    private func replyService(
+        _ fixture: MailFixture,
+        remote: RemoteMail,
+        recipients: [String],
+        aliases: [String] = []
+    ) -> MailService {
+        let identities = [account.sender] + aliases
+        return MailService(mailDirectoryURL: fixture.root, remote: remote, automationEnabled: { true }) { call in
+            switch call.name {
+            case "remoteRecipients": return recipients
+            case "remoteIdentities": return identities
+            case "remoteDestination": return ["alice@example.com", "alice@example.com"]
+            default: XCTFail(call.name); return []
+            }
+        }
+    }
+
+    func testUnattendedRepliesCannotSubstituteThePrimaryAddress() async throws {
+        let fixture = try MailFixture()
+        try fixture.writeMessage(
+            rowID: 1,
+            mime: "Message-ID: <message-1@example.com>\nFrom: Alice <alice@example.com>\nSubject: Hello\n\nOriginal"
+        )
+        let remote = RemoteMail(smtp: { _, _, _ in XCTFail("Unexpected submission") })
+        let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
+        let args: [String: Value] = [
+            "replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello",
+            "sender": .string(account.sender),
+        ]
+        try await ToolCallContext.$trustedRecordID.withValue(client.id) {
+            for mode in [RemoteMail.DeliveryMode.repliesOnly, .unrestricted, .confirm] {
+                remote.authorize(client, mode: mode)
+                try remote.configure(account, for: client.id)
+                for recipients in [["relay@example.net"], ["sender+tag@example.org"], []] {
+                    let service = replyService(fixture, remote: remote, recipients: recipients)
+                    do {
+                        let preview = try await service.call(tool: "mail_remote_prepare", with: args)
+                        XCTAssertEqual(mode, .confirm)
+                        XCTAssertEqual(preview?.objectValue?["requiresMacConfirmation"], true)
+                    } catch MailError.invalidArgument(let message) {
+                        XCTAssertNotEqual(mode, .confirm)
+                        XCTAssertTrue(message.contains("To or Cc"))
+                        XCTAssertFalse(message.contains(account.sender))
+                    }
+                }
+            }
+        }
+    }
+
+    func testUnattendedReplyPreservesThePlusAddressAndRechecksItBeforeSending() async throws {
+        let fixture = try MailFixture()
+        try fixture.writeMessage(
+            rowID: 1,
+            mime: "Message-ID: <message-1@example.com>\nFrom: Alice <alice@example.com>\nSubject: Hello\n\nOriginal"
+        )
+        let remote = RemoteMail(smtp: { _, _, _ in XCTFail("Unexpected submission") })
+        let client = ClientRecord(id: "paired", name: "test", issuedAt: Date(), isTrusted: true)
+        let alias = "sender+tag@example.org"
+        remote.authorize(client, mode: .repliesOnly)
+        try remote.configure(account, aliases: [alias], for: client.id)
+        try await ToolCallContext.$trustedRecordID.withValue(client.id) {
+            let args: [String: Value] = ["replyTo": "V10:1:1", "messageID": "message-1@example.com", "body": "Hello"]
+            let original = replyService(
+                fixture,
+                remote: remote,
+                recipients: ["other@example.net", alias.uppercased()],
+                aliases: [alias]
+            )
+            let preview = try await original.call(tool: "mail_remote_prepare", with: args)
+            XCTAssertEqual(preview?.objectValue?["from"], .string(alias))
+            let token = try XCTUnwrap(preview?.objectValue?["draftID"])
+            let changed = replyService(fixture, remote: remote, recipients: ["other@example.net"], aliases: [alias])
+            do {
+                _ = try await changed.call(tool: "mail_remote_send", with: ["draftID": token])
+                XCTFail("The alias was no longer a recipient")
+            } catch MailError.invalidArgument(let message) {
+                XCTAssertTrue(message.contains("To or Cc"))
+            }
+            do {
+                _ = try await original.call(tool: "mail_remote_send", with: ["draftID": token])
+                XCTFail("The failed preview was reused")
+            } catch { XCTAssertEqual(error as? AutomaticMailError, .remoteExpired) }
+        }
+    }
+
     func testRestrictedPreviewRejectsConflictingSourcesAndModeOverrides() async throws {
         let fixture = try MailFixture()
         let remote = RemoteMail(smtp: { _, _, _ in XCTFail("Unexpected submission") })

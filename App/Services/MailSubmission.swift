@@ -57,7 +57,10 @@ extension MailService {
                         enum: ["smtp"]
                     ),
                     "to": .string(description: "One plain recipient for a new message"),
-                    "sender": .string(description: "Enabled sender. Omit for an unambiguous reply."),
+                    "sender": .string(
+                        description:
+                            "Enabled sender. Omit for an unambiguous reply. Without Mac confirmation, a reply must use an original To or Cc address."
+                    ),
                     "subject": .string(description: "New message only"),
                     "body": .string(description: "New text only"),
                     "replyTo": .string(description: "Original @id from mail_messages_search"),
@@ -142,8 +145,18 @@ extension MailService {
             let recipients = try await runMailScript(.init("remoteRecipients", params))
             let identities = try await runMailScript(.init("remoteIdentities", params))
             do {
-                sender = try MailAutomation.sender(requested, recipients: recipients, configured: identities)
-            } catch { throw MailActionError.replySender }
+                sender = try MailAutomation.sender(
+                    requested,
+                    recipients: recipients,
+                    configured: identities,
+                    requireRecipientMatch: grant.unattended
+                )
+            } catch {
+                guard grant.unattended else { throw MailActionError.replySender }
+                throw MailError.invalidArgument(
+                    "A reply without Mac confirmation needs a sending identity matching an original To or Cc address. Open the original in Mail and check From. Do not retry as a new message."
+                )
+            }
             let addresses = try await runMailScript(.init("remoteDestination", params))
             guard addresses.count == 2 else { throw MailActionError.stale }
             let author = try MailPolicy.address(addresses[0])
