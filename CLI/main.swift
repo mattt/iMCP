@@ -46,8 +46,9 @@ if Invocation.isProxy(arguments: CommandLine.arguments) {
     try await runProxy()
 } else {
     // An interrupt cancels a command. Closing the socket cancels its tool call in the app.
-    // A command doesn't handle the signal, because a shell stops a script's loop
-    // only if the signal itself ended the command.
+    // The signal itself has to end the command, because only then does a shell stop a script's loop.
+    // A script starts a command that has `&` with the signal ignored, so restore the default action.
     // The proxy shuts down on its own when it gets the signal.
+    signal(SIGINT, SIG_DFL)
     await runCommandLine()
 }
