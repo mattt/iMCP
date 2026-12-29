@@ -415,9 +415,9 @@ final class VoiceMemosService: NSObject, Service, NSOpenSavePanelDelegate {
 
     // MARK: - Errors
 
-    // The server reports a tool's error by interpolating it,
-    // so each error type describes itself with its readable message.
-    private enum RecordingsAccessError: LocalizedError, CustomStringConvertible {
+    // The server reports a tool's error by its `errorDescription`,
+    // and each error type describes itself with the same message.
+    private enum RecordingsAccessError: ClientReadableError, CustomStringConvertible {
         case noBookmarkFound
         case securityScopeAccessFailed
         case userDeclinedAccess
@@ -443,7 +443,7 @@ final class VoiceMemosService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum ArgumentError: LocalizedError, CustomStringConvertible {
+    private enum ArgumentError: ClientReadableError, CustomStringConvertible {
         case invalid(String)
 
         var description: String { localizedDescription }
@@ -456,7 +456,7 @@ final class VoiceMemosService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum RecordingError: LocalizedError, CustomStringConvertible {
+    private enum RecordingError: ClientReadableError, CustomStringConvertible {
         case folderNotFound(String, [String])
         case notTranscribed(TSRP.Recording.ID)
         case unsupportedFormat(TSRP.Recording.ID, String)
@@ -484,9 +484,8 @@ final class VoiceMemosService: NSObject, Service, NSOpenSavePanelDelegate {
     }
 
     /// An error from TSRP, with a description for the client.
-    /// TSRP's errors conform only to `LocalizedError`,
-    /// so interpolating one would show its case name instead of its message.
-    private struct StoreError: LocalizedError, CustomStringConvertible {
+    /// Some of TSRP's messages don't say what to do in iMCP, so this gives those that need it.
+    private struct StoreError: ClientReadableError, CustomStringConvertible {
         let underlying: TSRP.VoiceMemosError
 
         var description: String { localizedDescription }

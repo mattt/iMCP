@@ -51,6 +51,84 @@ final class HomeProxyTests: XCTestCase {
         let reactivated = await backend.isActivated
         XCTAssertTrue(reactivated)
     }
+
+    /// A service that can't ask the person refuses every change without reaching the helper.
+    func testRefusesChangesWithoutAConfirmer() async throws {
+        let service = HomeService(keyStore: MemoryKeyStore(), pendingKeyStore: MemoryKeyStore())
+        let calls: [(String, [String: Value])] = [
+            ("characteristics_write", ["characteristic": "id", "value": true]),
+            ("scenes_execute", ["scene": "id"]),
+            ("not_a_home_tool", [:]),
+        ]
+        for (tool, input) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch let error as HomeError {
+                XCTAssertTrue(error.message.contains("nothing was changed"), tool)
+            }
+        }
+        let active = await service.isActivated
+        XCTAssertFalse(active)
+    }
+
+    /// A change that the helper would refuse stops before iMCP connects to look anything up, or asks.
+    /// The key store throws, so a call that gets as far as connecting can't launch a helper.
+    func testRefusesInvalidChangesBeforeConnecting() async throws {
+        let keyStore = UnreadableKeyStore()
+        let confirmer = ConfirmationRecorder()
+        let service = HomeService(keyStore: keyStore, pendingKeyStore: keyStore, confirmer: confirmer)
+        let extraKeys = Dictionary(uniqueKeysWithValues: (0 ..< 10_000).map { ("key\($0)", Value.array([])) })
+        let calls: [(String, [String: Value], String)] = [
+            ("rooms_create", ["name": "Den", "surprise": []], "Unknown argument"),
+            (
+                "scenes_create", ["name": "Night", "actions": [["surprise": [], "characteristic": "id", "value": 1]]],
+                "Unknown argument"
+            ),
+            ("rooms_create", extraKeys.merging(["name": "Den"]) { $1 }, "too many parts"),
+            ("not_a_home_tool", [:], "Unknown Home tool"),
+        ]
+        for (tool, input, message) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(message), "\(tool): \(error)")
+            }
+        }
+        XCTAssertEqual(keyStore.reads.value, 0)
+
+        // A valid change gets as far as connecting.
+        do {
+            _ = try await service.call("rooms_create", ["name": "Den"])
+            XCTFail("The change must stop when iMCP can't connect.")
+        } catch {
+            XCTAssertTrue(error is UnreadableKeyStore.ReadError, "\(error)")
+        }
+        XCTAssertEqual(keyStore.reads.value, 1)
+        XCTAssertEqual(confirmer.requests.value, 0)
+    }
+}
+
+/// A key store that can't be read, which stops a connection before it launches a helper.
+private final class UnreadableKeyStore: HomeHelperKeyStore {
+    struct ReadError: Error {}
+    let reads = OSAllocatedCounter()
+    func read() throws -> SymmetricKey? {
+        reads.increment()
+        throw ReadError()
+    }
+    func save(_ key: SymmetricKey) throws {}
+    func delete() throws {}
+}
+
+/// Counts what it is asked and approves nothing.
+private struct ConfirmationRecorder: OutboundConfirming {
+    let requests = OSAllocatedCounter()
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+        requests.increment()
+        return .declined
+    }
 }
 
 final class HomeHelperPairingTests: XCTestCase {
@@ -168,6 +246,33 @@ final class HomeHelperPairingTests: XCTestCase {
         )
         XCTAssertTrue(otherKeyFails)
         withExtendedLifetime(server) {}
+    }
+
+    /// Another process, such as a second test run, can take a helper's port after the helper frees it.
+    /// `NetworkTransport` waits without a limit for such a peer, so the tests' own connections must not.
+    func testConnectingToAnotherListenerFailsInsteadOfWaiting() async throws {
+        let parameters = try HomeHelperPairing.pairingParameters(code: HomeHelperPairing.generateCode())
+        // Another helper refuses the code, and a listener without TLS never answers the handshake.
+        let otherHelper = HelperServer(
+            backend: StaticHomeBackend(),
+            credential: .code(try HomeHelperPairing.generateCode())
+        )
+        let silent = try LoopbackListener()
+        defer { silent.cancel() }
+        for port in [try await otherHelper.start(), try await silent.port()] {
+            let failed = expectation(description: "The connection failed")
+            let attempt = Task {
+                do {
+                    let client = try await connectClient(port: port, parameters: parameters, limit: .seconds(1))
+                    await client.disconnect()
+                } catch {
+                    failed.fulfill()
+                }
+            }
+            await fulfillment(of: [failed], timeout: 10)
+            attempt.cancel()
+        }
+        withExtendedLifetime(otherHelper) {}
     }
 
     func testReplacesTheCodeAfterFiveFailedHandshakes() async throws {
@@ -607,25 +712,13 @@ final class HomeHelperPairingTests: XCTestCase {
         )
         XCTAssertLessThan(clock.now - start, .seconds(2))
 
-        // A peer that accepts TCP connections but never answers the TLS handshake.
-        let tcp = NWParameters.tcp
-        tcp.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        let listener = try NWListener(using: tcp)
-        let stalled = OSAllocatedUnfairLock(initialState: [NWConnection]())
-        listener.newConnectionHandler = { connection in
-            stalled.withLock { $0.append(connection) }
-            connection.start(queue: .main)
-        }
-        listener.start(queue: .main)
-        defer {
-            listener.cancel()
-            stalled.withLock { $0.forEach { $0.cancel() } }
-        }
-        while listener.state != .ready { try await Task.sleep(for: .milliseconds(20)) }
+        let listener = try LoopbackListener()
+        defer { listener.cancel() }
+        let port = try await listener.port()
         start = clock.now
         do {
             try await HomeService().connect(
-                to: .hostPort(host: .ipv4(.loopback), port: try XCTUnwrap(listener.port)),
+                to: .hostPort(host: .ipv4(.loopback), port: port),
                 parameters: HomeHelperPairing.parameters(key: HomeHelperPairing.generateKey()),
                 deadline: .now + .seconds(1)
             )
@@ -647,6 +740,42 @@ final class HomeHelperPairingTests: XCTestCase {
             deadline: .now + .seconds(1)
         )
         withExtendedLifetime(server) {}
+    }
+
+    /// A call that is in flight when the helper closes the connection, as when it quits, ends with an error.
+    func testACallEndsWhenTheHelperClosesTheConnection() async throws {
+        let key = HomeHelperPairing.generateKey()
+        let backend = WaitingHomeBackend()
+        let server = HelperServer(backend: backend, credential: .key(key))
+        let port = try await server.start()
+        let connection = NWConnection(
+            host: .ipv4(.loopback),
+            port: port,
+            using: HomeHelperPairing.parameters(key: key)
+        )
+        let client = MCP.Client(name: "iMCP", version: "1")
+        _ = try await client.connect(transport: HomeHelperTransport(connection: connection))
+
+        let ended = expectation(description: "The call ends")
+        let call = Task {
+            defer { ended.fulfill() }
+            return try await HomeService().forward(client, over: connection, "homes_list", [:])
+        }
+        await backend.waitUntilCalled()
+        XCTAssertEqual(connection.state, .ready)
+        await server.stop()
+        await fulfillment(of: [ended], timeout: 10)
+
+        // Disconnecting ends the call if the lost connection didn't.
+        await client.disconnect()
+        do {
+            _ = try await call.value
+            XCTFail("A call whose connection is lost must fail.")
+        } catch {
+            // `HomeService` reports any other error as a lost connection, and a `HomeError` as the helper's answer.
+            XCTAssertFalse(error is HomeError, "\(error)")
+        }
+        XCTAssertEqual(connection.state, .cancelled)
     }
 
     /// A Home tool call that the client cancels gets no response, not a late error result.
@@ -743,9 +872,25 @@ final class HomeHelperPairingTests: XCTestCase {
         XCTAssertEqual(failure([(true, .unavailable), (true, .rejected)], deadlinePassed: true), rejected)
     }
 
-    private func connectClient(port: NWEndpoint.Port, parameters: NWParameters) async throws -> MCP.Client {
+    /// Connects and initializes a client,
+    /// or throws if the connection starts to wait, as after a failed handshake, or isn't initialized within `limit`.
+    private func connectClient(
+        port: NWEndpoint.Port,
+        parameters: NWParameters,
+        limit: Duration = .seconds(10)
+    ) async throws -> MCP.Client {
         let connection = NWConnection(host: .ipv4(.loopback), port: port, using: parameters)
         let client = MCP.Client(name: "iMCP", version: "1")
+        let watch = Task {
+            let deadline = ContinuousClock.now + limit
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                if case .waiting = connection.state { break }
+            }
+            connection.cancel()
+            await client.disconnect()
+        }
+        defer { watch.cancel() }
         let result = try await client.connect(
             transport: NetworkTransport(
                 connection: connection,
@@ -827,6 +972,37 @@ final class HomeHelperPairingTests: XCTestCase {
                 return received.isEmpty ? nil : String(decoding: received, as: UTF8.self)
             }
         }
+    }
+}
+
+/// Accepts TCP connections on a loopback port, but never answers a TLS handshake.
+private final class LoopbackListener: Sendable {
+    private let listener: NWListener
+    private let connections = OSAllocatedUnfairLock(initialState: [NWConnection]())
+
+    init() throws {
+        let tcp = NWParameters.tcp
+        tcp.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: tcp)
+        listener.newConnectionHandler = { [connections] connection in
+            connections.withLock { $0.append(connection) }
+            connection.start(queue: .main)
+        }
+        listener.start(queue: .main)
+    }
+
+    /// Waits up to five seconds for the listener to start, and returns its port.
+    func port() async throws -> NWEndpoint.Port {
+        for _ in 0 ..< 250 {
+            if listener.state == .ready, let port = listener.port { return port }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw HomeError("The listener didn't start: \(listener.state)")
+    }
+
+    func cancel() {
+        listener.cancel()
+        connections.withLock { $0.forEach { $0.cancel() } }
     }
 }
 

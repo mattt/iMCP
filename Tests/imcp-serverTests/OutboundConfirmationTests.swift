@@ -24,6 +24,72 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)
     }
 
+    func testRunningAShortcutNamesItAndShowsItsInputAsItIs() {
+        let input = "line one\n\tline  two\u{7}"
+        let request = ShortcutRunConfirmation.request(name: "Unlock Front Door", input: input, clientName: "Claude")
+        XCTAssertEqual(request.action, "Run Shortcut")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertEqual(request.details.map(\.label), ["Shortcut", "Input"])
+        XCTAssertEqual(request.details.map(\.value), ["Unlock Front Door", "\(input.count) characters, shown below"])
+        XCTAssertEqual(request.body, input, "the input is shown as the shortcut receives it")
+    }
+
+    func testALongShortcutInputSaysThatItIsCutOff() {
+        let length = ShortcutRunConfirmation.inputLength
+        let input = String(repeating: "x", count: length + 1)
+        let request = ShortcutRunConfirmation.request(name: "Morning", input: input, clientName: nil)
+        XCTAssertEqual(
+            request.details[1].value,
+            "\(length + 1) characters; only the first \(length) are shown below"
+        )
+        XCTAssertEqual(request.body, String(repeating: "x", count: length))
+    }
+
+    func testAnEmptyShortcutInputIsToldApartFromNoInput() {
+        let none = ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil)
+        let empty = ShortcutRunConfirmation.request(name: "Morning", input: "", clientName: nil)
+        XCTAssertEqual(none.details.map(\.value), ["Morning", "None"])
+        XCTAssertEqual(empty.details.map(\.value), ["Morning", "Empty text"])
+        XCTAssertNil(none.body)
+        XCTAssertNil(empty.body)
+    }
+
+    /// Approves after running `whileOpen`, as if the person did something while the window was open.
+    private struct ApproveAfter: OutboundConfirming {
+        let whileOpen: @Sendable () -> Void
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            whileOpen()
+            return .approved
+        }
+    }
+
+    func testAShortcutDoesNotRunWhenWritesAreTurnedOffWhileTheWindowIsOpen() async {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        do {
+            try await ShortcutRunConfirmation.approve(
+                ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+                confirmer: ApproveAfter { writes.isOn = false },
+                areWritesEnabled: { writes.isOn }
+            ) { counter.increment() }
+            XCTFail("an approved shortcut ran after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "shortcuts_run"))
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    func testAShortcutRunsWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        let counter = OSAllocatedCounter()
+        try await ShortcutRunConfirmation.approve(
+            ShortcutRunConfirmation.request(name: "Morning", input: nil, clientName: nil),
+            confirmer: ApproveAfter {},
+            areWritesEnabled: { writes.isOn }
+        ) { counter.increment() }
+        XCTAssertEqual(counter.value, 1)
+    }
+
     // MARK: - Asking
 
     /// A window that answers when the test says so.
@@ -189,6 +255,22 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(counter.value, 0, "a cancelled call must not send")
     }
 
+    /// The window used to open for a moment, and iMCP took the focus from the app in use.
+    func testACallThatIsAlreadyCancelledDoesNotAsk() async {
+        let questions = OSAllocatedCounter()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await ApproveAfter { questions.increment() }.approve(request) { XCTFail("ran after cancellation") }
+        }
+        do {
+            try await task.value
+            XCTFail("asked after cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "unexpected error: \(error)")
+        }
+        XCTAssertEqual(questions.value, 0)
+    }
+
     func testACancelledCallIsReportedAsCancelledNotDeclined() async {
         // Cancelling the caller closes the window as declined; the error must still say cancelled.
         let confirmer = SlowConfirmer(answer: .declined, delay: .milliseconds(200))
@@ -228,5 +310,16 @@ final class OutboundConfirmationTests: XCTestCase {
         for _ in 0 ..< 200 where !condition() {
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+}
+
+/// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.
+private final class WritesSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

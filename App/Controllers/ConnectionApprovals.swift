@@ -2,7 +2,11 @@
 struct ApprovalPolicy: Equatable, Sendable {
     /// The most connections that can be accepted but not yet approved,
     /// including connections that haven't sent their initialize request.
-    var maximumUnapprovedConnections = 10
+    ///
+    /// A connection with a trusted credential counts too, for the moment until iMCP reads the credential,
+    /// so the limit leaves room for a script that runs many commands at once.
+    /// ``maximumOpenDialogs`` and ``maximumWaitingConnections`` limit what the person sees.
+    var maximumUnapprovedConnections = 64
     /// The most approval dialogs on screen at once.
     var maximumOpenDialogs = 1
     /// The most connections waiting for a decision, in open or queued dialogs.

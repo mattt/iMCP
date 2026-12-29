@@ -124,6 +124,7 @@ enum FilesOperations {
             "permissions": .string(String(info.st_mode & 0o7777, radix: 8)),
         ]
         if info.isRegularFile { value["size"] = .int(Int(info.st_size)) }
+        if let tags = try? FilesTags.tags(of: item), !tags.isEmpty { value["tags"] = .array(tags.map(\.value)) }
         if includeHash {
             guard info.isRegularFile, let parent else { throw FilesError.notAFile(item.displayPath) }
             let descriptor = try parent.openFile(name, flags: O_RDONLY, displayPath: item.displayPath)
@@ -581,12 +582,14 @@ enum FilesOperations {
         guard !file.isRoot, let name = file.canonicalComponents.last else {
             throw FilesError.notAFile(file.displayPath)
         }
-        let data = Data(content.utf8)
-        guard data.count <= FilesLimits.maximumWriteBytes else {
-            throw FilesError.tooLarge(
-                "The content is \(data.count) bytes, over the \(FilesLimits.maximumWriteBytes) bytes that one append takes."
-            )
+        func checkSize(_ count: Int) throws {
+            guard count <= FilesLimits.maximumWriteBytes else {
+                throw FilesError.tooLarge(
+                    "The content is \(count) bytes, over the \(FilesLimits.maximumWriteBytes) bytes that one append takes."
+                )
+            }
         }
+        try checkSize(content.utf8.count)
         let parent = try FilesDirectory.openParent(of: file)
         let existing = try parent.status(of: name, displayPath: file.displayPath)
         if existing == nil, !createIfMissing {
@@ -594,13 +597,33 @@ enum FilesOperations {
         }
         let output = try parent.openFile(
             name,
-            flags: O_WRONLY | O_APPEND | (createIfMissing ? O_CREAT : 0),
+            flags: O_RDWR | O_APPEND | (createIfMissing ? O_CREAT : 0),
             displayPath: file.displayPath
         )
         defer { close(output) }
         var info = Darwin.stat()
         guard fstat(output, &info) == 0, info.isRegularFile else { throw FilesError.notAFile(file.displayPath) }
         guard info.st_nlink <= 1 else { throw FilesError.hardLinked(file.displayPath) }
+        // The encoding is read through the same descriptor, so it is the encoding of the file that is written.
+        guard
+            let encoding = try FilesText.certainEncoding(
+                descriptor: output,
+                size: Int(info.st_size),
+                needsWholeFile: !content.utf8.allSatisfy { $0 < 0x80 }
+            )
+        else {
+            throw FilesError.invalidArgument(
+                "iMCP can't tell the text encoding of \"\(file.displayPath)\", or it isn't a text file, so adding text could damage it. Nothing was changed."
+            )
+        }
+        // A legacy encoding has "é" as one character only, and not as "e" and an accent.
+        let text = encoding == .windows1252 ? content.precomposedStringWithCanonicalMapping : content
+        guard let data = text.data(using: encoding.stringEncoding) else {
+            throw FilesError.invalidArgument(
+                "\"\(file.displayPath)\" is \(encoding.rawValue) text, and the content has characters that this encoding doesn't have. Nothing was changed."
+            )
+        }
+        try checkSize(data.count)
         try writeAll(data, to: output, displayPath: file.displayPath)
         fsync(output)
         return try changeResult(
@@ -609,6 +632,7 @@ enum FilesOperations {
             extra: [
                 "created": .bool(existing == nil),
                 "bytesAppended": .int(data.count),
+                "encoding": .string(encoding.rawValue),
             ]
         )
     }

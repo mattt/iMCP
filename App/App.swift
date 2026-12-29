@@ -9,6 +9,9 @@ import SwiftUI
 @main
 enum Main {
     @MainActor static func main() {
+        if ToolManifest.isRequested {
+            ToolManifest.printAndExit()
+        }
         #if DEBUG
             if let options = ScreenshotMode.Options(arguments: CommandLine.arguments) {
                 ScreenshotMode.run(options)

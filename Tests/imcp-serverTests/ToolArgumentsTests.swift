@@ -1,5 +1,6 @@
 import EventKit
 import Foundation
+import MapKit
 import XCTest
 
 final class ToolArgumentsTests: XCTestCase {
@@ -99,6 +100,17 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testEventsFiltersWithUnknownValuesAreRejected() throws {
+        assertInvalid("status must be one of: none, tentative, confirmed, canceled") {
+            try CalendarService.FetchFilters(["status": "cancelled"])
+        }
+        assertInvalid("availability must be one of: busy, free, tentative, unavailable") {
+            try CalendarService.FetchFilters(["availability": "away"])
+        }
+        XCTAssertEqual(try CalendarService.FetchFilters(["status": "Canceled"]).status, "canceled")
+        XCTAssertEqual(try CalendarService.FetchFilters(["availability": "FREE"]).availability, "free")
+    }
+
     // MARK: - events_create
 
     func testEventsCreateOffersRecurrence() throws {
@@ -108,6 +120,61 @@ final class ToolArgumentsTests: XCTestCase {
         let properties = try XCTUnwrap(json["properties"] as? [String: Any])
         XCTAssertNotNil(properties["recurrence"])
         XCTAssertNil(properties["isRecurring"], "events_create never read isRecurring")
+    }
+
+    /// The names of the properties in a tool's input schema.
+    private func properties(ofTool name: String) throws -> Set<String> {
+        let tool = try XCTUnwrap(CalendarService().tools.first { $0.name == name })
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return Set(try XCTUnwrap(json["properties"] as? [String: Any]).keys)
+    }
+
+    func testEventToolsKnowThePropertiesInTheirSchemas() throws {
+        XCTAssertEqual(try properties(ofTool: "events_create"), CalendarService.createProperties)
+        XCTAssertEqual(try properties(ofTool: "events_update"), CalendarService.updateProperties)
+        XCTAssertEqual(try properties(ofTool: "events_delete"), CalendarService.deleteProperties)
+        XCTAssertFalse(CalendarService.createProperties.contains("hasAlarms"), "events_create never read hasAlarms")
+    }
+
+    func testUnknownPropertiesAreRejected() {
+        let arguments: [String: Value] = ["identifier": "id", "recurrence": "weekly mon"]
+        XCTAssertNoThrow(try arguments.rejectUnknownKeys(allowed: ["identifier", "recurrence"]))
+        assertInvalid(#"unknown property "recurrence""#) {
+            try arguments.rejectUnknownKeys(allowed: CalendarService.updateProperties)
+        }
+    }
+
+    func testEventsCreateRejectsWhatItWouldIgnore() throws {
+        XCTAssertNoThrow(
+            try CalendarService.checkCreateArguments([
+                "title": "Lunch", "isAllDay": true, "location": "Cafe", "notes": "Bring cash", "availability": "free",
+            ])
+        )
+        assertInvalid(#"unknown property "hasAlarms""#) {
+            try CalendarService.checkCreateArguments(["hasAlarms": true])
+        }
+        for (name, type) in ["isAllDay": "bool", "location": "string", "notes": "string", "availability": "string"] {
+            assertRejectsOtherTypes(name, type) { try CalendarService.checkCreateArguments($0) }
+        }
+    }
+
+    func testEventsCreateSaysThatTheEndIsBeforeTheStart() throws {
+        for arguments: [String: Value] in [
+            ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T09:00:00Z"],
+            ["start": "2026-12-28", "end": "2026-12-27", "isAllDay": true],
+        ] {
+            XCTAssertThrowsError(try CalendarService.createDates(from: arguments)) {
+                XCTAssertTrue($0.localizedDescription.contains("is before start date"), "\($0)")
+            }
+        }
+        let day = try CalendarService.createDates(from: [
+            "start": "2026-12-28T10:00:00", "end": "2026-12-28", "isAllDay": true,
+        ])
+        XCTAssertTrue(day.endIsDateOnly)
+        XCTAssertNoThrow(
+            try CalendarService.createDates(from: ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T10:00:00Z"])
+        )
     }
 
     func testEventRecurrenceFromAnObject() throws {
@@ -135,6 +202,18 @@ final class ToolArgumentsTests: XCTestCase {
         XCTAssertEqual(rule.interval, 2)
         XCTAssertEqual(rule.daysOfTheWeek, [EKRecurrenceDayOfWeek(.friday, weekNumber: -1)])
         XCTAssertNil(rule.recurrenceEnd)
+    }
+
+    /// EventKit raises an exception for an interval that doesn't fit in 32 bits, which ends the app.
+    func testRecurrenceIntervalHasAnUpperBound() throws {
+        for interval in [0, 1000, 2_147_483_648] {
+            XCTAssertThrowsError(
+                try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": .int(interval)]),
+                "\(interval)"
+            )
+        }
+        let rule = try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": 999])
+        XCTAssertEqual(rule?.interval, 999)
     }
 
     func testEventWithoutRecurrenceDoesNotRepeat() throws {
@@ -267,6 +346,221 @@ final class ToolArgumentsTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - Coordinates
+
+    func testCoordinatesAcceptWholeNumbers() throws {
+        let coordinate = try (["latitude": 44, "longitude": -72.5] as [String: Value]).coordinate()
+        XCTAssertEqual(coordinate.latitude, 44)
+        XCTAssertEqual(coordinate.longitude, -72.5)
+
+        let object: [String: Value] = ["region": ["latitude": 44, "longitude": -72]]
+        XCTAssertEqual(try object.coordinate(inObject: "region")?.longitude, -72)
+        for arguments in absent("region") {
+            XCTAssertNil(try arguments.coordinate(inObject: "region"))
+        }
+    }
+
+    func testCoordinatesThatAreNotOnTheMapAreRejected() {
+        let valid: [String: Value] = ["latitude": 44, "longitude": -72]
+        let cases: [(String, Value, String)] = [
+            ("latitude", 90.5, "latitude must be from -90 to 90"),
+            ("longitude", -181, "longitude must be from -180 to 180"),
+            ("latitude", "44", "latitude has the wrong type"),
+            ("longitude", .null, "longitude is required"),
+        ]
+        for (name, value, message) in cases {
+            assertInvalid(message) { try valid.merging([name: value]) { $1 }.coordinate() }
+        }
+        assertInvalid("region has the wrong type") {
+            try (["region": "Vermont"] as [String: Value]).coordinate(inObject: "region")
+        }
+    }
+
+    /// MapKit ends the app for these, so they have to fail before it sees them.
+    func testMapImagesAndRadiusesThatMapKitCannotUseAreRejected() throws {
+        let valid: [String: Value] = [
+            "latitude": 44, "longitude": -72, "latitudeDelta": 1, "longitudeDelta": 0.5, "width": 200.0,
+        ]
+        XCTAssertEqual(try valid.mapRegion().span.latitudeDelta, 1)
+        let size = try valid.mapSize(default: CGSize(width: 1024, height: 768))
+        XCTAssertEqual(size, CGSize(width: 200, height: 768))
+        XCTAssertEqual(try valid.radius(default: 5000), 5000)
+
+        for delta: Value in [-1, 500] {
+            assertInvalid("latitudeDelta must be from 0 to 180") {
+                try valid.merging(["latitudeDelta": delta]) { $1 }.mapRegion()
+            }
+        }
+        assertInvalid("width and height must be more than 0") {
+            try valid.merging(["height": 0]) { $1 }.mapSize(default: CGSize(width: 1024, height: 768))
+        }
+        for radius: Value in [0, -5.5] {
+            assertInvalid("radius must be more than 0") {
+                try (["radius": radius] as [String: Value]).radius(default: 5000)
+            }
+        }
+    }
+
+    func testSearchRegionsStayOnTheMap() throws {
+        func span(_ latitude: Double, _ radius: Double) throws -> MKCoordinateSpan {
+            let arguments: [String: Value] = [
+                "latitude": .double(latitude), "longitude": 0, "radius": .double(radius),
+            ]
+            return try arguments.searchRegion(default: 5000).span
+        }
+
+        let small = try span(44, 5000)
+        XCTAssertEqual(small.latitudeDelta, 0.045, accuracy: 0.001)
+        XCTAssertEqual(small.longitudeDelta, 0.062, accuracy: 0.001)
+
+        for latitude in [90.0, -90, 89.99] {
+            let polar = try span(latitude, 5000)
+            XCTAssertEqual(polar.latitudeDelta, 0.045, accuracy: 0.001)
+            XCTAssertEqual(polar.longitudeDelta, 360)
+        }
+        for latitude in stride(from: -90.0, through: 90, by: 7.5) {
+            let largest = try span(latitude, 20_000_000)
+            XCTAssertLessThanOrEqual(largest.latitudeDelta, 180)
+            XCTAssertLessThanOrEqual(largest.longitudeDelta, 360)
+        }
+    }
+
+    func testRadiusesLargerThanTheEarthAreRejected() {
+        for radius: Value in [20_000_001, 1e300] {
+            assertInvalid("radius must be at most 20000000") {
+                try (["radius": radius] as [String: Value]).radius(default: 5000)
+            }
+        }
+    }
+
+    func testErrorsInAnObjectNameTheWholePath() {
+        let arguments: [String: Value] = [
+            "originCoordinates": ["latitude": 91, "longitude": 0],
+            "destinationCoordinates": ["latitude": 44],
+            "region": ["latitude": 44, "longitude": -72, "radius": 0],
+        ]
+        assertInvalid("originCoordinates.latitude must be from -90 to 90") {
+            try arguments.coordinate(inObject: "originCoordinates")
+        }
+        assertInvalid("destinationCoordinates.longitude is required") {
+            try arguments.coordinate(inObject: "destinationCoordinates")
+        }
+        assertInvalid("region.radius must be more than 0") {
+            try arguments.object("region") { try $0.searchRegion(default: 5000) }
+        }
+    }
+
+    func testDirectionsIgnoreCoordinatesBesideAnAddress() throws {
+        func endpoint(_ arguments: [String: Value]) throws -> MapsService.Endpoint? {
+            try MapsService.endpoint(address: "originAddress", coordinates: "originCoordinates", in: arguments)
+        }
+
+        let offTheMap: Value = ["latitude": 91, "longitude": 0]
+        for coordinates: Value in [offTheMap, "Vermont", ["latitude": 44, "longitude": -72]] {
+            let origin = try endpoint(["originAddress": "Burlington", "originCoordinates": coordinates])
+            guard case .address("Burlington") = origin else {
+                XCTFail("The address should win: \(String(describing: origin))")
+                continue
+            }
+        }
+
+        guard
+            case .coordinate(let coordinate) = try endpoint([
+                "originCoordinates": ["latitude": 44, "longitude": -72]
+            ])
+        else { return XCTFail("The coordinates should be used without an address") }
+        XCTAssertEqual(coordinate.latitude, 44)
+        XCTAssertNil(try endpoint([:]))
+        assertInvalid("originCoordinates.latitude must be from -90 to 90") {
+            try endpoint(["originCoordinates": offTheMap])
+        }
+    }
+
+    func testSchemasGiveTheLimitsThatTheToolsEnforce() throws {
+        let latitude = [-90.0, 90]
+        let longitude = [-180.0, 180]
+        let point = ["latitude": latitude, "longitude": longitude]
+        // `LocationService` uses the same schemas, but it can start location updates when it's created.
+        let services: [any Service] = [MapsService(), WeatherService()]
+        let tools = Dictionary(uniqueKeysWithValues: services.flatMap(\.tools).map { ($0.name, $0) })
+
+        for (name, object, limits) in [
+            ("maps_search", "region", point),
+            ("maps_directions", "originCoordinates", point),
+            ("maps_directions", "destinationCoordinates", point),
+            ("maps_explore", nil, point),
+            (
+                "maps_eta", nil,
+                [
+                    "originLatitude": latitude, "originLongitude": longitude,
+                    "destinationLatitude": latitude, "destinationLongitude": longitude,
+                ]
+            ),
+            (
+                "maps_generate", nil,
+                point.merging(["latitudeDelta": [0, 180], "longitudeDelta": [0, 360]]) { $1 }
+            ),
+            ("weather_current", nil, point),
+            ("weather_daily", nil, point),
+            ("weather_hourly", nil, point),
+            ("weather_minute", nil, point),
+        ] as [(String, String?, [String: [Double]])] {
+            let properties = try properties(of: XCTUnwrap(tools[name], name), in: object)
+            for (argument, range) in limits {
+                let schema = try XCTUnwrap(properties[argument], "\(name) \(argument)")
+                XCTAssertEqual(schema["minimum"] as? Double, range[0], "\(name) \(argument)")
+                XCTAssertEqual(schema["maximum"] as? Double, range[1], "\(name) \(argument)")
+            }
+        }
+
+        for (name, object) in [("maps_search", "region"), ("maps_explore", nil)] as [(String, String?)] {
+            let radius = try XCTUnwrap(properties(of: XCTUnwrap(tools[name]), in: object)["radius"])
+            XCTAssertEqual(radius["exclusiveMinimum"] as? Double, 0, name)
+            XCTAssertEqual(radius["maximum"] as? Double, 20_000_000, name)
+        }
+        for name in ["maps_search", "maps_explore"] {
+            XCTAssertEqual(try properties(of: XCTUnwrap(tools[name]))["limit"]?["minimum"] as? Int, 1, name)
+        }
+        let image = try properties(of: XCTUnwrap(tools["maps_generate"]))
+        XCTAssertEqual(image["width"]?["minimum"] as? Int, 1)
+        XCTAssertEqual(image["height"]?["minimum"] as? Int, 1)
+    }
+
+    /// `prefix(_:)` stops the app on a negative number.
+    func testMapsLimitIsAtLeastOne() {
+        XCTAssertEqual(["limit": 3].resultLimit(default: 5), 3)
+        XCTAssertEqual([:].resultLimit(default: 5), 5)
+        for limit in [0, -1, Int.min] {
+            XCTAssertEqual(["limit": .int(limit)].resultLimit(default: 5), 1, "\(limit)")
+        }
+    }
+
+    // MARK: - capture_take_screenshot
+
+    /// Core Graphics numbers displays and windows with 32 bits.
+    func testDisplayAndWindowIDs() throws {
+        XCTAssertNil(try [:].unsignedInteger32("windowId"))
+        XCTAssertEqual(try ["windowId": 42].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 42.0].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 4_294_967_295].unsignedInteger32("windowId"), .max)
+        for id in [-1, 4_294_967_296, .min, .max] {
+            assertInvalid("windowId must be from 0 to 4294967295", "\(id)") {
+                try ["windowId": .int(id)].unsignedInteger32("windowId")
+            }
+        }
+    }
+
+    /// The schemas of a tool's arguments, or of the properties of one of its object arguments.
+    private func properties(of tool: Tool, in object: String? = nil) throws -> [String: [String: Any]] {
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        var schema = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        if let object {
+            let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+            schema = try XCTUnwrap(properties[object] as? [String: Any])
+        }
+        return try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
     }
 
     private func assertInvalid<T>(

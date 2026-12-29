@@ -110,6 +110,12 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
     ///
     /// The identity has no path or code hash, so it keeps working when the client updates.
     var signature: ClientSignature?
+    /// When this client last connected or ran a tool, or `nil` if not recorded yet.
+    var lastUsedAt: Date? = nil
+    /// Whether `imcp auth login` made the record, or `nil` for a record of any other client.
+    ///
+    /// The name doesn't tell: another client can report the same one.
+    var isCommandLine: Bool? = nil
 
     /// The name to show for the client: the signing identifier for a signature,
     /// or the stored name for a credential.
@@ -130,7 +136,7 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// How a connection that this record approves without a dialog was admitted.
     var admission: ClientAdmission {
-        ClientAdmission(verifiedSignature: signature)
+        ClientAdmission(verifiedSignature: signature, credentialName: signature == nil ? name : nil)
     }
 }
 
@@ -147,18 +153,23 @@ struct ClientAdmission: Equatable, Sendable {
     /// a trusted signature, or the dialog for a verified client.
     /// `nil` if a credential or the dialog for an unverified client admitted it.
     var verifiedSignature: ClientSignature?
+    /// The name in the record of the credential that the client presented,
+    /// if iMCP issued it and no verified signature admitted the connection.
+    var credentialName: String?
 
     /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
-    /// For a verified signature, the name is the signing identifier,
-    /// which the approval dialog, the "Client Connected" notification, and Settings show.
+    /// For a verified signature, the name is the signing identifier.
+    /// For a credential that iMCP issued, it's the name in the credential's record,
+    /// which the client can't change.
+    /// The approval dialog, the "Client Connected" notification, and Settings show the same names.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
     /// which any process can choose.
     ///
     /// `claimedName` is the `name` that the client sends there, even if it also sends a title.
     func toolCallClient(reportedName: String?, claimedName: String?) -> ToolCallClient {
         ToolCallClient(
-            name: verifiedSignature?.identifier ?? reportedName,
+            name: verifiedSignature?.identifier ?? credentialName ?? reportedName,
             isVerified: verifiedSignature != nil,
             team: verifiedSignature?.team,
             claimedName: claimedName
@@ -170,7 +181,8 @@ struct ClientAdmission: Equatable, Sendable {
 ///
 /// See ``ClientAdmission/toolCallClient(reportedName:claimedName:)``.
 struct ToolCallClient: Equatable, Sendable {
-    /// The signing identifier of a verified client, or else the name that the client reports.
+    /// The signing identifier of a verified client, or else the name in its credential's record,
+    /// or else the name that the client reports.
     var name: String?
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
@@ -218,6 +230,12 @@ extension ToolCallContext {
 protocol ClientRecordStorage {
     func loadAll() throws -> [ClientRecord]
     func save(_ record: ClientRecord) throws
+    /// Sets the last-used time of the stored record with `id`, and changes nothing else.
+    ///
+    /// - Returns: `false` if storage has no record with `id`.
+    ///   This method never adds a record,
+    ///   so a record that was removed since it was loaded stays removed.
+    func updateLastUsed(id: String, at date: Date) throws -> Bool
     func delete(id: String) throws
     func deleteAll() throws
 }
@@ -235,6 +253,13 @@ final class InMemoryClientRecordStorage: ClientRecordStorage {
     func save(_ record: ClientRecord) throws {
         if let error { throw error }
         records[record.id] = record
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        if let error { throw error }
+        guard records[id] != nil else { return false }
+        records[id]?.lastUsedAt = date
+        return true
     }
 
     func delete(id: String) throws {
@@ -322,10 +347,14 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
         }
     }
 
-    func save(_ record: ClientRecord) throws {
+    private static func encoded(_ record: ClientRecord) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(record)
+        return try encoder.encode(record)
+    }
+
+    func save(_ record: ClientRecord) throws {
+        let data = try Self.encoded(record)
 
         var item = baseQuery
         item[kSecAttrAccount] = record.id
@@ -343,6 +372,32 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Error.status(status) }
+    }
+
+    func updateLastUsed(id: String, at date: Date) throws -> Bool {
+        var item = baseQuery
+        item[kSecAttrAccount] = id
+
+        // Read the stored record, not a cached copy,
+        // so that the update keeps the trust and name that storage has now.
+        var query = item
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        query[kSecReturnAttributes] = true
+        var result: CFTypeRef?
+        let readStatus = SecItemCopyMatching(query as CFDictionary, &result)
+        if readStatus == errSecItemNotFound { return false }
+        guard readStatus == errSecSuccess else { throw Error.status(readStatus) }
+        guard let attributes = result as? [CFString: Any],
+            let data = attributes[kSecAttrGeneric] as? Data,
+            var record = try? JSONDecoder().decode(ClientRecord.self, from: data)
+        else { return false }
+
+        record.lastUsedAt = date
+        let update: [CFString: Any] = [kSecAttrGeneric: try Self.encoded(record)]
+        let status = SecItemUpdate(item as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw Error.status(status) }
+        return true
     }
 
     func delete(id: String) throws {
@@ -365,10 +420,24 @@ struct KeychainClientRecordStorage: ClientRecordStorage {
 /// The `credentialID` of a signature is its record identifier.
 struct CredentialSessions: Equatable {
     private(set) var connections: [String: Set<UUID>] = [:]
+    /// The record that approved each connection.
+    ///
+    /// A connection can be in ``connections`` under more than one record,
+    /// such as the untrusted credential that it presented
+    /// and the signature that the person then chose to trust,
+    /// so this keeps the one that approved it.
+    private(set) var approvedRecordIDs: [UUID: String] = [:]
 
     /// Records that `connectionID` presented, or was issued, the credential with `credentialID`.
     mutating func add(_ connectionID: UUID, credentialID: String) {
         connections[credentialID, default: []].insert(connectionID)
+    }
+
+    /// Records that the record with `recordID` approved `connectionID`,
+    /// so that removing the record closes the connection.
+    mutating func approve(_ connectionID: UUID, recordID: String) {
+        add(connectionID, credentialID: recordID)
+        approvedRecordIDs[connectionID] = recordID
     }
 
     /// Forgets a connection that closed.
@@ -377,16 +446,27 @@ struct CredentialSessions: Equatable {
             ids.remove(connectionID)
             connections[credentialID] = ids.isEmpty ? nil : ids
         }
+        approvedRecordIDs[connectionID] = nil
+    }
+
+    /// Returns the identifier of the credential or signature record that approved `connectionID`, if any.
+    func approvedRecordID(for connectionID: UUID) -> String? {
+        approvedRecordIDs[connectionID]
     }
 
     /// Forgets the credential with `credentialID` and returns its connections to close.
     mutating func revoke(credentialID: String) -> Set<UUID> {
-        connections.removeValue(forKey: credentialID) ?? []
+        let closed = connections.removeValue(forKey: credentialID) ?? []
+        approvedRecordIDs = approvedRecordIDs.filter { !closed.contains($0.key) && $0.value != credentialID }
+        return closed
     }
 
     /// Forgets every credential and returns all their connections to close.
     mutating func revokeAll() -> Set<UUID> {
-        defer { connections.removeAll() }
+        defer {
+            connections.removeAll()
+            approvedRecordIDs.removeAll()
+        }
         return connections.values.reduce(into: []) { $0.formUnion($1) }
     }
 }
@@ -398,10 +478,15 @@ final class ClientCredentialStore {
     /// The `UserDefaults` key where earlier versions stored the names of trusted clients.
     static let legacyTrustedClientsKey = "trustedClients"
 
+    /// Minimum interval between Keychain saves for `lastUsedAt` updates on the same record,
+    /// so rapid tool calls don't thrash the Keychain.
+    static let lastUsedSaveInterval: TimeInterval = 60
+
     private let storage: any ClientRecordStorage
     private let defaults: UserDefaults
     private let now: () -> Date
     private(set) var records: [String: ClientRecord] = [:]
+    private var lastSavedUse: [String: Date] = [:]
 
     init(
         storage: any ClientRecordStorage,
@@ -416,6 +501,7 @@ final class ClientCredentialStore {
 
     /// Reads the records from storage again.
     func reload() {
+        lastSavedUse.removeAll()
         do {
             records = Dictionary(try storage.loadAll().map { ($0.id, $0) }) { first, _ in first }
         } catch {
@@ -448,15 +534,18 @@ final class ClientCredentialStore {
 
     /// Stores a record that trusts `signature`.
     func trust(_ signature: ClientSignature, name: String) throws -> ClientRecord {
+        let timestamp = now()
         let record = ClientRecord(
             id: ClientRecord.id(for: signature),
             name: name,
-            issuedAt: now(),
+            issuedAt: timestamp,
             isTrusted: true,
-            signature: signature
+            signature: signature,
+            lastUsedAt: timestamp
         )
         try storage.save(record)
         records[record.id] = record
+        lastSavedUse[record.id] = timestamp
         return record
     }
 
@@ -464,12 +553,19 @@ final class ClientCredentialStore {
     ///
     /// - Returns: The credential, which iMCP can't show again,
     ///   and the stored record.
-    func issue(name: String, trusted: Bool) throws -> (credential: String, record: ClientRecord) {
+    func issue(
+        name: String,
+        trusted: Bool,
+        isCommandLine: Bool = false
+    ) throws -> (credential: String, record: ClientRecord) {
         let credential = ClientCredential.generate()
         guard let id = ClientCredential.identifier(for: credential) else {
             preconditionFailure("A generated credential has an identifier")
         }
-        let record = ClientRecord(id: id, name: name, issuedAt: now(), isTrusted: trusted)
+        var record = ClientRecord(id: id, name: name, issuedAt: now(), isTrusted: trusted)
+        if isCommandLine {
+            record.isCommandLine = true
+        }
         try storage.save(record)
         records[id] = record
         return (credential, record)
@@ -478,15 +574,43 @@ final class ClientCredentialStore {
     /// Marks the record with `id` as trusted.
     func trust(id: String) throws {
         guard var record = records[id] else { return }
+        let timestamp = now()
         record.isTrusted = true
+        record.lastUsedAt = timestamp
         try storage.save(record)
         records[id] = record
+        lastSavedUse[id] = timestamp
+    }
+
+    /// Records that the trusted client with `id` connected or ran a tool.
+    /// Updates the in-memory record immediately and saves to storage at most once per ``lastUsedSaveInterval``.
+    @discardableResult
+    func recordUse(id: String) -> Bool {
+        guard var record = records[id], record.isTrusted else { return false }
+        let timestamp = now()
+        record.lastUsedAt = timestamp
+        records[id] = record
+        let shouldSave = lastSavedUse[id].map { timestamp.timeIntervalSince($0) >= Self.lastUsedSaveInterval } ?? true
+        if shouldSave {
+            do {
+                // Update only the last-used time: a record removed or changed elsewhere stays as it is.
+                if try storage.updateLastUsed(id: id, at: timestamp) {
+                    lastSavedUse[id] = timestamp
+                }
+            } catch {
+                Logger.server.error(
+                    "Failed to save last-used time for client: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        return true
     }
 
     /// Deletes the record with `id`, so that its credential stops working.
     func revoke(id: String) throws {
         try storage.delete(id: id)
         records.removeValue(forKey: id)
+        lastSavedUse.removeValue(forKey: id)
     }
 
     /// What removing trusted clients did.
@@ -527,6 +651,7 @@ final class ClientCredentialStore {
     func revokeAll() throws {
         try storage.deleteAll()
         records.removeAll()
+        lastSavedUse.removeAll()
         defaults.removeObject(forKey: Self.legacyTrustedClientsKey)
     }
 
@@ -571,6 +696,16 @@ final class ClientCredentialStore {
         var wasTrustedByName: Bool
         /// What iMCP found out about the client's code signature.
         var verification: ClientVerification = .unidentified
+        /// The code that the dialog shows for a login of the command-line client, or `nil` for any other request.
+        ///
+        /// iMCP makes the code, and no other request shows one.
+        /// The name that an unverified program reports appears only in quotation marks in a note.
+        /// The title can show text that a developer chose: the signing identifier of a verified client.
+        var loginCode: LoginCode?
+
+        /// Whether the request is a login of the command-line client,
+        /// which gets a trusted credential when the person allows it.
+        var isLogin: Bool { loginCode != nil }
 
         /// The client whose signature iMCP verified, if it passes every check.
         var verifiedClient: VerifiedClient? {
@@ -582,7 +717,10 @@ final class ClientCredentialStore {
         /// Connections that share a dialog share its request's key,
         /// so they have the same verified signature, or none.
         var admission: ClientAdmission {
-            ClientAdmission(verifiedSignature: verifiedClient?.signature)
+            ClientAdmission(
+                verifiedSignature: verifiedClient?.signature,
+                credentialName: verifiedClient == nil ? record?.name : nil
+            )
         }
 
         /// The key that identifies the client, or `nil` if nothing does.
@@ -611,8 +749,10 @@ final class ClientCredentialStore {
         /// a client could change its name to evade a cooldown,
         /// or claim another client's name to lock that client out.
         /// The limits on open and waiting requests bound such clients instead.
+        ///
+        /// A login has a key of its own: iMCP sets its name, so no other client can use the key.
         var cooldownKey: String? {
-            clientKey
+            isLogin ? "command-line-login" : clientKey
         }
 
         // MARK: Dialog text
@@ -634,6 +774,12 @@ final class ClientCredentialStore {
         var title: String {
             if let verifiedClient {
                 return "Allow “\(verifiedClient.signature.identifier)” to connect to iMCP?"
+            }
+            if isLogin {
+                // iMCP gives the client this name itself. The name doesn't show who asked:
+                // a program can send the login and then become the genuine `imcp` with `exec`,
+                // so the signature check passes. See ``identityNote``.
+                return "Allow “\(claimedName)” to connect to iMCP?"
             }
             return "Allow an unverified app to connect to iMCP?"
         }
@@ -659,6 +805,12 @@ final class ClientCredentialStore {
         /// or `nil` for a verified client.
         var identityNote: String? {
             guard verifiedClient == nil else { return nil }
+            if isLogin {
+                return """
+                    iMCP can’t tell which program asked. \
+                    Allow this only if you just ran “imcp auth login” and your terminal shows the same code.
+                    """
+            }
             if let record {
                 return "It has the credential that iMCP created for “\(record.name)”."
             }
@@ -675,6 +827,7 @@ final class ClientCredentialStore {
         /// An unsandboxed process can also hand an app's connection to another process,
         /// so trusting an app's signature trusts such processes too.
         var sharedAccessNote: String? {
+            if isLogin { return "Other apps and scripts that run imcp get the same access." }
             guard let verifiedClient else { return nil }
             guard verifiedClient.isApplication else {
                 return "Other apps that run it get the same access."
@@ -696,8 +849,21 @@ final class ClientCredentialStore {
         ///
         /// iMCP issues a credential only for an unverified client without one that iMCP knows.
         var alwaysAllowNote: String? {
-            guard verifiedClient == nil, record == nil else { return nil }
+            guard verifiedClient == nil, record == nil, !isLogin else { return nil }
             return "iMCP gives you a credential to add to the client’s settings."
+        }
+
+        /// The names of the services that a client can use, for ``servicesNote(for:)``.
+        ///
+        /// Utilities has no switch in Settings, so it isn't among the services that are turned on there,
+        /// but clients can still use its tool.
+        static func serviceNames(turnedOn names: [String], includingUtilities: Bool) -> [String] {
+            guard includingUtilities else { return names }
+            let utilities = "Utilities"
+            var names = names
+            let index = names.firstIndex { $0.localizedStandardCompare(utilities) == .orderedDescending }
+            names.insert(utilities, at: index ?? names.endIndex)
+            return names
         }
 
         /// The sentence that names the services that the client can use.
