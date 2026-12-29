@@ -438,6 +438,18 @@ final class LocalSocketTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(400))
     }
 
+    /// Every command that a script starts at once connects, also before the app accepts the first one.
+    func testManyConnectionsCanWaitToBeAccepted() throws {
+        let path = directory + "/many.sock"
+        let listener = try LocalSocket.listen(at: path) { _ in false }
+        defer { close(listener) }
+
+        for _ in 0 ..< 64 {
+            let client = try LocalSocket.connect(to: path)
+            addTeardownBlock { close(client) }
+        }
+    }
+
     func testHelloRejectsUnknownVersion() throws {
         for version in [0, 3] {
             let line = Data(#"{"version":\#(version)}"#.utf8)
