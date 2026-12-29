@@ -55,17 +55,25 @@ enum CommandLineClient {
         return answer.saved == true
     }
 
-    /// How long a client has to be unused before the next connection from `imcp` shows a notification.
-    static let notificationInterval: TimeInterval = 10 * 60
-
-    /// Whether a connection from `imcp`, which `record` approves, shows a notification.
+    /// Decides which connections from `imcp` show a notification.
     ///
-    /// The record is the login's, or that of the client whose credential is in `IMCP_CLIENT_CREDENTIAL`.
+    /// A connection's record is the login's, or that of the client whose credential is in `IMCP_CLIENT_CREDENTIAL`.
     /// Any program that runs `imcp` gets the access of the credential, so the person hears about its use.
     /// A script connects once for each command, so only the first connection after a pause notifies.
-    static func notifies(for record: ClientRecord, now: Date = Date()) -> Bool {
-        guard let lastUsedAt = record.lastUsedAt else { return true }
-        return now.timeIntervalSince(lastUsedAt) >= notificationInterval
+    /// The client's own use of the credential, through `imcp-server`, doesn't count,
+    /// because it would hide the use by `imcp`.
+    struct Notifications {
+        /// How long `imcp` has to stop using a credential before its next connection shows a notification.
+        static let interval: Duration = .seconds(10 * 60)
+
+        /// The last connection from `imcp` for each record's identifier.
+        private var lastConnections: [String: ContinuousClock.Instant] = [:]
+
+        /// Records a connection from `imcp`, and returns whether it shows a notification.
+        mutating func connect(recordID: String, now: ContinuousClock.Instant = .now) -> Bool {
+            let last = lastConnections.updateValue(now, forKey: recordID)
+            return last.map { now - $0 >= Self.interval } ?? true
+        }
     }
 
     /// Returns the line that iMCP writes after a logout.

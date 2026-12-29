@@ -302,6 +302,7 @@ final class ServerController: ObservableObject {
     /// The open connections that each credential or trusted signature let in or was issued to,
     /// so that removing a trusted client closes them.
     private var credentialSessions = CredentialSessions()
+    private var commandLineNotifications = CommandLineClient.Notifications()
 
     // MARK: - AppStorage for Disabled Tools
     @AppStorage("disabledTools") private var disabledToolsData = Data()
@@ -836,8 +837,8 @@ final class ServerController: ObservableObject {
             credentialSessions.approve(connectionID, recordID: record.id)
             recordTrustedClientUse(id: record.id)
             approve(record.admission)
-            // Only `imcp` turns the dialog off. `record` has the time of the use before this one.
-            if CommandLineClient.notifies(for: record) {
+            // Only `imcp` turns the dialog off.
+            if commandLineNotifications.connect(recordID: record.id) {
                 sendClientConnectionNotification(clientName: record.displayName)
             }
             return
