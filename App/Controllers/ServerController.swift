@@ -957,6 +957,7 @@ actor MCPConnectionManager {
     private let transport: SocketTransport
     private let parentManager: ServerNetworkManager
     private let approvalGate = ConnectionApprovalGate()
+    private let toolCalls: ConnectionToolCalls
     private var isStopping = false
 
     /// How long a denied connection stays open for the error response to `initialize`.
@@ -967,7 +968,9 @@ actor MCPConnectionManager {
     init(connectionID: UUID, descriptor: Int32, parentManager: ServerNetworkManager) {
         self.connectionID = connectionID
         self.parentManager = parentManager
-        self.transport = SocketTransport(descriptor: descriptor)
+        let toolCalls = ConnectionToolCalls()
+        self.toolCalls = toolCalls
+        self.transport = SocketTransport(descriptor: descriptor, onEnd: { toolCalls.close() })
 
         // MCP server instance for this connection.
         // Some clients, such as ChatGPT,
@@ -1050,7 +1053,8 @@ actor MCPConnectionManager {
             for: server,
             connectionID: connectionID,
             client: client,
-            gate: approvalGate
+            gate: approvalGate,
+            calls: toolCalls
         )
     }
 
@@ -1076,6 +1080,8 @@ actor MCPConnectionManager {
         // App shutdown and message-loop completion can both stop this connection.
         guard !isStopping else { return }
         isStopping = true
+        // The SDK doesn't cancel the handlers that run when the server stops.
+        toolCalls.close()
         await server.stop()
         // The server disconnects only a transport that it started.
         await transport.disconnect()
@@ -1666,7 +1672,8 @@ actor ServerNetworkManager {
         for server: MCP.Server,
         connectionID: UUID,
         client: ToolCallClient,
-        gate: ConnectionApprovalGate
+        gate: ConnectionApprovalGate,
+        calls: ConnectionToolCalls
     ) async {
         let clientLabel = client.logLabel
         let clientName = client.privateLogName
@@ -1717,7 +1724,8 @@ actor ServerNetworkManager {
         await server.withToolCallHandler(
             gate: gate,
             connectionID: connectionID,
-            client: client
+            client: client,
+            calls: calls
         ) { [weak self] params in
             guard let self = self else {
                 return CallTool.Result(

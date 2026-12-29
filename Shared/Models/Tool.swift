@@ -85,6 +85,7 @@ extension CallTool.Result {
     ///
     /// The MCP SDK sends no response to a request whose handler throws `CancellationError`,
     /// as the MCP specification asks for a request that the client cancelled.
+    /// The end of the client's connection also cancels the call.
     /// A `CancellationError` from a call that isn't cancelled is reported like any other error,
     /// because a request without a response would wait for the client's timeout.
     init(toolError error: any Error) throws {
@@ -165,6 +166,8 @@ extension CallTool.Result {
         operation: () async throws -> Value?
     ) async throws -> CallTool.Result? {
         do {
+            // The connection can close before the tool starts.
+            try Task.checkCancellation()
             guard let value = try await operation() else { return nil }
             log.notice(
                 "Tool \(name, privacy: .public) executed successfully for \(connectionID), client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash))"

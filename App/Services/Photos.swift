@@ -3117,7 +3117,7 @@ final class PhotosService: Service {
 
     /// The files that tools write for clients to read, in one folder for each connection.
     ///
-    /// The server does not cancel a tool call when its connection closes,
+    /// The server cancels a tool call when its connection closes, but does not wait for the call to end,
     /// so a call can finish writing after the connection's folder is removed.
     /// One lock covers the record of closed connections, the decision to write or keep a file,
     /// and the removal of a folder, so that a close and a write cannot interleave:
