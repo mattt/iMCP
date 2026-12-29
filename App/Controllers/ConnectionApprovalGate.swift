@@ -1,6 +1,7 @@
 import MCP
 
 import struct Foundation.UUID
+import struct os.OSAllocatedUnfairLock
 
 /// The approval state of one MCP connection.
 ///
@@ -60,6 +61,50 @@ actor ConnectionApprovalGate {
     func requireApproval() throws {
         guard isApproved else {
             throw MCPError.invalidRequest("Connection is not approved")
+        }
+    }
+}
+
+/// The tool calls that one MCP connection runs, so that its end cancels them.
+///
+/// `MCP.Server.stop()` ends the message loop, but not the handlers that already run.
+/// Without this, a confirmation window stays open for a client that is gone, and its button still acts.
+final class ConnectionToolCalls: Sendable {
+    private struct State {
+        var isClosed = false
+        var tasks: [UUID: Task<CallTool.Result, any Error>] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Runs a call in a task that ``close()`` cancels.
+    ///
+    /// - Throws: `CancellationError` without running `operation` if the connection is closed already.
+    func run(_ operation: @escaping @Sendable () async throws -> CallTool.Result) async throws -> CallTool.Result {
+        let id = UUID()
+        let task = state.withLock { state -> Task<CallTool.Result, any Error>? in
+            guard !state.isClosed else { return nil }
+            let task = Task { try await operation() }
+            state.tasks[id] = task
+            return task
+        }
+        guard let task else { throw CancellationError() }
+        defer { state.withLock { _ = $0.tasks.removeValue(forKey: id) } }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Cancels the calls that run, and refuses later ones. It is safe to call more than once.
+    func close() {
+        let tasks = state.withLock { state in
+            state.isClosed = true
+            return Array(state.tasks.values)
+        }
+        for task in tasks {
+            task.cancel()
         }
     }
 }
@@ -158,16 +203,18 @@ extension MCP.Server {
     /// Registers the handler for tool calls,
     /// which refuses them until the user approves the connection,
     /// and runs `handler` with the connection and `client` in ``ToolCallContext``.
+    /// Closing `calls` cancels the calls that run.
     @discardableResult
     func withToolCallHandler(
         gate: ConnectionApprovalGate,
         connectionID: UUID,
         client: ToolCallClient,
+        calls: ConnectionToolCalls,
         handler: @escaping @Sendable (CallTool.Parameters) async throws -> CallTool.Result
     ) -> Self {
         withApprovedMethodHandler(CallTool.self, gate: gate) { parameters in
             try await ToolCallContext.withCall(connectionID: connectionID, client: client) {
-                try await handler(parameters)
+                try await calls.run { try await handler(parameters) }
             }
         }
     }

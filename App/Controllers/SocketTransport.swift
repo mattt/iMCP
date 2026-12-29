@@ -14,6 +14,7 @@ actor SocketTransport: Transport {
 
     private let channel: DispatchIO
     private let queue: DispatchQueue
+    private let onEnd: @Sendable () -> Void
     private let messages: AsyncThrowingStream<Data, Swift.Error>
     private let continuation: AsyncThrowingStream<Data, Swift.Error>.Continuation
     private var isConnected = false
@@ -22,7 +23,13 @@ actor SocketTransport: Transport {
     private var isSendingLastMessage = false
 
     /// Creates a transport that owns `descriptor` and closes it when the transport disconnects.
-    init(descriptor: Int32, logger: Logger? = nil) {
+    ///
+    /// - Parameter onEnd: Called once when a connected transport can receive nothing more,
+    ///   because the peer closed its end or the transport disconnected.
+    ///   The stream of messages ends only after its reader has handled the messages before the end,
+    ///   which can take as long as the tools in a batch.
+    init(descriptor: Int32, logger: Logger? = nil, onEnd: @escaping @Sendable () -> Void = {}) {
+        self.onEnd = onEnd
         let queue = DispatchQueue(label: "me.mattt.iMCP.socket-transport")
         self.queue = queue
         self.channel = DispatchIO(type: .stream, fileDescriptor: descriptor, queue: queue) { _ in
@@ -46,7 +53,9 @@ actor SocketTransport: Transport {
         // so the framer sees chunks in order.
         let framer = LineFramer(maximumLength: Self.maximumMessageLength)
         let continuation = self.continuation
+        let onEnd = self.onEnd
         channel.read(offset: 0, length: Int.max, queue: queue) { done, data, error in
+            defer { if done { onEnd() } }
             if let data, !data.isEmpty {
                 do {
                     for message in try framer.append(Data(data)) {

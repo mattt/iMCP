@@ -255,6 +255,22 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(counter.value, 0, "a cancelled call must not send")
     }
 
+    /// The window used to open for a moment, and iMCP took the focus from the app in use.
+    func testACallThatIsAlreadyCancelledDoesNotAsk() async {
+        let questions = OSAllocatedCounter()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await ApproveAfter { questions.increment() }.approve(request) { XCTFail("ran after cancellation") }
+        }
+        do {
+            try await task.value
+            XCTFail("asked after cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "unexpected error: \(error)")
+        }
+        XCTAssertEqual(questions.value, 0)
+    }
+
     func testACancelledCallIsReportedAsCancelledNotDeclined() async {
         // Cancelling the caller closes the window as declined; the error must still say cancelled.
         let confirmer = SlowConfirmer(answer: .declined, delay: .milliseconds(200))
