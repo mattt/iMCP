@@ -101,4 +101,47 @@ final class ProcessOutputTests: XCTestCase {
             XCTAssertFalse(process.isRunning)
         }
     }
+
+    /// The process used to run on without its time limit, and the call waited for it.
+    func testCancellingEndsAProcessWithATimeout() async throws {
+        try await assertCancellingEndsTheProcess { _ = try await $0.runReadingError(timeout: .seconds(60)) }
+    }
+
+    func testCancellingEndsAProcessWithoutATimeout() async throws {
+        try await assertCancellingEndsTheProcess { _ = try await $0.runReadingOutput() }
+    }
+
+    func testACancelledCallDoesNotStartAProcess() async throws {
+        let process = process("exec sleep 20")
+        let call = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await process.runReadingOutput()
+        }
+        do {
+            try await withDeadline { try await call.value }
+            XCTFail("The call should be cancelled")
+        } catch is CancellationError {
+            XCTAssertEqual(process.processIdentifier, 0, "The process started")
+        }
+    }
+
+    private func assertCancellingEndsTheProcess(
+        line: UInt = #line,
+        _ run: @escaping @Sendable (Process) async throws -> Void
+    ) async throws {
+        let process = process("exec sleep 20")
+        let call = Task { try await run(process) }
+        for _ in 0 ..< 500 where !process.isRunning {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(process.isRunning, "The process didn't start", line: line)
+        call.cancel()
+        do {
+            try await withDeadline { try await call.value }
+            XCTFail("The call should be cancelled", line: line)
+        } catch is CancellationError {
+            XCTAssertFalse(process.isRunning, line: line)
+            XCTAssertEqual(process.terminationReason, .uncaughtSignal, line: line)
+        }
+    }
 }

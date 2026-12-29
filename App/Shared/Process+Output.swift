@@ -29,6 +29,8 @@ extension Process {
 
     /// Runs the process until it exits, and returns what it wrote to standard output and standard error.
     ///
+    /// Cancelling the task terminates the process.
+    ///
     /// The output is read while the process runs.
     /// A pipe holds about 64 KB, and a process that fills one stops until someone reads it,
     /// so waiting for the exit first would never end.
@@ -56,6 +58,7 @@ extension Process {
     /// Runs the process until it exits, discards its standard output, and returns what it wrote to standard error.
     ///
     /// The timeout covers only the process. It stops counting at the exit, before the last of the output is read.
+    /// Cancelling the task terminates the process.
     ///
     /// - Throws: `ProcessTimeoutError` if the process is still running after `timeout`, once it has been terminated.
     func runReadingError(timeout: Duration) async throws -> ProcessOutput {
@@ -73,18 +76,27 @@ extension Process {
         return await errorReader.output(within: Self.drainTime)
     }
 
+    /// Runs the process until it exits. Cancelling the task terminates the process.
+    ///
+    /// - Throws: `CancellationError` if the task was cancelled, once the process has exited or without starting it.
     private func runUntilExit(timeout: Duration?) async throws {
+        try Task.checkCancellation()
         let (exits, continuation) = AsyncStream.makeStream(of: Void.self)
         terminationHandler = { _ in continuation.finish() }
         try run()
 
         // A task of its own, because a cancelled caller still waits for the process to exit.
         let exit = Task { for await _ in exits {} }
-        guard let timeout else {
-            await exit.value
-            return
+        try await withTaskCancellationHandler {
+            guard let timeout else { return await exit.value }
+            try await wait(for: exit, timeout: timeout)
+        } onCancel: {
+            terminate()
         }
+        try Task.checkCancellation()
+    }
 
+    private func wait(for exit: Task<Void, Never>, timeout: Duration) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { await exit.value }
             group.addTask {
