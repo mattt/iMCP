@@ -8,7 +8,7 @@ extension MusicService {
         Tool(
             name: "music_playlists_list",
             description:
-                "List every playlist and folder in the user's Music library, including the ones inside folders, with each one's ID, kind (user, smart, folder or system), number of tracks, and parentID, the folder it is in. Pass an ID to music_playlist_tracks to read a playlist's tracks; music_folders_list shows the folders as a tree.",
+                "List every playlist and folder in the user's Music library, including the ones inside folders, with each one's ID, kind (user, smart, folder or system), number of tracks, and parentID, the folder it is in. Pass an ID to music_playlist_tracks to read a playlist's tracks; music_folders_list shows the folders as a tree. Without the Media & Apple Music permission, iMCP asks the Music app for this list, which needs Automation permission, and nothing is missing from it, but music_folders_list and music_library_tracks don't work.",
             inputSchema: .object(properties: [:], additionalProperties: false),
             annotations: .init(title: "List Playlists", readOnlyHint: true, openWorldHint: false)
         ) { _ in
@@ -39,7 +39,7 @@ extension MusicService {
         Tool(
             name: "music_playlist_tracks",
             description:
-                "Get the tracks of a playlist in the user's Music library, in playlist order, one page at a time. Each track has its ID, name, artist, album, duration, exact Apple Music catalogID, dateAdded (to the library, ISO 8601), contentRating (explicit or clean) and inLibrary (false for a song that is only in playlists). The result includes the playlist's total track count and nextOffset; pass nextOffset as offset to get the next page, until it is null.",
+                "Get the tracks of a playlist in the user's Music library, in playlist order, one page at a time. Each track has its ID, name, artist, album, duration, exact Apple Music catalogID, dateAdded (to the library, ISO 8601), contentRating (explicit or clean) and inLibrary (false for a song that is only in playlists). Without the Media & Apple Music permission, catalogID, dateAdded, contentRating and inLibrary are missing. The result includes the playlist's total track count and nextOffset; pass nextOffset as offset to get the next page, until it is null.",
             inputSchema: .object(
                 properties: [
                     "id": .string(description: "The playlist's ID, from music_playlists_list"),

@@ -103,7 +103,8 @@ final class CaptureService: NSObject, Service {
     var tools: [Tool] {
         Tool(
             name: "capture_take_picture",
-            description: "Take a picture with the device camera",
+            description:
+                "Take a picture with the device camera. The person approves each picture in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "format": .string(
@@ -279,7 +280,8 @@ final class CaptureService: NSObject, Service {
 
         Tool(
             name: "capture_record_audio",
-            description: "Record audio with the device microphone",
+            description:
+                "Record audio with the device microphone. The person approves each recording in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "format": .string(
@@ -377,7 +379,8 @@ final class CaptureService: NSObject, Service {
 
         Tool(
             name: "capture_take_screenshot",
-            description: "Take a screenshot of the screen, window, or application",
+            description:
+                "Take a screenshot of the screen, window, or application. The person approves each screenshot in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "contentType": .string(
