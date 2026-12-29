@@ -781,6 +781,14 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(try finderTags(shared.appendingPathComponent("Folder")), ["Done"])
         XCTAssertEqual(try label(file), 2)
 
+        // A misspelled argument is refused, because ignoring it would add the tags instead of replacing them.
+        do {
+            _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": ["Work"], "Mode": "replace"])
+            XCTFail("An unknown argument must be refused")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(#"unknown property "Mode""#), "\(error)")
+        }
+
         // Clearing every tag removes the attributes, and an unknown color is refused.
         _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [], "mode": "replace"])
         XCTAssertEqual(try finderTags(file), [])

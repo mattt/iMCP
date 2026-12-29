@@ -618,6 +618,7 @@ enum FilesTools {
                 )
             ) { arguments in
                 try requireEnabled(isEnabled(), tool: "files_set_tags")
+                try arguments.rejectUnknownKeys(allowed: ["path", "paths", "tags", "mode"])
                 let (paths, isBatch) = try FilesTags.paths(in: arguments, maximum: maximumTagWrites)
                 let requests = try FilesTags.requests(in: arguments, maximum: maximumTags)
                 let modeName = try string("mode", in: arguments) ?? FilesTags.Mode.add.rawValue
