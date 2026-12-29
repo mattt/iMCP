@@ -41,7 +41,7 @@ final class ISO8601DateTests: XCTestCase {
     func testImpossibleDatesAndTimesWithoutSecondsFail() {
         for dateAndTime in [
             "2026-02-30T10:00", "2026-02-29T10:00", "2026-04-31T10:00", "2026-13-01T10:00", "2026-00-10T10:00",
-            "2026-12-00T10:00", "2026-12-08T25:00", "2026-12-08T24:00", "2026-12-08T10:60",
+            "2026-12-00T10:00", "2026-12-08T25:00", "2026-12-08T24:01", "2026-12-08T10:60",
         ] {
             for zone in ["", "Z", "+02:00", "-0800", "+02"] {
                 XCTAssertNil(parse(dateAndTime + zone), dateAndTime + zone)
@@ -108,6 +108,30 @@ final class ISO8601DateTests: XCTestCase {
         }
         for zone in ["+99:00", "+24:00", "+02:60"] {
             XCTAssertNil(parse("2026-12-08T10:00:00\(zone)"), zone)
+        }
+    }
+
+    /// ISO 8601 lets a day end at 24:00, which is when the next day starts.
+    func testHour24IsTheStartOfTheNextDay() throws {
+        for (string, expected) in [
+            ("2026-12-27T24:00:00Z", "2026-12-28T00:00:00Z"),
+            ("2026-12-27T24:00Z", "2026-12-28T00:00:00Z"),
+            ("2026-12-27 24:00:00.000Z", "2026-12-28T00:00:00Z"),
+            ("2026-12-31T24:00:00+02:00", "2026-12-31T22:00:00Z"),
+            ("2026-12-27T24:00:00", local(2026, 12, 28, 0, 0)),
+        ] {
+            XCTAssertEqual(parse(string), expected, string)
+        }
+        // The next day starts at 1:00 there, because daylight saving time starts at midnight.
+        let cairo = try XCTUnwrap(TimeZone(identifier: "Africa/Cairo"))
+        XCTAssertEqual(
+            ISO8601DateFormatter.lenientDate(fromISO8601String: "2026-04-23T24:00:00", timeZone: cairo),
+            ISO8601DateFormatter.lenientDate(fromISO8601String: "2026-04-24", timeZone: cairo)
+        )
+        for string in [
+            "2026-12-27T24:00:01Z", "2026-12-27T24:01:00Z", "2026-12-27T24:00:00.5Z", "2026-02-30T24:00:00Z",
+        ] {
+            XCTAssertNil(parse(string), string)
         }
     }
 
