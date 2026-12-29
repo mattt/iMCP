@@ -55,12 +55,13 @@ enum CommandLineClient {
         return answer.saved == true
     }
 
-    /// How long the command line has to be unused before its next connection shows a notification.
+    /// How long a client has to be unused before the next connection from `imcp` shows a notification.
     static let notificationInterval: TimeInterval = 10 * 60
 
-    /// Whether a connection of the command line, which `record` approves, shows a notification.
+    /// Whether a connection from `imcp`, which `record` approves, shows a notification.
     ///
-    /// Any program that runs `imcp` gets the access of the login, so the person hears about its use.
+    /// The record is the login's, or that of the client whose credential is in `IMCP_CLIENT_CREDENTIAL`.
+    /// Any program that runs `imcp` gets the access of the credential, so the person hears about its use.
     /// A script connects once for each command, so only the first connection after a pause notifies.
     static func notifies(for record: ClientRecord, now: Date = Date()) -> Bool {
         guard let lastUsedAt = record.lastUsedAt else { return true }

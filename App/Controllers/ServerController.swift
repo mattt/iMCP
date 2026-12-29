@@ -836,8 +836,8 @@ final class ServerController: ObservableObject {
             credentialSessions.approve(connectionID, recordID: record.id)
             recordTrustedClientUse(id: record.id)
             approve(record.admission)
-            // `record` has the time of the use before this one.
-            if record.isCommandLine != true || CommandLineClient.notifies(for: record) {
+            // Only `imcp` turns the dialog off. `record` has the time of the use before this one.
+            if CommandLineClient.notifies(for: record) {
                 sendClientConnectionNotification(clientName: record.displayName)
             }
             return
