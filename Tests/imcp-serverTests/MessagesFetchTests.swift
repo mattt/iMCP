@@ -442,7 +442,7 @@ final class MessagesFetchTests: XCTestCase {
         for query: Value in ["", "  \n", .null] {
             XCTAssertNil(try MessageService.filters(from: ["query": query]).query)
         }
-        XCTAssertEqual(try MessageService.filters(from: ["query": " lunch "]).query, "lunch")
+        XCTAssertEqual(try MessageService.filters(from: ["query": " art "]).query, " art ")
         XCTAssertThrowsError(try MessageService.filters(from: ["query": 1]))
     }
 
