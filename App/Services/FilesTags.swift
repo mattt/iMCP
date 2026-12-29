@@ -105,7 +105,8 @@ enum FilesTags {
             if let name = item.stringValue {
                 request = Request(name: name, color: nil)
             } else if let object = item.objectValue, let name = object["name"]?.stringValue {
-                let color = try object["color"].flatMap { $0.isNull ? nil : $0.stringValue }.map(color(named:))
+                try object.rejectUnknownKeys(allowed: ["name", "color"])
+                let color = try object.string("color").map(color(named:))
                 request = Request(name: name, color: color)
             } else {
                 throw FilesError.invalidArgument("each tag must be a name, or an object with a name and a color")

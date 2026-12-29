@@ -792,6 +792,17 @@ final class FilesTests: XCTestCase {
             )
             XCTFail("An unknown color must be refused")
         } catch {}
+        for (tag, expected) in [
+            (["name": "A", "color": 6], "color has the wrong type"),
+            (["name": "A", "colour": "red"], #"unknown property "colour""#),
+        ] as [(Value, String)] {
+            do {
+                _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [tag]])
+                XCTFail("The tag must be refused: \(tag)")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(expected), "\(error)")
+            }
+        }
 
         // Tags can't be set while changes are off.
         let off = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })
