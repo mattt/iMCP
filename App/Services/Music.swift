@@ -592,7 +592,12 @@ extension MusicService {
             request.offset = offset
         }
 
-        let response = try await request.response()
+        let response: MusicCatalogSearchResponse
+        do {
+            response = try await request.response()
+        } catch let error as MusicDataRequest.Error {
+            throw Self.catalogError(httpStatus: error.status, code: error.code)
+        }
         var results: [MusicCatalogResult] = []
 
         if request.includeTopResults {
@@ -1447,6 +1452,20 @@ extension MusicService {
             .unconfirmed,
             "Couldn't confirm that this item was added: \(error.localizedDescription) It may or may not be in the library; calling again is safe."
         )
+    }
+
+    /// The error for a catalog search that Apple Music answered with an error.
+    ///
+    /// The detail of the answer can repeat the search term, so the client gets only the numbers.
+    static func catalogError(httpStatus status: Int, code: Int) -> NSError {
+        let answer = "(HTTP \(status), code \(code))"
+        let message =
+            switch status {
+            case 429: "Apple Music got too many requests \(answer). Wait a minute and try again."
+            case 400 ..< 500: "Apple Music refused the request \(answer)."
+            default: "Apple Music failed \(answer). Try again later."
+            }
+        return NSError(domain: "MusicServiceError", code: 20, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     /// Throws when the Apple Music account can't add catalog items to its library.

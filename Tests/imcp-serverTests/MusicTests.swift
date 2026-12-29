@@ -5,6 +5,20 @@ import XCTest
 final class MusicTests: XCTestCase {
     private typealias SearchType = MusicService.CatalogSearchType
 
+    /// The detail of Apple Music's answer can repeat the search term, so only the status and code are given.
+    func testACatalogErrorSaysWhatAppleMusicAnswered() {
+        for (status, expected) in [
+            (400, "Apple Music refused the request (HTTP 400, code 40005)."),
+            (403, "Apple Music refused the request (HTTP 403, code 40005)."),
+            (429, "Apple Music got too many requests (HTTP 429, code 40005). Wait a minute and try again."),
+            (503, "Apple Music failed (HTTP 503, code 40005). Try again later."),
+        ] {
+            let error = MusicService.catalogError(httpStatus: status, code: 40005)
+            XCTAssertEqual(error.domain, "MusicServiceError")
+            XCTAssertEqual(error.localizedDescription, expected)
+        }
+    }
+
     // MARK: - Search types
 
     func testAbsentOrNullTypesSelectTheDefaultSearch() throws {
