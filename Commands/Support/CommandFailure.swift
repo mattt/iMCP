@@ -3,11 +3,12 @@ import Foundation
 import Security
 
 /// The exit codes of `imcp`, apart from 0 for success and 64 for a usage error.
+///
+/// An interrupt ends the command by its signal, which a shell reports as 130.
 enum CommandExitCode: Int32 {
     /// A failure, including a tool error.
     case failure = 1
-    /// The person said no to the command's own question or to a login, closed the photo picker,
-    /// or interrupted the command.
+    /// The person said no to the command's own question or to a login, or closed the photo picker.
     ///
     /// A person who declines in one of iMCP's windows causes a tool error, which is a ``failure``.
     case cancelled = 2
