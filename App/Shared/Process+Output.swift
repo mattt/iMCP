@@ -27,6 +27,9 @@ extension Process {
     /// How many bytes of each stream to keep. The rest is read, so that the process can go on, and dropped.
     static let outputLimit = 1_048_576
 
+    /// How long a process that was told to terminate can go on before it is killed.
+    static let terminationTime: DispatchTimeInterval = .seconds(2)
+
     /// Runs the process until it exits, and returns what it wrote to standard output and standard error.
     ///
     /// Cancelling the task terminates the process.
@@ -91,9 +94,18 @@ extension Process {
             guard let timeout else { return await exit.value }
             try await wait(for: exit, timeout: timeout)
         } onCancel: {
-            terminate()
+            terminateOrKill()
         }
         try Task.checkCancellation()
+    }
+
+    /// Tells the process to terminate, and kills it if it is still running after `terminationTime`.
+    private func terminateOrKill() {
+        terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.terminationTime) {
+            guard self.isRunning else { return }
+            kill(self.processIdentifier, SIGKILL)
+        }
     }
 
     private func wait(for exit: Task<Void, Never>, timeout: Duration) async throws {
@@ -103,7 +115,7 @@ extension Process {
                 try await Task.sleep(for: timeout)
                 // The process can exit just as the time runs out.
                 guard self.isRunning else { return }
-                self.terminate()
+                self.terminateOrKill()
                 throw ProcessTimeoutError()
             }
             try await group.next()

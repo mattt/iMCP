@@ -111,6 +111,25 @@ final class ProcessOutputTests: XCTestCase {
         try await assertCancellingEndsTheProcess { _ = try await $0.runReadingOutput() }
     }
 
+    func testCancellingKillsAProcessThatIgnoresTermination() async throws {
+        let ready = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: ready) }
+        let process = process(
+            "trap '' TERM; : > '\(ready.path)'; for i in $(seq 200); do sleep 0.1; done"
+        )
+        let call = Task { try await process.runReadingOutput() }
+        for _ in 0 ..< 500 where !FileManager.default.fileExists(atPath: ready.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        call.cancel()
+        do {
+            _ = try await withDeadline { try await call.value }
+            XCTFail("The call should be cancelled")
+        } catch is CancellationError {
+            XCTAssertEqual(process.terminationStatus, SIGKILL)
+        }
+    }
+
     func testACancelledCallDoesNotStartAProcess() async throws {
         let process = process("exec sleep 20")
         let call = Task {
