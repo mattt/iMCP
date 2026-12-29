@@ -252,7 +252,8 @@ struct MusicLibraryQuery {
         func number(_ field: Substring?) -> Int? { field.flatMap { Int($0) } }
         let calendarDay = DateComponents(year: number(year), month: number(month), day: number(day))
         guard calendarDay.isValidDate(in: Calendar(identifier: .gregorian)) else { return nil }
-        for (field, limit) in [(hour, 24), (minute, 60), (second, 60), (offsetHours, 24), (offsetMinutes, 60)] {
+        // Hour 24 is the end of the day, and `lenientDate` refuses it with any minute or second after that.
+        for (field, limit) in [(hour, 25), (minute, 60), (second, 60), (offsetHours, 24), (offsetMinutes, 60)] {
             if let value = number(field), value >= limit { return nil }
         }
         return ISO8601DateFormatter.lenientDate(fromISO8601String: string)
