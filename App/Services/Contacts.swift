@@ -1,9 +1,11 @@
 import Contacts
 import Foundation
+import ImageIO
 import JSONSchema
 import OSLog
 import Ontology
 import OrderedCollections
+import UniformTypeIdentifiers
 
 private let log = Logger.service("contacts")
 
@@ -34,7 +36,7 @@ func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> 
             + " Replaces every one that the contact has: any that you don't send again is deleted, so send the ones to keep too. Omit it to leave them unchanged, or send an empty object to remove them all."
     }
 
-    return [
+    var properties: OrderedDictionary<String, JSONSchema> = [
         "givenName": .string(),
         "familyName": .string(),
         "organizationName": .string(),
@@ -89,7 +91,93 @@ func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> 
             ],
             required: ["day", "month"]
         ),
+        "photo": .object(
+            description:
+                "The contact's photo, as data or path, not both: an image file of up to \(maxSaveDataBytes) bytes. iMCP saves the file unchanged, with any metadata that it has, such as the location where a photo was taken."
+                + (isUpdate ? " Replaces the photo that the contact has, which can't be recovered." : ""),
+            properties: [
+                "data": .string(
+                    description:
+                        "The image file's content in base64, or as a data URL that ends in base64 data"
+                ),
+                "path": .string(
+                    description:
+                        "The path of an image file in a folder shared with the Files service, which starts with the folder's name"
+                ),
+            ],
+            additionalProperties: false
+        ),
     ]
+    if isUpdate {
+        properties["removePhoto"] = .boolean(
+            description: "Remove the contact's photo, which can't be recovered. Can't be true together with photo.",
+            default: false
+        )
+    }
+    return properties
+}
+
+/// What a call does to a contact's photo.
+struct ContactPhoto: Equatable, Sendable {
+    /// The new photo's file, unchanged, or nil to remove the photo that the contact has.
+    var data: Data?
+
+    /// Reads `photo` and `removePhoto`, or returns nil if the call leaves the photo as it is.
+    init?(from arguments: [String: Value], files: any FilesRootProviding, isFilesServiceOn: Bool) throws {
+        let isRemoval = try arguments.bool("removePhoto") ?? false
+        let photo: [String: Value]
+        switch arguments["photo"] {
+        case nil, .null:
+            guard isRemoval else { return nil }
+            return
+        case .object(let object):
+            photo = object
+        default:
+            throw ArgumentError.invalid("photo must be an object with data or path")
+        }
+        guard !isRemoval else {
+            throw ArgumentError.invalid("give photo or removePhoto, not both")
+        }
+        try photo.rejectUnknownKeys(allowed: ["data", "path"])
+
+        let data: Data
+        let source: PhotosService.SaveRequest.Source
+        do {
+            source = try PhotosService.saveRequest(from: photo).source
+        } catch PhotosService.PhotosError.dataTooLarge {
+            throw Self.tooLarge
+        }
+        switch source {
+        case .data(let content):
+            data = content
+        case .path(let path):
+            data = try PhotosService.withSharedFile(path, files: files, isFilesServiceOn: isFilesServiceOn) {
+                input,
+                _ in
+                try input.read(upToCount: maxSaveDataBytes + 1) ?? Data()
+            }
+            guard data.count <= maxSaveDataBytes else { throw Self.tooLarge }
+        }
+        guard Self.mimeType(of: data) != nil else {
+            throw ArgumentError.invalid("the photo isn't an image that iMCP can read, such as a JPEG or PNG file")
+        }
+        self.data = data
+    }
+
+    private static let tooLarge = ArgumentError.invalid(
+        "the photo is over \(maxSaveDataBytes) bytes; use a smaller image. Nothing was saved."
+    )
+
+    /// The MIME type of an image file, or nil if `data` isn't an image.
+    static func mimeType(of data: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) != nil,
+            let type = CGImageSourceGetType(source),
+            let mimeType = UTType(type as String)?.preferredMIMEType,
+            mimeType.hasPrefix("image/")
+        else { return nil }
+        return mimeType
+    }
 }
 
 final class ContactsService: Service {
@@ -117,6 +205,37 @@ final class ContactsService: Service {
             name: name?.isEmpty == true ? nil : name,
             phone: phone,
             email: email?.isEmpty == true ? nil : email
+        )
+    }
+
+    /// Reads the photo arguments off the cooperative threads, since a file in a shared folder can be slow to read.
+    private static func photo(from arguments: [String: Value]) async throws -> ContactPhoto? {
+        try await Task.detached {
+            try ContactPhoto(
+                from: arguments,
+                files: FilesRootStore.shared,
+                isFilesServiceOn: PhotosService.isFilesServiceOn
+            )
+        }.value
+    }
+
+    /// The `identifier` argument.
+    private static func identifier(from arguments: [String: Value]) throws -> String {
+        guard case let .string(identifier) = arguments["identifier"], !identifier.isEmpty else {
+            throw NSError(
+                domain: "ContactsService",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Valid contact identifier required"]
+            )
+        }
+        return identifier
+    }
+
+    private static func notFound(_ identifier: String) -> NSError {
+        NSError(
+            domain: "ContactsService",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "Contact not found with identifier: \(identifier)"]
         )
     }
 
@@ -304,9 +423,50 @@ final class ContactsService: Service {
         }
 
         Tool(
+            name: "contacts_photo_fetch",
+            description:
+                "Fetch a contact's photo as the image file that Contacts stores, unchanged, in its own format and with any metadata. It is an error if the contact has no photo, or one over \(maxSaveDataBytes) bytes.",
+            inputSchema: .object(
+                properties: [
+                    "identifier": .string(
+                        description: "The @id of the contact, as returned by contacts_search"
+                    )
+                ],
+                required: ["identifier"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Fetch Contact Photo",
+                readOnlyHint: true,
+                openWorldHint: false
+            )
+        ) { arguments in
+            let identifier = try Self.identifier(from: arguments)
+            return try await self.runContactStore {
+                let contacts = try self.contactStore.unifiedContacts(
+                    matching: CNContact.predicateForContacts(withIdentifiers: [identifier]),
+                    keysToFetch: [CNContactImageDataKey as CNKeyDescriptor]
+                )
+                guard let contact = contacts.first else { throw Self.notFound(identifier) }
+                guard let data = contact.imageData else {
+                    throw ArgumentError.invalid("Contacts has no full-size photo for this contact")
+                }
+                guard data.count <= maxSaveDataBytes else {
+                    throw ArgumentError.invalid(
+                        "the contact's photo is \(data.count) bytes, over the \(maxSaveDataBytes) bytes that iMCP returns"
+                    )
+                }
+                guard let mimeType = ContactPhoto.mimeType(of: data) else {
+                    throw ArgumentError.invalid("the contact's photo isn't an image that iMCP can read")
+                }
+                return Value.data(mimeType: mimeType, data)
+            }
+        }
+
+        Tool(
             name: "contacts_update",
             description:
-                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. phoneNumbers, emailAddresses, and postalAddresses each replace the contact's whole list: a value that you don't send again is deleted, so send the values to keep with the new ones. Contacts results don't show labels, such as mobile or work, so ask the person for the labels of the values to keep. Reading or changing contact notes is not supported.",
+                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. phoneNumbers, emailAddresses, and postalAddresses each replace the contact's whole list: a value that you don't send again is deleted, so send the values to keep with the new ones. Contacts results don't show labels, such as mobile or work, so ask the person for the labels of the values to keep. To see the photo that photo or removePhoto would replace, use contacts_photo_fetch first. Reading or changing contact notes is not supported.",
             inputSchema: .object(
                 properties: ([
                     "identifier": .string(
@@ -325,19 +485,15 @@ final class ContactsService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            guard case let .string(identifier) = arguments["identifier"], !identifier.isEmpty else {
-                throw NSError(
-                    domain: "ContactsService",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Valid contact identifier required"]
-                )
-            }
+            let identifier = try Self.identifier(from: arguments)
+            let photo = try await Self.photo(from: arguments)
 
             // Serialize the fetch, edit, and save together
             // so later updates use the latest contact.
             return try await self.runContactStore {
+                let photoKeys = photo == nil ? [] : [CNContactImageDataKey as CNKeyDescriptor]
                 // Preserve the stored identity and leave unfetched fields untouched.
-                let request = CNContactFetchRequest(keysToFetch: contactKeys)
+                let request = CNContactFetchRequest(keysToFetch: contactKeys + photoKeys)
                 request.predicate = CNContact.predicateForContacts(withIdentifiers: [identifier])
                 request.mutableObjects = true
                 request.unifyResults = true
@@ -348,18 +504,10 @@ final class ContactsService: Service {
                     stop.pointee = true
                 }
 
-                guard let updatedContact = contact else {
-                    throw NSError(
-                        domain: "ContactsService",
-                        code: 2,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Contact not found with identifier: \(identifier)"
-                        ]
-                    )
-                }
+                guard let updatedContact = contact else { throw Self.notFound(identifier) }
 
                 try updatedContact.populate(from: arguments)
+                if let photo { updatedContact.imageData = photo.data }
 
                 let saveRequest = CNSaveRequest()
                 saveRequest.update(updatedContact)
@@ -383,9 +531,11 @@ final class ContactsService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            let photo = try await Self.photo(from: arguments)
             return try await self.runContactStore {
                 let newContact = CNMutableContact()
                 try newContact.populate(from: arguments)
+                newContact.imageData = photo?.data
 
                 if newContact.givenName.isEmpty {
                     throw NSError(

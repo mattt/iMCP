@@ -13,6 +13,82 @@ final class ContactsTests: XCTestCase {
         XCTAssertEqual(ContactsService.contactsInEveryResult([[a], []]), [])
     }
 
+    // MARK: - Photos
+
+    private struct Folders: FilesRootProviding {
+        let access: FilesAccess
+        func statuses() -> [FilesRootStatus] { [] }
+        func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T { try body(access) }
+    }
+
+    private func image(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            )
+        )
+        return try PhotosService.jpegData(try XCTUnwrap(context.makeImage()), quality: 0.9)
+    }
+
+    func testAPhotoComesFromDataOrASharedFolder() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let shared = URL(fileURLWithPath: try XCTUnwrap(FilesAccess.realPath(base.path)))
+        let folders = Folders(access: FilesAccess(roots: [FilesRoot(name: "Shared", url: shared)]))
+        func photo(_ arguments: [String: Value], isFilesServiceOn: Bool = true) throws -> ContactPhoto? {
+            try ContactPhoto(from: arguments, files: folders, isFilesServiceOn: isFilesServiceOn)
+        }
+
+        // A photo keeps its size and its bytes, wherever it comes from.
+        let large = try image(width: 2048, height: 1024)
+        let encoded = Value.string(large.base64EncodedString())
+        XCTAssertEqual(try photo(["photo": ["data": encoded]])?.data, large)
+        XCTAssertEqual(ContactPhoto.mimeType(of: large), "image/jpeg")
+        try large.write(to: shared.appendingPathComponent("a.jpg"))
+        XCTAssertEqual(try photo(["photo": ["path": "Shared/a.jpg"]])?.data, large)
+
+        try Data(count: maxSaveDataBytes + 1).write(to: shared.appendingPathComponent("big.jpg"))
+        let tooLarge = Value.string(Data(count: maxSaveDataBytes + 1).base64EncodedString())
+        for source: Value in [["path": "Shared/big.jpg"], ["data": tooLarge]] {
+            XCTAssertThrowsError(try photo(["photo": source])) {
+                XCTAssertTrue($0.localizedDescription.contains("use a smaller image"), $0.localizedDescription)
+            }
+        }
+        XCTAssertThrowsError(try photo(["photo": ["path": "Shared/a.jpg"]], isFilesServiceOn: false))
+        XCTAssertThrowsError(try photo(["photo": ["path": "Shared/../../a.jpg"]]))
+
+        XCTAssertNil(try photo([:]))
+        XCTAssertNil(try photo(["photo": .null, "removePhoto": false]))
+        XCTAssertEqual(try photo(["removePhoto": true]), try XCTUnwrap(photo(["photo": .null, "removePhoto": true])))
+        XCTAssertNil(try XCTUnwrap(photo(["removePhoto": true])).data)
+
+        let invalid: [[String: Value]] = [
+            ["photo": encoded],
+            ["photo": [:]],
+            ["photo": ["data": "aGVsbG8="]],
+            ["photo": ["data": encoded, "path": "Shared/a.jpg"]],
+            ["photo": ["data": encoded, "url": "https://example.com/a.jpg"]],
+            ["photo": ["data": encoded], "removePhoto": true],
+            ["removePhoto": "yes"],
+        ]
+        for arguments in invalid {
+            XCTAssertThrowsError(try photo(arguments), "\(arguments)")
+        }
+    }
+
+    func testOnlyFetchingAPhotoIsARead() throws {
+        let service = ContactsService.shared
+        XCTAssertEqual(service.writeToolNames, ["contacts_create", "contacts_update"])
+        XCTAssertTrue(service.tools.contains { $0.name == "contacts_photo_fetch" })
+    }
+
     // MARK: - Arguments
 
     private func contactWithLists() -> CNMutableContact {

@@ -8,7 +8,7 @@ struct ContactsCommand: ServiceCommand {
     static let configuration = CommandConfiguration(
         commandName: "contacts",
         abstract: "List, search, and change contacts.",
-        subcommands: [Me.self, Search.self, List.self, Create.self, Edit.self]
+        subcommands: [Me.self, Search.self, List.self, Photo.self, Create.self, Edit.self]
     )
 
     struct Me: ToolCommand {
@@ -127,6 +127,36 @@ struct ContactsCommand: ServiceCommand {
             ContactText.list(result, style: style)
         }
     }
+
+    struct Photo: FileToolCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Write a contact's photo to a file, unchanged.",
+            discussion: """
+                Examples:
+                  imcp contacts photo <id> -o photo.jpg
+                  imcp contacts photo <id> > photo.jpg
+
+                "imcp contacts search" shows identifiers.
+
+                Tool: contacts_photo_fetch
+                """
+        )
+        static let uses = [ToolUse("contacts_photo_fetch", ["id": "identifier"])]
+
+        @Argument(help: "The contact's identifier.")
+        var id: String
+
+        @OptionGroup var file: FileOptions
+        @OptionGroup(visibility: .hidden) var output: OutputOptions
+
+        func validate() throws {
+            try refuseJSON()
+        }
+
+        func call() -> ToolCall {
+            Self.use.call(["id": id])
+        }
+    }
 }
 
 // MARK: - Changing
@@ -200,6 +230,7 @@ extension ContactsCommand {
             "email": "emailAddresses",
             "input": "postalAddresses",
             "birthday": "birthday",
+            "photo": "photo",
         ]
 
         @Option(parsing: .unconditional, help: "The person's family name.")
@@ -232,6 +263,11 @@ extension ContactsCommand {
         )
         var birthday: Birthday?
 
+        @Option(
+            help: ArgumentHelp("Read the photo from this image file, or \"-\" for standard input.", valueName: "file")
+        )
+        var photo: String?
+
         @OptionGroup var input: InputOptions
 
         func validate() throws {
@@ -245,6 +281,9 @@ extension ContactsCommand {
             if let addresses, addresses.objectValue == nil {
                 throw ValidationError("The input isn't a JSON object with an address for each label.")
             }
+            let photo: Value? = try photo.map {
+                ["data": .string(try encodedFile(at: $0, ifTooLarge: "Give a smaller image."))]
+            }
             return [
                 "family-name": familyName,
                 "organization-name": organizationName,
@@ -253,6 +292,7 @@ extension ContactsCommand {
                 "email": Labeled.object(email),
                 "input": addresses,
                 "birthday": birthday,
+                "photo": photo,
             ]
         }
     }
@@ -300,6 +340,7 @@ extension ContactsCommand {
                 Examples:
                   imcp contacts edit <id> --job-title "Head Gardener"
                   imcp contacts edit <id> --phone mobile=408-555-0100 --phone work=408-555-0199
+                  imcp contacts edit <id> --photo portrait.jpg
 
                 This command changes your contacts. Properties without a flag stay as they are.
                 --phone replaces every phone number of the contact, --email every email address,
@@ -312,6 +353,8 @@ extension ContactsCommand {
                 An empty object, {}, removes every address.
                 To remove every phone number or email address, send {} as phoneNumbers or emailAddresses:
                   echo '{"identifier": "<id>", "phoneNumbers": {}}' | imcp api contacts_update --input -
+                --photo and --remove-photo can't be undone,
+                so save the photo that the contact has with "imcp contacts photo" first.
 
                 Tool: contacts_update
                 """
@@ -319,7 +362,9 @@ extension ContactsCommand {
         static let uses = [
             ToolUse(
                 "contacts_update",
-                Fields.properties.merging(["id": "identifier", "given-name": "givenName"]) { $1 }
+                Fields.properties.merging([
+                    "id": "identifier", "given-name": "givenName", "remove-photo": "removePhoto",
+                ]) { $1 }
             )
         ]
 
@@ -329,11 +374,22 @@ extension ContactsCommand {
         @Option(parsing: .unconditional, help: "The person's given name.")
         var givenName: String?
 
+        @Flag(help: "Remove the contact's photo.")
+        var removePhoto = false
+
         @OptionGroup var fields: Fields
         @OptionGroup var output: OutputOptions
 
+        func validate() throws {
+            guard !removePhoto || fields.photo == nil else {
+                throw ValidationError("Give --photo or --remove-photo, not both.")
+            }
+        }
+
         func call() throws -> ToolCall {
-            let own: [String: (any ToolInput)?] = ["id": id, "given-name": givenName]
+            let own: [String: (any ToolInput)?] = [
+                "id": id, "given-name": givenName, "remove-photo": removePhoto ? true : nil,
+            ]
             return try OrganizerInput.requiringChange(
                 Self.use.call(try fields.inputs().merging(own) { $1 }),
                 besides: ["identifier"]

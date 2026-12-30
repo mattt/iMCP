@@ -26,7 +26,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/contacts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Contacts</strong></td>
-    <td>Access contact information about yourself and search your contacts by name, phone number, or email address.</td>
+    <td>Access contact information about yourself, search your contacts by name, phone number, or email address, and see and change their photos.</td>
   </tr>
   <tr>
     <th width="48">
@@ -1127,6 +1127,15 @@ which is off by default.
 Only `path` needs the Files service on,
 and it doesn't need the Files service's **Allow tools that make changes** setting,
 because it doesn't change the file.
+
+The Contacts tools `contacts_create` and `contacts_update` take a contact's `photo`
+as `data` or `path` in the same way.
+Each file can be up to 7 MiB, from a shared folder too.
+iMCP saves the file unchanged,
+with any metadata that it has, such as the location where a photo was taken.
+Replacing a photo, or removing it with `removePhoto`, can't be undone,
+so save the contact's photo first if you want to keep it:
+`contacts_photo_fetch` returns the file that Contacts stores, unchanged.
 
 ### Notes Database Access
 

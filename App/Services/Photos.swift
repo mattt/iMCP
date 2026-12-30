@@ -2906,15 +2906,14 @@ final class PhotosService: Service {
         .appendingPathComponent("PhotosSave", isDirectory: true)
 
     /// Whether the Files service is on, as iMCP's menu stores it.
-    private static var isFilesServiceOn: Bool {
+    static var isFilesServiceOn: Bool {
         UserDefaults.standard.bool(forKey: FilesService.enabledKey)
     }
 
     /// Checks the file's type and copies it to a new file in `directory`, named with the type's extension,
     /// so that PhotoKit reads the type that iMCP checked and never the client's file.
     ///
-    /// A path goes through the Files service's rules, and its file is read through a descriptor
-    /// that `FilesDirectory` opened without following links, while the shared folders are open.
+    /// A path's file is read as ``withSharedFile(_:files:isFilesServiceOn:_:)`` does.
     /// The copy is removed if anything fails; after success, the caller removes it.
     /// `isCancelled` is checked before each part of a file that is copied from a path,
     /// so that a cancelled call stops a long copy with `CancellationError`.
@@ -2938,18 +2937,7 @@ final class PhotosService: Service {
             return StagedFile(url: url, format: format, size: data.count)
 
         case .path(let path):
-            guard isFilesServiceOn else { throw PhotosError.filesServiceOff }
-            return try files.withAccess { access in
-                guard !access.roots.isEmpty else { throw PhotosError.noSharedFolders }
-                let file = try access.resolve(path)
-                guard !file.isRoot, let name = file.canonicalComponents.last else {
-                    throw FilesError.notAFile(file.displayPath)
-                }
-                let parent = try FilesDirectory.openParent(of: file)
-                let descriptor = try parent.openFile(name, flags: O_RDONLY, displayPath: file.displayPath)
-                let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                defer { try? input.close() }
-
+            return try withSharedFile(path, files: files, isFilesServiceOn: isFilesServiceOn) { input, name in
                 let header = try input.read(upToCount: SaveFormat.headerLength) ?? Data()
                 guard let format = SaveFormat.detect(header) else { throw PhotosError.unsupportedFileType }
                 let url = try newStagingFile(format, in: directory)
@@ -2970,6 +2958,31 @@ final class PhotosService: Service {
                     throw error
                 }
             }
+        }
+    }
+
+    /// Runs `body` with the file at `path` in a shared folder, and with the file's name.
+    ///
+    /// The path goes through the Files service's rules, and the file is read through a descriptor
+    /// that `FilesDirectory` opened without following links, while the shared folders are open.
+    static func withSharedFile<T>(
+        _ path: String,
+        files: any FilesRootProviding,
+        isFilesServiceOn: Bool,
+        _ body: (_ input: FileHandle, _ name: String) throws -> T
+    ) throws -> T {
+        guard isFilesServiceOn else { throw PhotosError.filesServiceOff }
+        return try files.withAccess { access in
+            guard !access.roots.isEmpty else { throw PhotosError.noSharedFolders }
+            let file = try access.resolve(path)
+            guard !file.isRoot, let name = file.canonicalComponents.last else {
+                throw FilesError.notAFile(file.displayPath)
+            }
+            let parent = try FilesDirectory.openParent(of: file)
+            let descriptor = try parent.openFile(name, flags: O_RDONLY, displayPath: file.displayPath)
+            let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            defer { try? input.close() }
+            return try body(input, name)
         }
     }
 

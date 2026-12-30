@@ -63,6 +63,27 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
         )
         assertUsageError("contacts", "edit", "c1")
         assertUsageError("contacts", "edit", "--given-name", "Janet")
+        XCTAssertEqual(
+            try toolCall("contacts", "edit", "c1", "--remove-photo").arguments,
+            ["identifier": "c1", "removePhoto": true]
+        )
+        assertUsageError("contacts", "edit", "c1", "--remove-photo", "--photo", "a.jpg")
+    }
+
+    func testPhotos() throws {
+        try assertCommands(of: ContactsCommand.self, match: ContactsService.shared.tools)
+        XCTAssertEqual(
+            try parsedCall("contacts", "photo", "c1", "-o", "a.jpg"),
+            ToolCall(tool: "contacts_photo_fetch", arguments: ["identifier": "c1"])
+        )
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data([0xFF, 0xD8, 0xFF]).write(to: file)
+        XCTAssertEqual(
+            try toolCall("contacts", "edit", "c1", "--photo", file.path).arguments,
+            ["identifier": "c1", "photo": ["data": "/9j/"]]
+        )
     }
 
     func testTextCanStartWithAHyphen() throws {
