@@ -172,7 +172,10 @@ struct ApprovalQueue<Request, Waiter> {
     ) -> Resolution {
         // A click can reach the main actor before the expiry task runs.
         // Leave overdue entries for expire(now:) so every waiter gets a denial.
-        guard let index = entries.firstIndex(where: { $0.key == key }), entries[index].deadline > now else {
+        // A disconnected client may have retried with the same key behind another dialog.
+        guard let index = entries.firstIndex(where: { $0.key == key && $0.isShown }),
+            entries[index].deadline > now
+        else {
             return Resolution()
         }
         let entry = entries.remove(at: index)

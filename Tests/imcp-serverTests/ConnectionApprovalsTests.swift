@@ -109,6 +109,22 @@ final class ConnectionApprovalsTests: XCTestCase {
         XCTAssertEqual(enqueue(&queue, key: "b", waiter: 2), .show(deadline: start + .seconds(120)))
     }
 
+    func testStaleDecisionCannotResolveAQueuedRetryWithTheSameKey() {
+        var queue = Queue()
+        _ = enqueue(&queue, key: "a", waiter: 1)
+        _ = enqueue(&queue, key: "b", waiter: 2)
+        _ = queue.cancel(id: 1)
+        _ = enqueue(&queue, key: "a", waiter: 3, after: .seconds(1))
+
+        let now = start + .seconds(2)
+        let stale = queue.resolve(key: "a", approved: true, now: now, holdForCredential: true)
+        XCTAssertTrue(stale.removed.isEmpty)
+        XCTAssertEqual(queue.waitingCount, 2)
+        let next = queue.resolve(key: "b", approved: false, now: now)
+        XCTAssertEqual(next.promoted.map(\.key), ["a"])
+        XCTAssertEqual(next.promoted.first?.waiters.first?.waiter, 3)
+    }
+
     func testQueuesRequestsBeyondOpenDialogLimit() {
         var queue = Queue(policy: policy)
         XCTAssertEqual(enqueue(&queue, key: "a", waiter: 1), .show(deadline: start + .seconds(120)))
