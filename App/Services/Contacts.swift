@@ -6,6 +6,7 @@ import OSLog
 import Ontology
 import OrderedCollections
 import UniformTypeIdentifiers
+import zlib
 
 private let log = Logger.service("contacts")
 
@@ -93,7 +94,7 @@ func contactProperties(isUpdate: Bool) -> OrderedDictionary<String, JSONSchema> 
         ),
         "photo": .object(
             description:
-                "The contact's photo, as data or path, not both: an image file of up to \(maxSaveDataBytes) bytes. iMCP saves the file unchanged, with any metadata that it has, such as the location where a photo was taken."
+                "The contact's photo, as data or path, not both: an image file of up to \(maxSaveDataBytes) bytes and \(ContactPhoto.maxPixels) pixels. iMCP saves the file unchanged, with any metadata that it has, such as the location where a photo was taken."
                 + (isUpdate ? " Replaces the photo that the contact has, which can't be recovered." : ""),
             properties: [
                 "data": .string(
@@ -158,15 +159,63 @@ struct ContactPhoto: Equatable, Sendable {
             }
             guard data.count <= maxSaveDataBytes else { throw Self.tooLarge }
         }
-        guard Self.mimeType(of: data) != nil else {
-            throw ArgumentError.invalid("the photo isn't an image that iMCP can read, such as a JPEG or PNG file")
-        }
+        try Self.checkImage(data)
         self.data = data
     }
 
     private static let tooLarge = ArgumentError.invalid(
         "the photo is over \(maxSaveDataBytes) bytes; use a smaller image. Nothing was saved."
     )
+
+    /// The most pixels that a new photo can have, which leaves room for a 48-megapixel camera.
+    static let maxPixels = 50_000_000
+
+    /// Throws unless `data` is an image that decodes completely and has at most ``maxPixels``.
+    private static func checkImage(_ data: Data) throws {
+        let unreadable = ArgumentError.invalid(
+            "the photo isn't an image that iMCP can read, such as a JPEG or PNG file, or it's incomplete or damaged. Nothing was saved."
+        )
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw unreadable }
+        let index = CGImageSourceGetPrimaryImageIndex(source)
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
+        else { throw unreadable }
+        // A small file can hold a huge image, so check the size before anything decodes it.
+        guard width <= maxPixels / height else {
+            throw ArgumentError.invalid(
+                "the photo is \(width) x \(height), over \(maxPixels) pixels; use a smaller image. Nothing was saved."
+            )
+        }
+        // ImageIO reports a damaged JPEG in the status, and only after the pixels were decoded.
+        guard mimeType(of: data) != nil,
+            let image = CGImageSourceCreateImageAtIndex(source, index, nil),
+            image.dataProvider?.data != nil,
+            CGImageSourceGetStatusAtIndex(source, index) == .statusComplete,
+            CGImageSourceGetType(source) as String? != UTType.png.identifier || isIntactPNG(data)
+        else { throw unreadable }
+    }
+
+    /// Whether every chunk of a PNG file up to its end chunk is there and matches its checksum.
+    ///
+    /// ImageIO fills in the missing pixels of a damaged PNG file without reporting an error.
+    private static func isIntactPNG(_ data: Data) -> Bool {
+        func integer(_ bytes: Data) -> Int { bytes.reduce(0) { $0 << 8 | Int($1) } }
+        // A chunk is a 4-byte length, a 4-byte type, the content, and a 4-byte checksum of the type and content.
+        var rest = data.dropFirst(8)
+        while rest.count >= 12 {
+            let length = integer(rest.prefix(4))
+            guard length <= rest.count - 12 else { return false }
+            let checked = rest.dropFirst(4).prefix(4 + length)
+            let checksum = checked.withUnsafeBytes {
+                crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count))
+            }
+            guard Int(checksum) == integer(rest.dropFirst(8 + length).prefix(4)) else { return false }
+            if checked.prefix(4) == Data("IEND".utf8) { return true }
+            rest = rest.dropFirst(12 + length)
+        }
+        return false
+    }
 
     /// The MIME type of an image file, or nil if `data` isn't an image.
     static func mimeType(of data: Data) -> String? {
@@ -209,14 +258,22 @@ final class ContactsService: Service {
     }
 
     /// Reads the photo arguments off the cooperative threads, since a file in a shared folder can be slow to read.
-    private static func photo(from arguments: [String: Value]) async throws -> ContactPhoto? {
-        try await Task.detached {
-            try ContactPhoto(
-                from: arguments,
-                files: FilesRootStore.shared,
-                isFilesServiceOn: PhotosService.isFilesServiceOn
-            )
+    ///
+    /// After the read, a cancelled call and "Allow tools that make changes" are checked again,
+    /// so that `tool` doesn't save if the call was cancelled or the setting was turned off.
+    static func photo(
+        from arguments: [String: Value],
+        tool: String,
+        files: any FilesRootProviding = FilesRootStore.shared,
+        isFilesServiceOn: Bool = PhotosService.isFilesServiceOn,
+        areWritesEnabled: () -> Bool
+    ) async throws -> ContactPhoto? {
+        let photo = try await Task.detached {
+            try ContactPhoto(from: arguments, files: files, isFilesServiceOn: isFilesServiceOn)
         }.value
+        try Task.checkCancellation()
+        guard areWritesEnabled() else { throw WritesDisabledError(tool: tool) }
+        return photo
     }
 
     /// The `identifier` argument.
@@ -486,7 +543,11 @@ final class ContactsService: Service {
             )
         ) { arguments in
             let identifier = try Self.identifier(from: arguments)
-            let photo = try await Self.photo(from: arguments)
+            let photo = try await Self.photo(
+                from: arguments,
+                tool: "contacts_update",
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
 
             // Serialize the fetch, edit, and save together
             // so later updates use the latest contact.
@@ -531,7 +592,11 @@ final class ContactsService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            let photo = try await Self.photo(from: arguments)
+            let photo = try await Self.photo(
+                from: arguments,
+                tool: "contacts_create",
+                areWritesEnabled: { self.areWritesEnabled() }
+            )
             return try await self.runContactStore {
                 let newContact = CNMutableContact()
                 try newContact.populate(from: arguments)

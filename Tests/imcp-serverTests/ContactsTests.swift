@@ -1,7 +1,10 @@
 import Contacts
+import CoreGraphics
 import Foundation
+import ImageIO
 import MCP
 import Ontology
+import UniformTypeIdentifiers
 import XCTest
 
 final class ContactsTests: XCTestCase {
@@ -81,6 +84,135 @@ final class ContactsTests: XCTestCase {
         for arguments in invalid {
             XCTAssertThrowsError(try photo(arguments), "\(arguments)")
         }
+    }
+
+    private func encode(_ jpeg: Data, as type: UTType) throws -> Data {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private func photo(_ data: Data) throws -> ContactPhoto? {
+        try ContactPhoto(
+            from: ["photo": ["data": .string(data.base64EncodedString())]],
+            files: Folders(access: FilesAccess(roots: [])),
+            isFilesServiceOn: false
+        )
+    }
+
+    func testAnIncompleteOrDamagedPhotoIsRefused() throws {
+        let jpeg = try image(width: 400, height: 300)
+        for type in [UTType.jpeg, .png, .heic, .tiff, .gif] {
+            let whole = try encode(jpeg, as: type)
+            XCTAssertEqual(try photo(whole)?.data, whole, type.identifier)
+            for count in [whole.count / 2, whole.count * 95 / 100] {
+                XCTAssertThrowsError(try photo(whole.prefix(count)), "\(type.identifier), \(count) bytes") {
+                    XCTAssertTrue($0.localizedDescription.contains("incomplete or damaged"), $0.localizedDescription)
+                }
+            }
+        }
+
+        var damaged = try encode(jpeg, as: .png)
+        damaged[damaged.count / 2] ^= 0xFF
+        XCTAssertThrowsError(try photo(damaged))
+    }
+
+    func testASmallFileWithAHugeImageIsRefused() throws {
+        let huge = try encode(try image(width: 10_000, height: 5_001), as: .png)
+        XCTAssertLessThan(huge.count, maxSaveDataBytes)
+        XCTAssertThrowsError(try photo(huge)) {
+            XCTAssertTrue($0.localizedDescription.contains("10000 x 5001"), $0.localizedDescription)
+        }
+    }
+
+    /// Shared folders that run a step of the test while a file in them is read.
+    private struct InterruptedFolders: FilesRootProviding {
+        let access: FilesAccess
+        let interrupt: @Sendable () -> Void
+        func statuses() -> [FilesRootStatus] { [] }
+        func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T {
+            interrupt()
+            return try body(access)
+        }
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.withLock { value } }
+        func set() { lock.withLock { value = true } }
+    }
+
+    func testAPhotoIsNotSavedIfTheCallIsCancelledOrWritesGoOffDuringTheRead() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let shared = URL(fileURLWithPath: try XCTUnwrap(FilesAccess.realPath(base.path)))
+        let jpeg = try image(width: 30, height: 20)
+        try jpeg.write(to: shared.appendingPathComponent("a.jpg"))
+        let access = FilesAccess(roots: [FilesRoot(name: "Shared", url: shared)])
+        let arguments: [String: Value] = ["photo": ["path": "Shared/a.jpg"]]
+
+        let unchanged = try await ContactsService.photo(
+            from: arguments,
+            tool: "contacts_update",
+            files: Folders(access: access),
+            isFilesServiceOn: true,
+            areWritesEnabled: { true }
+        )
+        XCTAssertEqual(unchanged?.data, jpeg)
+
+        for tool in ["contacts_create", "contacts_update"] {
+            let writesOff = Flag()
+            do {
+                _ = try await ContactsService.photo(
+                    from: arguments,
+                    tool: tool,
+                    files: InterruptedFolders(access: access, interrupt: { writesOff.set() }),
+                    isFilesServiceOn: true,
+                    areWritesEnabled: { !writesOff.isSet }
+                )
+                XCTFail("\(tool) went on while writes were off")
+            } catch let error as WritesDisabledError {
+                XCTAssertEqual(error.tool, tool)
+            }
+        }
+
+        let started = DispatchSemaphore(value: 0)
+        let cancelled = DispatchSemaphore(value: 0)
+        let folders = InterruptedFolders(
+            access: access,
+            interrupt: {
+                started.signal()
+                cancelled.wait()
+            }
+        )
+        let call = Task {
+            try await ContactsService.photo(
+                from: arguments,
+                tool: "contacts_update",
+                files: folders,
+                isFilesServiceOn: true,
+                areWritesEnabled: { true }
+            )
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                started.wait()
+                continuation.resume()
+            }
+        }
+        call.cancel()
+        cancelled.signal()
+        do {
+            _ = try await call.value
+            XCTFail("A cancelled call went on")
+        } catch is CancellationError {}
     }
 
     func testOnlyFetchingAPhotoIsARead() throws {

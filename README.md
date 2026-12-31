@@ -1130,7 +1130,8 @@ because it doesn't change the file.
 
 The Contacts tools `contacts_create` and `contacts_update` take a contact's `photo`
 as `data` or `path` in the same way.
-Each file can be up to 7 MiB, from a shared folder too.
+Each file can be up to 7 MiB and 50 megapixels, from a shared folder too.
+iMCP refuses an incomplete or damaged image.
 iMCP saves the file unchanged,
 with any metadata that it has, such as the location where a photo was taken.
 Replacing a photo, or removing it with `removePhoto`, can't be undone,
