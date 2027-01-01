@@ -136,12 +136,16 @@ struct ContactsCommand: ServiceCommand {
                   imcp contacts photo <id> -o photo.jpg
                   imcp contacts photo <id> > photo.jpg
 
-                "imcp contacts search" shows identifiers.
+                Save the photo with this command before you replace or remove it.
+                The command calls contacts_photo_fetch with output set to reference and fullSize set to true,
+                then copies the file before the connection closes. "imcp contacts search" shows identifiers.
 
                 Tool: contacts_photo_fetch
                 """
         )
-        static let uses = [ToolUse("contacts_photo_fetch", ["id": "identifier"])]
+        static let uses = [
+            ToolUse("contacts_photo_fetch", ["id": "identifier"], constants: ["output": "reference", "fullSize": true])
+        ]
 
         @Argument(help: "The contact's identifier.")
         var id: String
@@ -149,8 +153,10 @@ struct ContactsCommand: ServiceCommand {
         @OptionGroup var file: FileOptions
         @OptionGroup(visibility: .hidden) var output: OutputOptions
 
-        func validate() throws {
+        mutating func validate() throws {
             try refuseJSON()
+            // Request standard output explicitly so FileOptions can copy the temporary reference.
+            file.path = file.path ?? "-"
         }
 
         func call() -> ToolCall {
@@ -354,7 +360,9 @@ extension ContactsCommand {
                 To remove every phone number or email address, send {} as phoneNumbers or emailAddresses:
                   echo '{"identifier": "<id>", "phoneNumbers": {}}' | imcp api contacts_update --input -
                 --photo and --remove-photo can't be undone,
-                so save the photo that the contact has with "imcp contacts photo" first.
+                so first run "imcp contacts photo <id> -o <path>" to save the stored file.
+                If you call contacts_photo_fetch directly, set output to reference and fullSize to true,
+                then copy the file before the connection closes.
 
                 Tool: contacts_update
                 """

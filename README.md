@@ -1134,9 +1134,15 @@ Each file can be up to 7 MiB and 50 megapixels, from a shared folder too.
 iMCP refuses an incomplete or damaged image.
 iMCP saves the file unchanged,
 with any metadata that it has, such as the location where a photo was taken.
-Replacing a photo, or removing it with `removePhoto`, can't be undone,
-so save the contact's photo first if you want to keep it:
-`contacts_photo_fetch` returns the file that Contacts stores, unchanged.
+By default, `contacts_photo_fetch` returns an upright JPEG without the source metadata.
+Use `maxDimension` to set its longest edge, with a default of 1,024 pixels.
+
+Replacing a photo, or removing it with `removePhoto`, can't be undone.
+To keep a copy, call `contacts_photo_fetch` first
+with `output` set to `reference` and `fullSize` set to `true`.
+Copy the file from the returned URL before the connection closes.
+The file contains the bytes that Contacts stores, including any metadata.
+On the command line, `imcp contacts photo <id> -o <path>` saves that copy for you.
 
 ### Notes Database Access
 

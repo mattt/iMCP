@@ -24,7 +24,7 @@ final class ContactsTests: XCTestCase {
         func withAccess<T>(_ body: (FilesAccess) throws -> T) throws -> T { try body(access) }
     }
 
-    private func image(width: Int, height: Int) throws -> Data {
+    private func image(width: Int, height: Int, metadata: [CFString: Any]? = nil) throws -> Data {
         let context = try XCTUnwrap(
             CGContext(
                 data: nil,
@@ -36,7 +36,153 @@ final class ContactsTests: XCTestCase {
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
             )
         )
-        return try ImageExport.jpegData(try XCTUnwrap(context.makeImage()), quality: 0.9)
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), metadata as CFDictionary?)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    func testPhotoFetchScalesAndOrientsItsDefaultJPEGWithoutSourceMetadata() async throws {
+        let original = try image(
+            width: 2048,
+            height: 1024,
+            metadata: [
+                kCGImagePropertyOrientation: 6,
+                kCGImagePropertyGPSDictionary: [
+                    kCGImagePropertyGPSLatitude: 45.5152,
+                    kCGImagePropertyGPSLatitudeRef: "N",
+                    kCGImagePropertyGPSLongitude: 122.6784,
+                    kCGImagePropertyGPSLongitudeRef: "W",
+                ],
+                kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:01:02 03:04:05"],
+                kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Test Camera"],
+            ]
+        )
+        let source = try imageProperties(original)
+        XCTAssertEqual(source[kCGImagePropertyOrientation] as? Int, 6)
+        XCTAssertNotNil(source[kCGImagePropertyGPSDictionary])
+        XCTAssertNotNil(
+            (source[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal]
+        )
+        XCTAssertNotNil((source[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel])
+        let tool = ContactsService.photoTool { _ in original }
+
+        guard case .data(let mimeType, let jpeg) = try await tool(["identifier": "c1"]) else {
+            return XCTFail("Expected an inline image")
+        }
+        XCTAssertEqual(mimeType, "image/jpeg")
+        let properties = try imageProperties(jpeg)
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 512)
+        XCTAssertEqual(properties[kCGImagePropertyPixelHeight] as? Int, 1024)
+        XCTAssertEqual(properties[kCGImagePropertyOrientation] as? Int ?? 1, 1)
+        XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
+        XCTAssertNil(
+            (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal]
+        )
+        XCTAssertNil((properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel])
+    }
+
+    func testPhotoFetchDoesNotEnlargeASmallImage() async throws {
+        let original = try image(width: 64, height: 32)
+        let tool = ContactsService.photoTool { _ in original }
+        guard case .data(_, let jpeg) = try await tool(["identifier": "c1"]) else {
+            return XCTFail("Expected an inline image")
+        }
+        let properties = try imageProperties(jpeg)
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 64)
+        XCTAssertEqual(properties[kCGImagePropertyPixelHeight] as? Int, 32)
+    }
+
+    func testPhotoFetchWritesAFullSizeReferenceWithTheStoredBytes() async throws {
+        let original = try encode(image(width: 2048, height: 1536), as: .tiff)
+        XCTAssertGreaterThan(original.count, maxSaveDataBytes)
+        let files = makePhotoReferenceFiles()
+        let connection = UUID()
+        let tool = ContactsService.photoTool(files: files) { identifier in
+            XCTAssertEqual(identifier, "c1")
+            return original
+        }
+        let result = try await ToolCallContext.$connectionID.withValue(connection) {
+            try await tool(["identifier": "c1", "output": "reference", "fullSize": true, "maxDimension": 1])
+        }
+        let reference = try XCTUnwrap(result.objectValue)
+        let url = try XCTUnwrap(reference["contentUrl"]?.stringValue.flatMap(URL.init(string:)))
+        XCTAssertEqual(reference["encodingFormat"], "image/tiff")
+        XCTAssertEqual(reference["contentSize"], .int(original.count))
+        XCTAssertEqual(url.deletingLastPathComponent().path, files.directory(for: connection).path)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+
+        files.close(connection)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testPhotoFetchWritesAScaledJPEGReference() async throws {
+        let original = try image(width: 128, height: 64)
+        let tool = ContactsService.photoTool(files: makePhotoReferenceFiles()) { _ in original }
+        let result = try await tool(["identifier": "c1", "output": "reference", "maxDimension": 48.0])
+        let reference = try XCTUnwrap(result.objectValue)
+        let url = try XCTUnwrap(reference["contentUrl"]?.stringValue.flatMap(URL.init(string:)))
+        XCTAssertEqual(url.pathExtension, "jpg")
+        XCTAssertEqual(reference["encodingFormat"], "image/jpeg")
+        let properties = try imageProperties(Data(contentsOf: url))
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 48)
+        XCTAssertEqual(properties[kCGImagePropertyPixelHeight] as? Int, 24)
+    }
+
+    func testPhotoFetchRejectsInvalidOutputArgumentsBeforeLoadingThePhoto() async throws {
+        let tool = ContactsService.photoTool { _ in
+            XCTFail("Invalid arguments must fail before loading the photo")
+            return nil
+        }
+        let cases: [([String: Value], String)] = [
+            (["fullSize": true], "fullSize needs output set to reference"),
+            (["fullSize": true, "output": "image"], "fullSize needs output set to reference"),
+            (["fullSize": "true"], "fullSize has the wrong type"),
+            (["output": 1], "output has the wrong type"),
+            (["output": "url"], "output must be image or reference"),
+            (["maxDimension": 0], "maxDimension must be from 1 to 4096"),
+            (["maxDimension": 4097], "maxDimension must be from 1 to 4096"),
+            (["maxDimension": 1.5], "maxDimension has the wrong type"),
+        ]
+        for (arguments, message) in cases {
+            var arguments = arguments
+            arguments["identifier"] = "c1"
+            do {
+                _ = try await tool(arguments)
+                XCTFail("Expected a failure for \(arguments)")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "Invalid argument: \(message)")
+            }
+        }
+    }
+
+    func testPhotoFetchReportsAContactWithoutAPhoto() async throws {
+        let contact = CNMutableContact()
+        let photo = contact.imageData
+        let tool = ContactsService.photoTool { _ in photo }
+        do {
+            _ = try await tool(["identifier": .string(contact.identifier)])
+            XCTFail("Expected a missing photo error")
+        } catch {
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Invalid argument: Contacts has no full-size photo for this contact"
+            )
+        }
+    }
+
+    private func imageProperties(_ data: Data) throws -> [CFString: Any] {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    }
+
+    private func makePhotoReferenceFiles() -> ImageExport.ReferenceFiles {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return ImageExport.ReferenceFiles(root: root)
     }
 
     func testAPhotoComesFromDataOrASharedFolder() throws {

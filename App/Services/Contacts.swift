@@ -232,6 +232,7 @@ struct ContactPhoto: Equatable, Sendable {
 final class ContactsService: Service {
     private let contactStore = CNContactStore()
     private let contactStoreQueue = DispatchQueue(label: "iMCP.contacts", qos: .utility)
+    private static let photoQueue = DispatchQueue(label: "iMCP.contacts.photos", qos: .utility)
 
     static let shared = ContactsService()
 
@@ -342,6 +343,125 @@ final class ContactsService: Service {
                 userInfo: [NSLocalizedDescriptionKey: "Unknown contacts authorization status"]
             )
         }
+    }
+
+    /// Builds the photo tool with a loader that supplies the bytes stored for a contact.
+    static func photoTool(
+        files: ImageExport.ReferenceFiles = ImageExport.referenceFiles,
+        fetch: @escaping @Sendable (String) async throws -> Data?
+    ) -> Tool {
+        Tool(
+            name: "contacts_photo_fetch",
+            description: """
+                Fetch a contact's photo as an upright JPEG scaled to fit maxDimension, \
+                without its location or other metadata. A contact without a photo returns an error. \
+                Before replacing or removing a photo, save a copy with output set to reference and fullSize set to true. \
+                Copy the file from its URL before the connection closes.
+                """,
+            inputSchema: .object(
+                properties: [
+                    "identifier": .string(
+                        description: "The @id of the contact, as returned by contacts_search"
+                    ),
+                    "maxDimension": ImageExport.dimensionProperty,
+                    "output": ImageExport.outputProperty,
+                    "fullSize": ImageExport.fullSizeProperty(store: "Contacts"),
+                ],
+                required: ["identifier"],
+                additionalProperties: false
+            ),
+            annotations: .init(
+                title: "Fetch Contact Photo",
+                readOnlyHint: true,
+                openWorldHint: false
+            )
+        ) { arguments in
+            let identifier = try Self.identifier(from: arguments)
+            let maxDimension = try ImageExport.maxDimension(from: arguments)
+            let output = try ImageExport.output(from: arguments)
+            let fullSize = try ImageExport.fullSize(from: arguments, output: output)
+            guard let data = try await fetch(identifier) else {
+                throw ArgumentError.invalid("Contacts has no full-size photo for this contact")
+            }
+            try Task.checkCancellation()
+            let connectionID = ToolCallContext.connectionID
+            return try await withCheckedThrowingContinuation { continuation in
+                photoQueue.async {
+                    continuation.resume(
+                        with: Result {
+                            try Self.exportPhoto(
+                                data,
+                                identifier: identifier,
+                                maxDimension: maxDimension,
+                                output: output,
+                                fullSize: fullSize,
+                                files: files,
+                                connectionID: connectionID
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private static func exportPhoto(
+        _ data: Data,
+        identifier: String,
+        maxDimension: Int,
+        output: ImageExport.Output,
+        fullSize: Bool,
+        files: ImageExport.ReferenceFiles,
+        connectionID: UUID?
+    ) throws -> Value {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)
+        let index = source.map(CGImageSourceGetPrimaryImageIndex) ?? 0
+        let properties = source.flatMap {
+            CGImageSourceCopyPropertiesAtIndex($0, index, nil) as? [CFString: Any]
+        }
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int
+        if fullSize {
+            let type = source.flatMap { CGImageSourceGetType($0) }.flatMap { UTType($0 as String) }
+            let url = try ImageExport.writeReferenceFile(
+                data,
+                pathExtension: type?.preferredFilenameExtension ?? "dat",
+                files: files,
+                connectionID: connectionID
+            )
+            return ImageExport.referenceValue(
+                id: identifier,
+                url: url,
+                encodingFormat: type?.preferredMIMEType ?? type?.identifier,
+                size: data.count,
+                width: width,
+                height: height
+            )
+        }
+
+        let size = ImageExport.targetSize(
+            width: width ?? 0,
+            height: height ?? 0,
+            maxDimension: maxDimension
+        )
+        let options =
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(max(size.width, size.height)),
+            ] as [CFString: Any]
+        guard let source,
+            let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
+        else {
+            throw ArgumentError.invalid("the contact's photo isn't an image that iMCP can read")
+        }
+        return try ImageExport.jpegResult(
+            of: image,
+            id: identifier,
+            output: output,
+            files: files,
+            connectionID: connectionID
+        )
     }
 
     var tools: [Tool] {
@@ -479,51 +599,21 @@ final class ContactsService: Service {
             return ContactCard.graph(from: contacts, offset: offset, limit: limit)
         }
 
-        Tool(
-            name: "contacts_photo_fetch",
-            description:
-                "Fetch a contact's photo as the image file that Contacts stores, unchanged, in its own format and with any metadata. It is an error if the contact has no photo, or one over \(maxSaveDataBytes) bytes.",
-            inputSchema: .object(
-                properties: [
-                    "identifier": .string(
-                        description: "The @id of the contact, as returned by contacts_search"
-                    )
-                ],
-                required: ["identifier"],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "Fetch Contact Photo",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
-        ) { arguments in
-            let identifier = try Self.identifier(from: arguments)
-            return try await self.runContactStore {
+        Self.photoTool { identifier in
+            try await self.runContactStore {
                 let contacts = try self.contactStore.unifiedContacts(
                     matching: CNContact.predicateForContacts(withIdentifiers: [identifier]),
                     keysToFetch: [CNContactImageDataKey as CNKeyDescriptor]
                 )
                 guard let contact = contacts.first else { throw Self.notFound(identifier) }
-                guard let data = contact.imageData else {
-                    throw ArgumentError.invalid("Contacts has no full-size photo for this contact")
-                }
-                guard data.count <= maxSaveDataBytes else {
-                    throw ArgumentError.invalid(
-                        "the contact's photo is \(data.count) bytes, over the \(maxSaveDataBytes) bytes that iMCP returns"
-                    )
-                }
-                guard let mimeType = ContactPhoto.mimeType(of: data) else {
-                    throw ArgumentError.invalid("the contact's photo isn't an image that iMCP can read")
-                }
-                return Value.data(mimeType: mimeType, data)
+                return contact.imageData
             }
         }
 
         Tool(
             name: "contacts_update",
             description:
-                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. phoneNumbers, emailAddresses, and postalAddresses each replace the contact's whole list: a value that you don't send again is deleted, so send the values to keep with the new ones. Contacts results don't show labels, such as mobile or work, so ask the person for the labels of the values to keep. To see the photo that photo or removePhoto would replace, use contacts_photo_fetch first. Reading or changing contact notes is not supported.",
+                "Update an existing contact and return its Person or Organization card. Supply only the properties to change. phoneNumbers, emailAddresses, and postalAddresses each replace the contact's whole list: a value that you don't send again is deleted, so send the values to keep with the new ones. Contacts results don't show labels, such as mobile or work, so ask the person for the labels of the values to keep. Before replacing or removing a photo, save a copy with contacts_photo_fetch using output set to reference and fullSize set to true. Copy the file from its URL before the connection closes. Reading or changing contact notes is not supported.",
             inputSchema: .object(
                 properties: ([
                     "identifier": .string(

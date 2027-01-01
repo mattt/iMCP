@@ -71,10 +71,17 @@ final class ContactsCommandTests: OrganizerCommandTestCase {
     }
 
     func testPhotos() throws {
-        try assertCommands(of: ContactsCommand.self, match: ContactsService.shared.tools)
+        try assertCommands(
+            of: ContactsCommand.self,
+            match: ContactsService.shared.tools,
+            unused: ["contacts_photo_fetch": ["maxDimension"]]
+        )
         XCTAssertEqual(
             try parsedCall("contacts", "photo", "c1", "-o", "a.jpg"),
-            ToolCall(tool: "contacts_photo_fetch", arguments: ["identifier": "c1"])
+            ToolCall(
+                tool: "contacts_photo_fetch",
+                arguments: ["identifier": "c1", "output": "reference", "fullSize": true]
+            )
         )
 
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
