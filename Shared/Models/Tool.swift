@@ -68,20 +68,103 @@ extension Tool {
     }
 }
 
+/// An error whose description, failure reason, and recovery suggestion a client may read.
+///
+/// Conform only an error type of iMCP's own, after checking that its text is meant for clients.
+/// For any other error, the client gets only the domain and code.
+protocol ClientReadableError: LocalizedError {}
+
+/// An error that a tool throws when a setting in iMCP refuses the call.
+protocol ToolRefusalError: ClientReadableError {
+    /// Why the call was refused, or `nil` if the error is about something else.
+    var refusal: ToolRefusal? { get }
+}
+
 extension CallTool.Result {
     /// Creates the result that reports a tool's error to the client,
     /// or throws a `CancellationError` again if the call was cancelled.
     ///
     /// The MCP SDK sends no response to a request whose handler throws `CancellationError`,
     /// as the MCP specification asks for a request that the client cancelled.
+    /// The end of the client's connection also cancels the call.
     /// A `CancellationError` from a call that isn't cancelled is reported like any other error,
     /// because a request without a response would wait for the client's timeout.
     init(toolError error: any Error) throws {
         if error is CancellationError, Task.isCancelled {
             throw error
         }
-        self.init(content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)], isError: true)
+        let message = Self.message(for: error)
+        let text = "Error: \(message)"
+        if let refusal = (error as? any ToolRefusalError)?.refusal {
+            self.init(refusal: refusal, text: text)
+        } else {
+            self.init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: true)
+        }
     }
+
+    /// Returns the text that tells the client what went wrong.
+    ///
+    /// A ``ClientReadableError``, or an `NSError` in one of iMCP's own domains,
+    /// is described by its message, then its reason and suggestion, when it has them.
+    /// Any other error is described by its domain and code only,
+    /// because its text can hold file paths or other private data.
+    /// The domain and code of an error, and those of the error that caused it, identify it in a bug report.
+    private static func message(for error: any Error) -> String {
+        if let error = error as? any ClientReadableError, let message = error.errorDescription, !message.isEmpty {
+            return message.adding(error.failureReason).adding(error.recoverySuggestion)
+        }
+        let systemError = error as NSError
+        let (domain, code) = (systemError.domain, systemError.code)
+        var message = "The operation failed"
+        if clientReadableDomains.contains(domain) {
+            message = systemError.localizedDescription
+                .adding(systemError.localizedFailureReason)
+                .adding(systemError.localizedRecoverySuggestion)
+        } else if domain == "MKErrorDomain", let text = mapKitMessages[code] {
+            message = text
+        }
+        // Foundation's description of an error without one ends with the second form.
+        if !message.contains("(\(domain) \(code))"), !message.contains("(\(domain) error \(code).)") {
+            message += " (\(domain) \(code))"
+        }
+        if let cause = systemError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            message += " (caused by \(cause.domain) \(cause.code))"
+        }
+        return message
+    }
+
+    /// What to say for each `MKError.Code`.
+    ///
+    /// iMCP writes these texts, because MapKit's own can name a place from the request.
+    /// The helper shares this file and doesn't use MapKit, so the codes are numbers.
+    private static let mapKitMessages: [Int: String] = [
+        1: "Apple Maps couldn't complete the request.",
+        2: "Apple Maps couldn't be reached or failed. Check the internet connection and try again.",
+        3: "Apple Maps got too many requests. Wait a minute and try again.",
+        4: "Apple Maps found no such place.",
+        5: "Apple Maps found no route between these places.",
+        6: "Apple Maps sent an answer that couldn't be read.",
+    ]
+
+    /// The domains of the `NSError`s that iMCP's services create, whose messages iMCP writes,
+    /// and of the MusicKit errors that are plain cases with one fixed text each.
+    /// `MusicDataRequest.Error` isn't one of those: its text comes from Apple Music's answer.
+    ///
+    /// The client gets only the domain and code of an error in a domain that isn't listed.
+    private static let clientReadableDomains: Set<String> = [
+        "CalendarError",
+        "CaptureServiceError",
+        "ContactsService",
+        "LocationServiceError",
+        "MapsServiceError",
+        "MusicKit.MusicSubscription.Error",
+        "MusicKit.MusicTokenRequestError",
+        "MusicServiceError",
+        "RemindersError",
+        "ShortcutsError",
+        "SoundError",
+        "WeatherServiceError",
+    ]
 
     /// Runs a tool call from a client connection and returns the result that iMCP's server sends:
     /// audio or image content for audio or image data, JSON text for any other value,
@@ -104,6 +187,8 @@ extension CallTool.Result {
         operation: () async throws -> Value?
     ) async throws -> CallTool.Result? {
         do {
+            // The connection can close before the tool starts.
+            try Task.checkCancellation()
             guard let value = try await operation() else { return nil }
             log.notice(
                 "Tool \(name, privacy: .public) executed successfully for \(connectionID), client \(clientLabel, privacy: .public) \(clientName, privacy: .private(mask: .hash))"
@@ -164,14 +249,14 @@ public enum ToolCallContext {
     /// For a connection that iMCP admitted by a verified code signature,
     /// this is the signing identifier, such as `com.anthropic.claude-code`,
     /// which the approval dialog showed.
+    /// For a client with a credential that iMCP issued, this is the name in the credential's record.
     /// Otherwise the client reports this name itself, and any process can send any name.
     /// Show it, but do not use it to decide what the call can do.
     @TaskLocal public static var clientName: String?
 
     /// Whether iMCP verified ``clientName``:
     /// `true` when it's the signing identifier of a client that a verified code signature admitted,
-    /// and `false` when the client reported it, or when there's no name.
-    /// A window that shows the name can say whether the client chose it.
+    /// and `false` when it comes from a credential's record or from the client, or when there's no name.
     @TaskLocal public static var clientNameIsVerified = false
 
     /// Where a tool puts data that only the view of its result reads, such as calendar colors.
@@ -220,5 +305,14 @@ public struct JSONLDGraph<Element: Encodable>: Encodable {
         for (key, value) in properties {
             try container.encode(value, forKey: Key(key))
         }
+    }
+}
+
+extension String {
+    /// Returns this message with another sentence after it, unless there is none or the message already has it.
+    fileprivate func adding(_ sentence: String?) -> String {
+        guard let sentence, !sentence.isEmpty, !contains(sentence) else { return self }
+        let end = last.map { ".!?:".contains($0) } == true ? "" : "."
+        return "\(self)\(end) \(sentence)"
     }
 }

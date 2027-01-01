@@ -68,7 +68,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/messages.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Messages</strong></td>
-    <td>Access message history with specific participants within customizable date ranges.</td>
+    <td>List conversations, and access message history with specific participants within customizable date ranges.</td>
   </tr>
   <tr>
     <th width="48">
@@ -96,7 +96,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/photos.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Photos</strong></td>
-    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. With "Allow tools that make changes" on, save an image or a video to the library.</td>
+    <td>Give photos and their details to the connected client: list albums, find photos and videos by album, date, type, favorite status, or place, view a photo or a contact sheet of several photos as images, find the objects, text, cats, and dogs in photos, and open the system photo picker with a search so that you choose which photos to share. Hidden photos are left out. The analysis of what photos show runs on your Mac and is not saved; it does not name people, and the text it returns can include private information that a photo shows. With "Allow tools that make changes" on, save an image or a video to the library.</td>
   </tr>
   <tr>
     <th width="48">
@@ -146,6 +146,9 @@ Then follow the instructions for your AI app:
 - [Claude Desktop](#connect-to-claude-desktop)
 - [ChatGPT desktop app](#connect-to-the-chatgpt-desktop-app)
 - [Claude Code, llama.cpp, and other clients](#connect-to-other-clients)
+
+You can also use iMCP without an AI app,
+from the [command line](#command-line).
 
 ### Download and open the app
 
@@ -236,7 +239,9 @@ While it is on, a tool's own switch still turns that one tool off.
 Services that already had tools that make changes
 (Calendar, Contacts, Home, Mail, Music, Phone, Reminders and Shortcuts)
 start with **Allow tools that make changes** on,
-so an update changes nothing for them.
+so their tools stay available after an update.
+Home and Shortcuts also ask you in a window
+before each change to your home and each run of a shortcut.
 A service that gets such tools later
 can start with the switch off until you turn it on.
 
@@ -249,9 +254,10 @@ and sends only after you click its button.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
-When a trusted credential admitted it, even for a signed client,
-or when iMCP couldn't verify the client's signature,
-the window gives the name that the client reports.
+When a credential that iMCP created admitted it, even for a signed client,
+the window gives the name that iMCP keeps with the credential,
+which the "Client Connected" notification also shows.
+Otherwise, the window gives the name that the client reports.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
@@ -782,11 +788,91 @@ then open the web UI at <http://localhost:9931>.
 > from "llama.cpp" in that time,
 > no iMCP tools appear until you restart the server.
 
+### Command line
+
+> [!NOTE]
+> The `imcp` command is a beta.
+> Its commands, flags, and text output can change in any release.
+
+You can also use iMCP from Terminal and from scripts, without an AI app.
+Your copy of iMCP has the `imcp` command inside it, at
+`/Applications/iMCP.app/Contents/Helpers/imcp`.
+To run it by name, link to it from a folder on your `PATH`:
+
+```console
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/iMCP.app/Contents/Helpers/imcp /usr/local/bin/imcp
+```
+
+If you installed iMCP somewhere else, change the first path.
+Keep the name `imcp` for the link.
+
+Before you use the other commands, open iMCP and log in:
+
+```console
+imcp auth login
+```
+
+The command prints a login code, and iMCP asks whether to let the command connect.
+Click "Allow" only if iMCP shows the same code.
+If iMCP asks about a login that you didn't start,
+or your terminal doesn't show the code, click "Don't Allow".
+
+> [!IMPORTANT]
+> The code helps you match iMCP's window with the command that you just ran.
+> It isn't protection against harmful software on your Mac,
+> and it doesn't limit who can use the login:
+> after you log in, every program that you run can use `imcp`
+> to get to the services that are on,
+> not only the commands that you type.
+> To end this access, run `imcp auth logout`.
+
+Each service in iMCP has its own commands.
+A command works only when its [service is on](#turn-on-services),
+and a command that changes something also needs
+[permission to make changes](#allow-tools-that-make-changes).
+
+```console
+imcp status
+imcp calendar events list --start 2026-12-26 --end 2026-12-31
+imcp mail search --sender ann@example.com --unread
+imcp reminders create --title "Buy milk" --list Groceries
+imcp calendar list --json | jq -r '.[].title'
+```
+
+Run `imcp --help` for the list of services,
+and add `--help` to any command to see its flags and examples.
+
+Use `--json` in scripts.
+It prints the result of the iMCP tool behind the command,
+with the tool's own field names and values.
+Messages go to standard error, so they don't mix with the JSON.
+The text output is for people to read, so don't parse it.
+Most commands that write an image or a recording to a file
+don't have `--json`.
+
+The exit code says what happened:
+
+| Code | Meaning                                                                             |
+| ---- | ----------------------------------------------------------------------------------- |
+| 0    | The command succeeded.                                                              |
+| 1    | The command or its tool failed, or you clicked Cancel in an iMCP window.            |
+| 2    | You said no to the command's question or to a login, or closed the photo picker.    |
+| 3    | iMCP isn't open, its server is off, or it failed the signature check.               |
+| 4    | iMCP hasn't approved the command. Run `imcp auth login`.                            |
+| 5    | The service, the tool, or its permission to make changes is off.                    |
+| 64   | The command has a wrong or missing argument.                                        |
+| 130  | You interrupted the command with Control-C. Your shell reports this code.           |
+
+MCP clients start iMCP with `imcp-server`, not with `imcp`.
+Keep that path in the clients that you already set up.
+
 ## Technical Details
 
 ### App & CLI
 
-iMCP is a macOS app that bundles a command-line executable, `imcp-server`.
+iMCP is a macOS app that bundles a command-line executable, `imcp`.
+MCP clients start it through a link named `imcp-server`.
 
 - [`iMCP.app`](/App/) provides UI for configuring services and — most importantly —
   a means of interacting with macOS system permissions,
@@ -806,7 +892,9 @@ and checks the other's code signature.
 The CLI accepts only an app signed by team `TTY35UM57S`
 with the identifier `co.dododo.iMCP`,
 and the app accepts only a CLI signed by the same team
-with the identifier `imcp-server`.
+with the identifier `imcp-server`,
+or `imcp`, which a later release can use.
+See [`Signing.xcconfig`](/CLI/Signing.xcconfig).
 Requests from MCP clients are read by the CLI from `stdin`
 and relayed to the app;
 responses from the app are received by the CLI and written to `stdout`.
@@ -871,7 +959,8 @@ Debug builds made with `CODE_SIGNING_ALLOWED=NO` are signed ad hoc,
 so they have no team to check and no App Sandbox entitlement.
 In Debug builds only,
 each side also accepts a peer that has the expected identifier
-(`imcp-server`, `iMCP` or `co.dododo.iMCP` for the app,
+(`imcp-server` or `imcp` for the CLI,
+`iMCP` or `co.dododo.iMCP` for the app,
 or `SignatureService` or `co.dododo.iMCP.SignatureService` for the service),
 and an unsandboxed app listens at
 `~/Library/Caches/co.dododo.iMCP/imcp.sock`,
@@ -998,6 +1087,7 @@ Reading, listing, and searching are always allowed:
   and stops at a limit or after a time budget of 10 seconds by default,
   and says when it did.
   It reads only text files up to 2 MiB, and never follows a link out of a folder.
+- `files_tags` returns the Finder tags of a file or folder, or of several at once.
 
 Changing files needs the service's **Allow tools that make changes** setting
 in the Files settings, where it is off by default.
@@ -1014,12 +1104,15 @@ is refused and not written through.
   that `files_stat` or `files_read` returned and the file still matches,
   or pass `overwrite`.
   A replaced file doesn't go to the Trash, so the default is to refuse.
-- `files_append` adds text to the end of a file.
+- `files_append` adds text to the end of a file, in the file's own encoding.
+  It refuses a file whose encoding isn't clear.
 - `files_mkdir` creates a folder, and the folders above it.
 - `files_move` moves or renames a file or folder
   between shared folders, and never replaces one that is there.
 - `files_trash` moves a file or folder to the Trash.
   iMCP never deletes anything for good.
+- `files_set_tags` adds, replaces, or removes the Finder tags of a file or folder,
+  or of several at once.
 
 The Photos tool `photos_save` saves an image or a video
 that a client sends as base64 `data`,

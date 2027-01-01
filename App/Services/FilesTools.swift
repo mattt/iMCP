@@ -464,7 +464,7 @@ enum FilesTools {
             Tool(
                 name: "files_append",
                 description:
-                    "Add text to the end of a file, up to \(FilesLimits.maximumWriteBytes) bytes per call. It never changes what is already in the file. Allowed only while \(settingName) is on.",
+                    "Add text to the end of a file, up to \(FilesLimits.maximumWriteBytes) bytes per call. The text is added in the file's own encoding (UTF-8, UTF-16, or Windows text), and refused if the encoding isn't clear or doesn't have a character. It never changes what is already in the file. Allowed only while \(settingName) is on.",
                 inputSchema: .object(
                     properties: [
                         "path": .string(description: pathDescription),
@@ -618,6 +618,7 @@ enum FilesTools {
                 )
             ) { arguments in
                 try requireEnabled(isEnabled(), tool: "files_set_tags")
+                try arguments.rejectUnknownKeys(allowed: ["path", "paths", "tags", "mode"])
                 let (paths, isBatch) = try FilesTags.paths(in: arguments, maximum: maximumTagWrites)
                 let requests = try FilesTags.requests(in: arguments, maximum: maximumTags)
                 let modeName = try string("mode", in: arguments) ?? FilesTags.Mode.add.rawValue

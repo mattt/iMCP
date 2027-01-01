@@ -592,7 +592,12 @@ extension MusicService {
             request.offset = offset
         }
 
-        let response = try await request.response()
+        let response: MusicCatalogSearchResponse
+        do {
+            response = try await request.response()
+        } catch {
+            throw Self.catalogError(error)
+        }
         var results: [MusicCatalogResult] = []
 
         if request.includeTopResults {
@@ -1449,6 +1454,28 @@ extension MusicService {
         )
     }
 
+    /// The error to report for a catalog request that threw `error`.
+    ///
+    /// `MusicDataRequest.Error` has no text of its own for `localizedDescription`.
+    private static func catalogError(_ error: any Error) -> any Error {
+        guard let error = error as? MusicDataRequest.Error else { return error }
+        return catalogError(httpStatus: error.status, code: error.code)
+    }
+
+    /// The error for a catalog request that Apple Music answered with an error.
+    ///
+    /// The detail of the answer can repeat the search term, so the client gets only the numbers.
+    static func catalogError(httpStatus status: Int, code: Int) -> NSError {
+        let answer = "(HTTP \(status), code \(code))"
+        let message =
+            switch status {
+            case 429: "Apple Music got too many requests \(answer). Wait a minute and try again."
+            case 400 ..< 500: "Apple Music refused the request \(answer)."
+            default: "Apple Music failed \(answer). Try again later."
+            }
+        return NSError(domain: "MusicServiceError", code: 20, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     /// Throws when the Apple Music account can't add catalog items to its library.
     private func requireLibraryAddAccount() async throws {
         let subscription = try await MusicSubscription.current
@@ -1509,7 +1536,7 @@ extension MusicService {
             storefront = try await MusicDataRequest.currentCountryCode
         } catch {
             log.error("Couldn't read the Apple Music storefront: \(error.localizedDescription)")
-            return idsByType.mapValues { _ in .failure(error) }
+            return idsByType.mapValues { _ in .failure(catalogError(error)) }
         }
 
         var lookups: [LibraryAddType: CatalogLookup] = [:]
@@ -1526,7 +1553,7 @@ extension MusicService {
                 lookups[type] = .success(try catalogLookupEntries(from: response.data))
             } catch {
                 log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
-                lookups[type] = .failure(error)
+                lookups[type] = .failure(catalogError(error))
             }
         }
         return lookups

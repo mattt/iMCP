@@ -100,6 +100,17 @@ final class ToolArgumentsTests: XCTestCase {
         }
     }
 
+    func testEventsFiltersWithUnknownValuesAreRejected() throws {
+        assertInvalid("status must be one of: none, tentative, confirmed, canceled") {
+            try CalendarService.FetchFilters(["status": "cancelled"])
+        }
+        assertInvalid("availability must be one of: busy, free, tentative, unavailable") {
+            try CalendarService.FetchFilters(["availability": "away"])
+        }
+        XCTAssertEqual(try CalendarService.FetchFilters(["status": "Canceled"]).status, "canceled")
+        XCTAssertEqual(try CalendarService.FetchFilters(["availability": "FREE"]).availability, "free")
+    }
+
     // MARK: - events_create
 
     func testEventsCreateOffersRecurrence() throws {
@@ -109,6 +120,61 @@ final class ToolArgumentsTests: XCTestCase {
         let properties = try XCTUnwrap(json["properties"] as? [String: Any])
         XCTAssertNotNil(properties["recurrence"])
         XCTAssertNil(properties["isRecurring"], "events_create never read isRecurring")
+    }
+
+    /// The names of the properties in a tool's input schema.
+    private func properties(ofTool name: String) throws -> Set<String> {
+        let tool = try XCTUnwrap(CalendarService().tools.first { $0.name == name })
+        let data = try JSONEncoder().encode(tool.inputSchema)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return Set(try XCTUnwrap(json["properties"] as? [String: Any]).keys)
+    }
+
+    func testEventToolsKnowThePropertiesInTheirSchemas() throws {
+        XCTAssertEqual(try properties(ofTool: "events_create"), CalendarService.createProperties)
+        XCTAssertEqual(try properties(ofTool: "events_update"), CalendarService.updateProperties)
+        XCTAssertEqual(try properties(ofTool: "events_delete"), CalendarService.deleteProperties)
+        XCTAssertFalse(CalendarService.createProperties.contains("hasAlarms"), "events_create never read hasAlarms")
+    }
+
+    func testUnknownPropertiesAreRejected() {
+        let arguments: [String: Value] = ["identifier": "id", "recurrence": "weekly mon"]
+        XCTAssertNoThrow(try arguments.rejectUnknownKeys(allowed: ["identifier", "recurrence"]))
+        assertInvalid(#"unknown property "recurrence""#) {
+            try arguments.rejectUnknownKeys(allowed: CalendarService.updateProperties)
+        }
+    }
+
+    func testEventsCreateRejectsWhatItWouldIgnore() throws {
+        XCTAssertNoThrow(
+            try CalendarService.checkCreateArguments([
+                "title": "Lunch", "isAllDay": true, "location": "Cafe", "notes": "Bring cash", "availability": "free",
+            ])
+        )
+        assertInvalid(#"unknown property "hasAlarms""#) {
+            try CalendarService.checkCreateArguments(["hasAlarms": true])
+        }
+        for (name, type) in ["isAllDay": "bool", "location": "string", "notes": "string", "availability": "string"] {
+            assertRejectsOtherTypes(name, type) { try CalendarService.checkCreateArguments($0) }
+        }
+    }
+
+    func testEventsCreateSaysThatTheEndIsBeforeTheStart() throws {
+        for arguments: [String: Value] in [
+            ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T09:00:00Z"],
+            ["start": "2026-12-28", "end": "2026-12-27", "isAllDay": true],
+        ] {
+            XCTAssertThrowsError(try CalendarService.createDates(from: arguments)) {
+                XCTAssertTrue($0.localizedDescription.contains("is before start date"), "\($0)")
+            }
+        }
+        let day = try CalendarService.createDates(from: [
+            "start": "2026-12-28T10:00:00", "end": "2026-12-28", "isAllDay": true,
+        ])
+        XCTAssertTrue(day.endIsDateOnly)
+        XCTAssertNoThrow(
+            try CalendarService.createDates(from: ["start": "2026-12-28T10:00:00Z", "end": "2026-12-28T10:00:00Z"])
+        )
     }
 
     func testEventRecurrenceFromAnObject() throws {
@@ -136,6 +202,18 @@ final class ToolArgumentsTests: XCTestCase {
         XCTAssertEqual(rule.interval, 2)
         XCTAssertEqual(rule.daysOfTheWeek, [EKRecurrenceDayOfWeek(.friday, weekNumber: -1)])
         XCTAssertNil(rule.recurrenceEnd)
+    }
+
+    /// EventKit raises an exception for an interval that doesn't fit in 32 bits, which ends the app.
+    func testRecurrenceIntervalHasAnUpperBound() throws {
+        for interval in [0, 1000, 2_147_483_648] {
+            XCTAssertThrowsError(
+                try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": .int(interval)]),
+                "\(interval)"
+            )
+        }
+        let rule = try CalendarService.recurrenceRule(from: ["frequency": "daily", "interval": 999])
+        XCTAssertEqual(rule?.interval, 999)
     }
 
     func testEventWithoutRecurrenceDoesNotRepeat() throws {
@@ -442,9 +520,36 @@ final class ToolArgumentsTests: XCTestCase {
             XCTAssertEqual(radius["exclusiveMinimum"] as? Double, 0, name)
             XCTAssertEqual(radius["maximum"] as? Double, 20_000_000, name)
         }
+        for name in ["maps_search", "maps_explore"] {
+            XCTAssertEqual(try properties(of: XCTUnwrap(tools[name]))["limit"]?["minimum"] as? Int, 1, name)
+        }
         let image = try properties(of: XCTUnwrap(tools["maps_generate"]))
         XCTAssertEqual(image["width"]?["minimum"] as? Int, 1)
         XCTAssertEqual(image["height"]?["minimum"] as? Int, 1)
+    }
+
+    /// `prefix(_:)` stops the app on a negative number.
+    func testMapsLimitIsAtLeastOne() {
+        XCTAssertEqual(["limit": 3].resultLimit(default: 5), 3)
+        XCTAssertEqual([:].resultLimit(default: 5), 5)
+        for limit in [0, -1, Int.min] {
+            XCTAssertEqual(["limit": .int(limit)].resultLimit(default: 5), 1, "\(limit)")
+        }
+    }
+
+    // MARK: - capture_take_screenshot
+
+    /// Core Graphics numbers displays and windows with 32 bits.
+    func testDisplayAndWindowIDs() throws {
+        XCTAssertNil(try [:].unsignedInteger32("windowId"))
+        XCTAssertEqual(try ["windowId": 42].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 42.0].unsignedInteger32("windowId"), 42)
+        XCTAssertEqual(try ["windowId": 4_294_967_295].unsignedInteger32("windowId"), .max)
+        for id in [-1, 4_294_967_296, .min, .max] {
+            assertInvalid("windowId must be from 0 to 4294967295", "\(id)") {
+                try ["windowId": .int(id)].unsignedInteger32("windowId")
+            }
+        }
     }
 
     /// The schemas of a tool's arguments, or of the properties of one of its object arguments.
