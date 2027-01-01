@@ -13,8 +13,6 @@ import Vision
 private let log = Logger.service("photos")
 private let defaultLimit = 30
 private let defaultAlbumLimit = 100
-private let defaultMaxDimension = 1024
-private let maxMaxDimension = 4096
 private let maxContactSheetCount = 30
 /// The most photos that one `photos_analyze` call analyzes, the same as a contact sheet shows.
 private let maxAnalyzeCount = 30
@@ -47,7 +45,6 @@ private let requestTimeout: Duration = .seconds(60)
 /// Many clients end a tool call after 60 seconds,
 /// so the call ends first, with an error that says the user did not choose in time.
 private let pickTimeout: Duration = .seconds(55)
-private let jpegQuality = 0.8
 /// The largest contact sheet to return, in bytes.
 /// Base64 makes the result about a third larger,
 /// and one client limits a tool result to about 1 MB.
@@ -263,30 +260,13 @@ final class PhotosService: Service {
                     "id": .string(
                         description: "The @id of a photo, as returned by photos_fetch"
                     ),
-                    "maxDimension": .integer(
-                        description: "Length of the longest edge in pixels",
-                        default: .int(defaultMaxDimension),
-                        minimum: 1,
-                        maximum: maxMaxDimension
-                    ),
+                    "maxDimension": ImageExport.dimensionProperty,
                     "original": .boolean(
                         description: "Use the original photo instead of the edited version",
                         default: false
                     ),
-                    "output": .string(
-                        description:
-                            "image returns the image; reference writes the image to a file and returns its file URL",
-                        default: .string(ImageOutput.image.rawValue),
-                        enum: ImageOutput.allCases.map { .string($0.rawValue) }
-                    ),
-                    "fullSize": .boolean(
-                        description: """
-                            Only with output set to reference: write the image file as Photos stores it, at full size, \
-                            instead of a JPEG that fits maxDimension. \
-                            This file keeps its metadata, including the GPS coordinates of where the photo was taken.
-                            """,
-                        default: false
-                    ),
+                    "output": ImageExport.outputProperty,
+                    "fullSize": ImageExport.fullSizeProperty(store: "Photos"),
                 ],
                 required: ["id"],
                 additionalProperties: false
@@ -321,12 +301,7 @@ final class PhotosService: Service {
                         minItems: 1,
                         maxItems: maxContactSheetCount
                     ),
-                    "output": .string(
-                        description:
-                            "image returns the image; reference writes the image to a file and returns its file URL",
-                        default: .string(ImageOutput.image.rawValue),
-                        enum: ImageOutput.allCases.map { .string($0.rawValue) }
-                    ),
+                    "output": ImageExport.outputProperty,
                 ],
                 required: ["ids"],
                 additionalProperties: false
@@ -1400,15 +1375,11 @@ final class PhotosService: Service {
 
     // MARK: - Images
 
-    enum ImageOutput: String, CaseIterable {
-        case image, reference
-    }
-
     struct ImageRequest: Equatable {
         var id: String
-        var maxDimension = defaultMaxDimension
+        var maxDimension = ImageExport.defaultMaxDimension
         var original = false
-        var output = ImageOutput.image
+        var output = ImageExport.Output.image
         var fullSize = false
     }
 
@@ -1417,30 +1388,22 @@ final class PhotosService: Service {
             throw PhotosError.invalidArgument("id must be the @id of a photo from photos_fetch")
         }
         var request = ImageRequest(id: id)
-        if let maxDimension = try argument("maxDimension", in: arguments, as: exactInt) {
-            guard (1 ... maxMaxDimension).contains(maxDimension) else {
-                throw PhotosError.invalidArgument("maxDimension must be from 1 to \(maxMaxDimension)")
-            }
-            request.maxDimension = maxDimension
-        }
+        request.maxDimension = try ImageExport.maxDimension(from: arguments)
         request.original = try argument("original", in: arguments, as: \.boolValue) ?? false
-        request.output = try output(from: arguments)
-        request.fullSize = try argument("fullSize", in: arguments, as: \.boolValue) ?? false
-        if request.fullSize, request.output != .reference {
-            throw PhotosError.invalidArgument("fullSize needs output set to reference")
-        }
+        request.output = try ImageExport.output(from: arguments)
+        request.fullSize = try ImageExport.fullSize(from: arguments, output: request.output)
         return request
     }
 
     struct ContactSheetRequest: Equatable {
         var ids: [String]
-        var output = ImageOutput.image
+        var output = ImageExport.Output.image
     }
 
     static func contactSheetRequest(from arguments: [String: Value]) throws -> ContactSheetRequest {
         ContactSheetRequest(
             ids: try photoIDs(from: arguments, maxCount: maxContactSheetCount),
-            output: try output(from: arguments)
+            output: try ImageExport.output(from: arguments)
         )
     }
 
@@ -1458,16 +1421,6 @@ final class PhotosService: Service {
             }
             return id
         }
-    }
-
-    private static func output(from arguments: [String: Value]) throws -> ImageOutput {
-        guard let output = try argument("output", in: arguments, as: \.stringValue) else {
-            return .image
-        }
-        guard let parsed = ImageOutput(rawValue: output) else {
-            throw PhotosError.invalidArgument("output must be image or reference")
-        }
-        return parsed
     }
 
     /// The photo or video with an identifier.
@@ -1501,7 +1454,7 @@ final class PhotosService: Service {
             return try await fullSizeFile(of: asset, original: request.original)
         }
 
-        let size = Self.targetSize(
+        let size = ImageExport.targetSize(
             width: asset.pixelWidth,
             height: asset.pixelHeight,
             maxDimension: request.maxDimension
@@ -1512,33 +1465,7 @@ final class PhotosService: Service {
             contentMode: .aspectFit,
             original: request.original
         )
-        let data = try Self.jpegData(Self.sRGBImage(image), quality: jpegQuality)
-        switch request.output {
-        case .image:
-            return .data(mimeType: "image/jpeg", data)
-        case .reference:
-            let url = try Self.writeReferenceFile(data, pathExtension: "jpg")
-            return Self.referenceValue(
-                id: request.id,
-                url: url,
-                encodingFormat: "image/jpeg",
-                size: data.count,
-                width: image.width,
-                height: image.height
-            )
-        }
-    }
-
-    /// The size that fits an image's longest edge to a length, without enlarging it.
-    static func targetSize(width: Int, height: Int, maxDimension: Int) -> CGSize {
-        guard width > 0, height > 0 else {
-            return CGSize(width: maxDimension, height: maxDimension)
-        }
-        let scale = min(1, Double(maxDimension) / Double(max(width, height)))
-        return CGSize(
-            width: max(1, (Double(width) * scale).rounded()),
-            height: max(1, (Double(height) * scale).rounded())
-        )
+        return try ImageExport.jpegResult(of: image, id: request.id, output: request.output)
     }
 
     /// Writes the full-size image file of a photo, with its metadata, and returns a reference to it.
@@ -1563,7 +1490,7 @@ final class PhotosService: Service {
         } else {
             let (data, uti) = try await Self.requestImageData(for: asset)
             type = uti.flatMap(UTType.init)
-            url = try Self.writeReferenceFile(data, pathExtension: type?.preferredFilenameExtension ?? "dat")
+            url = try ImageExport.writeReferenceFile(data, pathExtension: type?.preferredFilenameExtension ?? "dat")
         }
 
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
@@ -1575,7 +1502,7 @@ final class PhotosService: Service {
             width = properties[kCGImagePropertyPixelWidth] as? Int
             height = properties[kCGImagePropertyPixelHeight] as? Int
         }
-        return Self.referenceValue(
+        return ImageExport.referenceValue(
             id: asset.localIdentifier,
             url: url,
             encodingFormat: type?.preferredMIMEType ?? type?.identifier,
@@ -1632,8 +1559,8 @@ final class PhotosService: Service {
             return .data(mimeType: "image/jpeg", data)
         case .reference:
             try Task.checkCancellation()
-            let url = try Self.writeReferenceFile(data, pathExtension: "jpg")
-            return Self.referenceValue(
+            let url = try ImageExport.writeReferenceFile(data, pathExtension: "jpg")
+            return ImageExport.referenceValue(
                 id: nil,
                 url: url,
                 encodingFormat: "image/jpeg",
@@ -1881,7 +1808,7 @@ final class PhotosService: Service {
             do {
                 image = try await Self.requestImage(
                     for: asset,
-                    targetSize: Self.targetSize(
+                    targetSize: ImageExport.targetSize(
                         width: asset.pixelWidth,
                         height: asset.pixelHeight,
                         maxDimension: analyzeDimension
@@ -2325,7 +2252,7 @@ final class PhotosService: Service {
         pathExtension: String
     ) async throws -> URL {
         let connectionID = ToolCallContext.connectionID
-        let url = try referenceFiles.create(pathExtension: pathExtension, for: connectionID)
+        let url = try ImageExport.referenceFiles.create(pathExtension: pathExtension, for: connectionID)
         do {
             let handle = try FileHandle(forWritingTo: url)
             do {
@@ -2335,10 +2262,10 @@ final class PhotosService: Service {
                 try? handle.close()
                 throw error
             }
-            try referenceFiles.finish(url, for: connectionID)
+            try ImageExport.referenceFiles.finish(url, for: connectionID)
             return url
         } catch {
-            referenceFiles.discard(url)
+            ImageExport.referenceFiles.discard(url)
             throw error
         }
     }
@@ -2506,57 +2433,6 @@ final class PhotosService: Service {
         }
     }
 
-    // MARK: - Encoding
-
-    /// Draws an image into an sRGB bitmap on white, which drops its metadata and alpha channel.
-    static func sRGBImage(_ image: CGImage) throws -> CGImage {
-        guard
-            let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(
-                data: nil,
-                width: image.width,
-                height: image.height,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: space,
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            )
-        else {
-            throw PhotosError.encodingFailed
-        }
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(rect)
-        context.draw(image, in: rect)
-        guard let result = context.makeImage() else {
-            throw PhotosError.encodingFailed
-        }
-        return result
-    }
-
-    /// Encodes an image's pixels as a JPEG, with no location or other metadata from the source photo.
-    ///
-    /// ImageIO still writes a small Exif segment with the color space and dimensions.
-    static func jpegData(_ image: CGImage, quality: Double) throws -> Data {
-        let data = NSMutableData()
-        guard
-            let destination = CGImageDestinationCreateWithData(
-                data as CFMutableData,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-            )
-        else {
-            throw PhotosError.encodingFailed
-        }
-        let properties = [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
-        CGImageDestinationAddImage(destination, image, properties)
-        guard CGImageDestinationFinalize(destination) else {
-            throw PhotosError.encodingFailed
-        }
-        return data as Data
-    }
-
     // MARK: - Contact Sheets
 
     enum ContactSheet {
@@ -2590,7 +2466,7 @@ final class PhotosService: Service {
                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
                 )
             else {
-                throw PhotosError.encodingFailed
+                throw ImageExport.ExportError.encodingFailed
             }
             context.setFillColor(CGColor(gray: 0.12, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -2632,7 +2508,7 @@ final class PhotosService: Service {
             }
 
             guard let image = context.makeImage() else {
-                throw PhotosError.encodingFailed
+                throw ImageExport.ExportError.encodingFailed
             }
             return image
         }
@@ -2643,7 +2519,7 @@ final class PhotosService: Service {
                 kCTForegroundColorAttributeName: CGColor(gray: gray, alpha: 1),
             ]
             guard let text = CFAttributedStringCreate(nil, string as CFString, attributes as CFDictionary) else {
-                throw PhotosError.encodingFailed
+                throw ImageExport.ExportError.encodingFailed
             }
             return CTLineCreateWithAttributedString(text)
         }
@@ -2663,8 +2539,8 @@ final class PhotosService: Service {
         /// Encodes a sheet as a JPEG, lowering the quality until it fits the size limit.
         static func jpegData(_ image: CGImage) throws -> Data {
             var data = Data()
-            for quality in [jpegQuality, 0.65, 0.5, 0.35] {
-                data = try PhotosService.jpegData(image, quality: quality)
+            for quality in [ImageExport.jpegQuality, 0.65, 0.5, 0.35] {
+                data = try ImageExport.jpegData(image, quality: quality)
                 if data.count <= maxContactSheetBytes {
                     break
                 }
@@ -2991,7 +2867,7 @@ final class PhotosService: Service {
         let url = directory.appendingPathComponent(UUID().uuidString)
             .appendingPathExtension(format.pathExtensions[0])
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw PhotosError.fileNotWritten(url.path)
+            throw ImageExport.ExportError.fileNotWritten(url.path)
         }
         return url
     }
@@ -3120,162 +2996,6 @@ final class PhotosService: Service {
         return .object(object)
     }
 
-    // MARK: - Reference Files
-
-    /// The image files that tools return by reference, in the app's `Library/Caches/Photos` folder.
-    static let referenceFiles = ReferenceFiles(
-        root: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Photos", isDirectory: true)
-    )
-
-    /// The files that tools write for clients to read, in one folder for each connection.
-    ///
-    /// The server cancels a tool call when its connection closes, but does not wait for the call to end,
-    /// so a call can finish writing after the connection's folder is removed.
-    /// One lock covers the record of closed connections, the decision to write or keep a file,
-    /// and the removal of a folder, so that a close and a write cannot interleave:
-    /// a write for a closed connection is refused,
-    /// and a streamed file that is complete after the close is removed.
-    final class ReferenceFiles: @unchecked Sendable {
-        let root: URL
-        private let lock = NSLock()
-        private var closedConnections: Set<UUID> = []
-
-        init(root: URL) {
-            self.root = root
-        }
-
-        /// The folder for the files of a connection.
-        /// Calls outside a client connection use a folder that is removed at launch.
-        func directory(for connectionID: UUID?) -> URL {
-            root.appendingPathComponent(connectionID?.uuidString ?? "Unattributed", isDirectory: true)
-        }
-
-        /// Writes data to a new file for a connection.
-        func write(_ data: Data, pathExtension: String, for connectionID: UUID?) throws -> URL {
-            try withLock {
-                let url = try createFileLocked(pathExtension: pathExtension, for: connectionID)
-                do {
-                    try data.write(to: url)
-                } catch {
-                    removeItem(at: url)
-                    throw error
-                }
-                return url
-            }
-        }
-
-        /// Creates an empty file for a connection, for data that arrives in parts.
-        /// Call ``finish(_:for:)`` when the data is complete, or ``discard(_:)`` when it fails.
-        func create(pathExtension: String, for connectionID: UUID?) throws -> URL {
-            try withLock { try createFileLocked(pathExtension: pathExtension, for: connectionID) }
-        }
-
-        /// Keeps a file that ``create(pathExtension:for:)`` made,
-        /// or removes it and throws if its connection closed while it was written.
-        func finish(_ url: URL, for connectionID: UUID?) throws {
-            try withLock {
-                if let connectionID, closedConnections.contains(connectionID) {
-                    removeItem(at: url)
-                    throw PhotosError.connectionClosed
-                }
-            }
-        }
-
-        /// Removes a file whose write failed.
-        func discard(_ url: URL) {
-            withLock { removeItem(at: url) }
-        }
-
-        /// Records that a connection closed, and removes its files.
-        func close(_ connectionID: UUID) {
-            withLock {
-                closedConnections.insert(connectionID)
-                removeItem(at: directory(for: connectionID))
-            }
-        }
-
-        /// Removes every file, which no client can still be reading at launch.
-        func removeAll() {
-            withLock { removeItem(at: root) }
-        }
-
-        private func createFileLocked(pathExtension: String, for connectionID: UUID?) throws -> URL {
-            if let connectionID, closedConnections.contains(connectionID) {
-                throw PhotosError.connectionClosed
-            }
-            let directory = directory(for: connectionID)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(pathExtension)
-            guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-                throw PhotosError.fileNotWritten(url.path)
-            }
-            return url
-        }
-
-        private func withLock<T>(_ body: () throws -> T) rethrows -> T {
-            lock.lock()
-            defer { lock.unlock() }
-            return try body()
-        }
-
-        private func removeItem(at url: URL) {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch CocoaError.fileNoSuchFile {
-                return
-            } catch {
-                log.error("Failed to remove Photos files at \(url.path): \(error.localizedDescription)")
-            }
-        }
-    }
-
-    private static func writeReferenceFile(_ data: Data, pathExtension: String) throws -> URL {
-        try referenceFiles.write(data, pathExtension: pathExtension, for: ToolCallContext.connectionID)
-    }
-
-    private static func referenceValue(
-        id: String?,
-        url: URL,
-        encodingFormat: String?,
-        size: Int?,
-        width: Int?,
-        height: Int?
-    ) -> Value {
-        var object: [String: Value] = [
-            "@context": "https://schema.org",
-            "@type": "ImageObject",
-            "contentUrl": .string(url.absoluteString),
-        ]
-        if let id {
-            object["@id"] = .string(id)
-        }
-        if let encodingFormat {
-            object["encodingFormat"] = .string(encodingFormat)
-        }
-        if let size {
-            object["contentSize"] = .int(size)
-        }
-        if let width {
-            object["width"] = .int(width)
-        }
-        if let height {
-            object["height"] = .int(height)
-        }
-        return .object(object)
-    }
-
-    /// Removes the files that tools wrote for a connection that closed,
-    /// and refuses later writes for it.
-    static func removeReferenceFiles(for connectionID: UUID) {
-        referenceFiles.close(connectionID)
-    }
-
-    /// Removes every file that tools wrote, which no client can still be reading at launch.
-    static func removeAllReferenceFiles() {
-        referenceFiles.removeAll()
-    }
-
     // MARK: - Arguments
 
     /// Returns an optional argument, or throws if it is present with the wrong type.
@@ -3332,9 +3052,6 @@ final class PhotosService: Service {
         case analysisDownloadStopped(String, photoCount: Int)
         case visionNotReady(String)
         case analysisFailed(String, NSError)
-        case encodingFailed
-        case fileNotWritten(String)
-        case connectionClosed
         case pickerOpen
         case pickerTimedOut(Duration)
         case dataTooLarge(Int)
@@ -3423,12 +3140,6 @@ final class PhotosService: Service {
             case .analysisFailed(let id, let error):
                 // Vision's own message is only logged, because it isn't written for clients.
                 return "Vision could not analyze the photo with identifier \(id) (\(error.domain) \(error.code))"
-            case .encodingFailed:
-                return "The image could not be encoded"
-            case .connectionClosed:
-                return "The client connection closed before the file was written"
-            case .fileNotWritten(let path):
-                return "The file at \(path) could not be written"
             case .pickerOpen:
                 return
                     "The photo picker is already open for another photos_pick call; wait for that call to finish, then try again"

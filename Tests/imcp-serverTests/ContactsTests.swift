@@ -36,7 +36,7 @@ final class ContactsTests: XCTestCase {
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
             )
         )
-        return try PhotosService.jpegData(try XCTUnwrap(context.makeImage()), quality: 0.9)
+        return try ImageExport.jpegData(try XCTUnwrap(context.makeImage()), quality: 0.9)
     }
 
     func testAPhotoComesFromDataOrASharedFolder() throws {
