@@ -70,13 +70,22 @@ jobs:
                       build
 
             - name: Test
+              id: test
               run: |
                   xcodebuild -quiet \
                       -scheme imcp-serverTests \
                       -destination "platform=macOS" \
+                      -resultBundlePath "${RUNNER_TEMP}/Tests.xcresult" \
                       CODE_SIGNING_ALLOWED=NO \
                       CODE_SIGNING_REQUIRED=NO \
                       test
+
+            # `xcodebuild -quiet` doesn't name the tests that failed.
+            - name: List failed tests
+              if: failure() && steps.test.outcome == 'failure'
+              run: |
+                  xcrun xcresulttool get test-results summary --path "${RUNNER_TEMP}/Tests.xcresult" |
+                      jq -r '.testFailures[] | "\(.testIdentifierString): \(.failureText)"'
 
             # The cache action's exclude pattern has not kept the module cache out of
             # the archive, and runner images with the same Xcode build can differ in

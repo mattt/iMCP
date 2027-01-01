@@ -385,6 +385,105 @@ final class ServiceWritesTests: XCTestCase {
             areWritesEnabled: { writes.isOn }
         )
     }
+
+    func testAHomeChangeStopsWhenWritesAreTurnedOffWhileTheWindowIsOpen() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        do {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter { writes.isOn = false },
+                connect: {},
+                areWritesEnabled: { writes.isOn },
+                send: { sent.increment() }
+            )
+            XCTFail("An approved Home change went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "scenes_execute"))
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    /// The setting is read after the connection is back, immediately before the change is sent.
+    func testAHomeChangeStopsWhenWritesAreTurnedOffWhileReconnecting() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        do {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter {},
+                connect: { writes.isOn = false },
+                areWritesEnabled: { writes.isOn },
+                send: { sent.increment() }
+            )
+            XCTFail("An approved Home change went ahead after writes were turned off")
+        } catch {
+            XCTAssertEqual(error as? WritesDisabledError, WritesDisabledError(tool: "scenes_execute"))
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    /// A reconnect can finish after the caller cancels, and the change must not go out then.
+    func testAHomeChangeStopsWhenCancelledWhileReconnecting() async throws {
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        let change = Task {
+            try await HomeConfirmation.approve(
+                request,
+                tool: "scenes_execute",
+                confirmer: ApproveAfter {},
+                connect: { withUnsafeCurrentTask { $0?.cancel() } },
+                areWritesEnabled: { true },
+                send: { sent.increment() }
+            )
+        }
+        do {
+            try await change.value
+            XCTFail("An approved Home change went ahead after the call was cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(sent.value, 0)
+    }
+
+    func testAHomeChangeGoesAheadOnceWhenWritesStayOn() async throws {
+        let writes = WritesSwitch()
+        let sent = OSAllocatedCounter()
+        let request = try HomeConfirmation.request(
+            tool: "scenes_execute",
+            input: ["scene": "id"],
+            names: [:],
+            clientName: nil
+        )
+        try await HomeConfirmation.approve(
+            request,
+            tool: "scenes_execute",
+            confirmer: ApproveAfter {},
+            connect: {},
+            areWritesEnabled: { writes.isOn },
+            send: { sent.increment() }
+        )
+        XCTAssertEqual(sent.value, 1)
+    }
 }
 
 /// An "Allow tools that make changes" setting that a `Sendable` closure can turn off.

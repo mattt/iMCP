@@ -351,7 +351,7 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
 
     // MARK: - Errors
 
-    private enum DatabaseAccessError: LocalizedError {
+    private enum DatabaseAccessError: ClientReadableError {
         case noBookmarkFound
         case securityScopeAccessFailed
         case insufficientGrant
@@ -379,7 +379,7 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum ArgumentError: LocalizedError {
+    private enum ArgumentError: ClientReadableError {
         case invalid(String)
 
         var errorDescription: String? {
@@ -390,7 +390,7 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum CallError: LocalizedError {
+    private enum CallError: ClientReadableError {
         case missingPhoneNumber
         case invalidPhoneNumber(String)
         case openFailed
@@ -538,7 +538,7 @@ final class CallHistoryDatabase {
     }
 }
 
-private struct SQLiteError: LocalizedError {
+private struct SQLiteError: ClientReadableError {
     let message: String
 
     var errorDescription: String? {

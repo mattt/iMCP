@@ -114,7 +114,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "End date/time (defaults to one week from start; one day if start is date-only). If timezone is omitted, local time is assumed. A date-only value includes that whole day.",
+                            "End date/time (defaults to one week from start; one day if start is date-only). If timezone is omitted, local time is assumed. A date-only value includes that whole day. At most 200 years after start.",
                         format: .dateTime
                     ),
                     "calendars": .array(
@@ -130,7 +130,7 @@ final class CalendarService: Service {
                     ),
                     "status": .string(
                         description: "Filter by event status",
-                        enum: ["none", "tentative", "confirmed", "canceled"]
+                        enum: FetchFilters.statuses.map { .string($0) }
                     ),
                     "availability": .string(
                         description: "Filter by availability status",
@@ -210,18 +210,15 @@ final class CalendarService: Service {
                 }
             }
 
-            // Create base predicate for date range and calendars
-            let predicate = self.eventStore.predicateForEvents(
-                withStart: startDate,
-                end: endDate,
-                calendars: calendars
-            )
-
             // Fetch events. EventKit treats an empty calendar list like nil and searches
             // every calendar, so keep only events from the calendars resolved above.
             let allowed = Set(calendars.map(\.calendarIdentifier))
-            var events = self.eventStore.events(matching: predicate)
-                .filter { allowed.contains($0.calendar.calendarIdentifier) }
+            var events = try Self.searchInParts(from: startDate, to: endDate, startDate: { $0.startDate }) {
+                self.eventStore.events(
+                    matching: self.eventStore.predicateForEvents(withStart: $0, end: $1, calendars: calendars)
+                )
+            }
+            .filter { allowed.contains($0.calendar.calendarIdentifier) }
 
             // Apply additional filters
             if !filters.includeAllDay {
@@ -274,7 +271,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight.",
+                            "End date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then, unless the event also starts that day.",
                         format: .dateTime
                     ),
                     "calendar": .string(
@@ -383,7 +380,6 @@ final class CalendarService: Service {
                             ]
                         )
                     ),
-                    "hasAlarms": .boolean(),
                     "recurrence": .anyOf([
                         .string(
                             description:
@@ -405,6 +401,8 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            try Self.checkCreateArguments(arguments)
+
             // Isolate staged changes. A failed save must not leak into a later request.
             let store = EKEventStore()
             guard try await store.requestFullAccessToEvents() else {
@@ -429,58 +427,14 @@ final class CalendarService: Service {
             }
             event.title = title
 
-            // Parse dates
-            guard case .string(let startDateStr) = arguments["start"],
-                let parsedStart = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: startDateStr
-                ),
-                case .string(let endDateStr) = arguments["end"],
-                let parsedEnd = ISO8601DateFormatter.parsedLenientISO8601Date(
-                    fromISO8601String: endDateStr
-                )
-            else {
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            "Invalid start or end date format. Expected ISO 8601 format."
-                    ]
-                )
-            }
-
-            let calendar = Calendar.current
-            let startDate = calendar.normalizedStartDate(
-                from: parsedStart.date,
-                isDateOnly: parsedStart.isDateOnly
+            let dates = try Self.createDates(from: arguments)
+            Self.setDates(
+                of: event,
+                start: dates.start,
+                end: dates.end,
+                endIsDateOnly: dates.endIsDateOnly,
+                isAllDay: arguments["isAllDay"]?.boolValue
             )
-            let endDate = calendar.normalizedStartDate(
-                from: parsedEnd.date,
-                isDateOnly: parsedEnd.isDateOnly
-            )
-
-            // For all-day events, ensure we use local midnight
-            if case .bool(true) = arguments["isAllDay"] {
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: startDate
-                )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents([.year, .month, .day], from: endDate)
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
-                event.isAllDay = true
-            } else {
-                event.startDate = startDate
-                event.endDate = endDate
-            }
 
             let selection = self.calendarSelectionStore.selection
             let target =
@@ -488,7 +442,7 @@ final class CalendarService: Service {
                     identifier: arguments.string("calendarIdentifier"),
                     named: arguments.string("calendar"),
                     in: store.calendars(for: .event)
-                ) ?? store.defaultCalendarForNewEvents
+                ) ?? selection.defaultDestination(store.defaultCalendarForNewEvents)
             try selection.requireWrite(target, editable: target?.allowsContentModifications == true, creating: true)
             event.calendar = target
 
@@ -604,6 +558,8 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            try arguments.rejectUnknownKeys(allowed: Self.deleteProperties)
+
             // Isolate staged changes. A failed save must not leak into a later request.
             let store = EKEventStore()
             guard try await store.requestFullAccessToEvents() else {
@@ -744,7 +700,7 @@ final class CalendarService: Service {
                     ),
                     "end": .string(
                         description:
-                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight.",
+                            "New end date/time for the event. If timezone is omitted, local time is assumed. Date-only uses local midnight, or for an all-day event, includes that whole day, so pass the last day as a date without a time. An all-day event whose end has a time of midnight doesn't include the day that starts then, unless the event also starts that day.",
                         format: .dateTime
                     ),
                     "occurrence": .string(
@@ -886,6 +842,8 @@ final class CalendarService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            try arguments.rejectUnknownKeys(allowed: Self.updateProperties)
+
             // Isolate staged changes. A failed save must not leak into a later request.
             let store = EKEventStore()
             guard try await store.requestFullAccessToEvents() else {
@@ -1051,6 +1009,7 @@ final class CalendarService: Service {
             }
 
             var newEndDate: Date? = nil
+            var newEndIsDateOnly = false
             switch arguments["end"] {
             case nil: break
             case .string(let endDateString):
@@ -1068,6 +1027,7 @@ final class CalendarService: Service {
                         ]
                     )
                 }
+                newEndIsDateOnly = parsedEnd.isDateOnly
                 newEndDate = Calendar.current.normalizedStartDate(
                     from: parsedEnd.date,
                     isDateOnly: parsedEnd.isDateOnly
@@ -1085,18 +1045,13 @@ final class CalendarService: Service {
 
             // An inverted range only fails at save, after the shared EKEvent
             // has been mutated; check the effective bounds first.
-            let effectiveStart = newStartDate ?? event.startDate
-            let effectiveEnd = newEndDate ?? event.endDate
-            if let effectiveStart, let effectiveEnd, effectiveEnd < effectiveStart {
-                let formatter = ISO8601DateFormatter()
-                formatter.timeZone = .current
-                throw NSError(
-                    domain: "CalendarError",
-                    code: 2,
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            "End date \(formatter.string(from: effectiveEnd)) is before start date \(formatter.string(from: effectiveStart))."
-                    ]
+            if let effectiveStart = newStartDate ?? event.startDate,
+                let effectiveEnd = newEndDate ?? event.endDate
+            {
+                try Self.requireOrder(
+                    start: effectiveStart,
+                    end: effectiveEnd,
+                    isAllDay: arguments["isAllDay"]?.boolValue ?? event.isAllDay
                 )
             }
 
@@ -1236,48 +1191,17 @@ final class CalendarService: Service {
                 event.availability = EKEventAvailability(availability)
             }
 
-            if let newStartDate {
-                event.startDate = newStartDate
-            }
-            if let newEndDate {
-                event.endDate = newEndDate
-            }
-
-            // Whole-day boundaries follow the event's effective all-day
-            // state — a supplied isAllDay, else the unchanged one — so an
-            // already-all-day event that moves one bound without resending
-            // isAllDay still snaps instead of gaining a local-midnight end.
-            // Mirrors events_create.
-            let effectiveIsAllDay: Bool
+            var newIsAllDay: Bool?
             if case .bool(let isAllDay) = arguments["isAllDay"] {
-                effectiveIsAllDay = isAllDay
-            } else {
-                effectiveIsAllDay = event.isAllDay
+                newIsAllDay = isAllDay
             }
-            if effectiveIsAllDay {
-                let calendar = Calendar.current
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.startDate
-                )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.endDate
-                )
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
-            }
-            if case .bool(let isAllDay) = arguments["isAllDay"] {
-                event.isAllDay = isAllDay
-            }
+            Self.setDates(
+                of: event,
+                start: newStartDate,
+                end: newEndDate,
+                endIsDateOnly: newEndIsDateOnly,
+                isAllDay: newIsAllDay
+            )
 
             if let newAlarms {
                 event.alarms = newAlarms
@@ -1294,6 +1218,88 @@ final class CalendarService: Service {
             result.identifier = event.eventIdentifier
             return result
         }
+    }
+
+    /// Throws an error for an end before the start.
+    ///
+    /// Only the days count for an all-day event,
+    /// so a date-only end can be the day of a start that has a time.
+    static func requireOrder(start: Date, end: Date, isAllDay: Bool, calendar: Calendar = .current) throws {
+        let first = isAllDay ? calendar.startOfDay(for: start) : start
+        guard end < first else { return }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        throw NSError(
+            domain: "CalendarError",
+            code: 2,
+            userInfo: [
+                NSLocalizedDescriptionKey:
+                    "End date \(formatter.string(from: end)) is before start date \(formatter.string(from: start))."
+            ]
+        )
+    }
+
+    /// Changes when an event happens. A `nil` argument leaves that part of the event as it is.
+    ///
+    /// The last day of an all-day event is the day of a date-only end,
+    /// or the last day that the event reaches into:
+    /// an event that ends at midnight doesn't cover the day that starts then.
+    static func setDates(
+        of event: EKEvent,
+        start: Date?,
+        end: Date?,
+        endIsDateOnly: Bool = false,
+        isAllDay: Bool?,
+        calendar: Calendar = .current
+    ) {
+        // EventKit removes or moves alarms, in place, when isAllDay changes.
+        let wasAllDay = event.isAllDay
+        let alarms = event.alarms?.compactMap { $0.copy() as? EKAlarm }
+        defer {
+            if event.isAllDay != wasAllDay, let alarms {
+                event.alarms = alarms
+            }
+        }
+
+        guard isAllDay ?? event.isAllDay else {
+            // EventKit cuts the dates of an all-day event to whole days when they're set.
+            if isAllDay == false {
+                event.isAllDay = false
+            }
+            if let start {
+                event.startDate = start
+            }
+            if let end {
+                event.endDate = end
+            }
+            return
+        }
+
+        // An already-all-day event that moves one bound without resending
+        // isAllDay still snaps to whole days, as in events_create.
+        let first: Date = start ?? event.startDate
+        var last: Date = end ?? event.endDate
+        if !endIsDateOnly, last > first, last == calendar.startOfDay(for: last) {
+            last = calendar.date(byAdding: .day, value: -1, to: last)!
+        }
+
+        var startComponents = calendar.dateComponents([.year, .month, .day], from: first)
+        startComponents.hour = 0
+        startComponents.minute = 0
+        startComponents.second = 0
+
+        var endComponents = calendar.dateComponents([.year, .month, .day], from: last)
+        endComponents.hour = 23
+        endComponents.minute = 59
+        endComponents.second = 59
+
+        // Setting this after the dates would move them for an event in another time zone.
+        if isAllDay == true {
+            event.isAllDay = true
+        }
+        event.startDate = calendar.date(from: startComponents)!
+        event.endDate = calendar.date(from: endComponents)!
     }
 
     /// inputSchema is advertised, not enforced: a present value of any
@@ -1663,8 +1669,70 @@ final class CalendarService: Service {
 }
 
 extension CalendarService {
+    // The properties in the input schemas of the tools that change events.
+    static let createProperties: Set<String> = [
+        "title", "start", "end", "calendar", "calendarIdentifier", "location", "notes", "url", "isAllDay",
+        "availability", "alarms", "recurrence",
+    ]
+    static let updateProperties: Set<String> = [
+        "identifier", "title", "start", "end", "occurrence", "calendar", "calendarIdentifier", "location", "notes",
+        "url", "isAllDay", "availability", "alarms", "span",
+    ]
+    static let deleteProperties: Set<String> = ["identifier", "start", "span"]
+
+    /// Throws if `events_create` would ignore an argument, because it's unknown or has the wrong type.
+    /// The tool checks its other arguments where it reads them.
+    static func checkCreateArguments(_ arguments: [String: Value]) throws {
+        try arguments.rejectUnknownKeys(allowed: createProperties)
+        _ = try arguments.bool("isAllDay")
+        for name in ["location", "notes", "availability"] {
+            _ = try arguments.string(name)
+        }
+    }
+
+    /// The dates of a new event, before ``setDates(of:start:end:endIsDateOnly:isAllDay:calendar:)`` fits them to days.
+    ///
+    /// - Throws: An error that says what is wrong if a date is missing or unreadable, or the end is before the start.
+    static func createDates(
+        from arguments: [String: Value]
+    ) throws -> (start: Date, end: Date, endIsDateOnly: Bool) {
+        guard case .string(let startDateStr) = arguments["start"],
+            let parsedStart = ISO8601DateFormatter.parsedLenientISO8601Date(
+                fromISO8601String: startDateStr
+            ),
+            case .string(let endDateStr) = arguments["end"],
+            let parsedEnd = ISO8601DateFormatter.parsedLenientISO8601Date(
+                fromISO8601String: endDateStr
+            )
+        else {
+            throw NSError(
+                domain: "CalendarError",
+                code: 2,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Invalid start or end date format. Expected ISO 8601 format."
+                ]
+            )
+        }
+
+        let calendar = Calendar.current
+        let startDate = calendar.normalizedStartDate(
+            from: parsedStart.date,
+            isDateOnly: parsedStart.isDateOnly
+        )
+        let endDate = calendar.normalizedStartDate(
+            from: parsedEnd.date,
+            isDateOnly: parsedEnd.isDateOnly
+        )
+        try requireOrder(start: startDate, end: endDate, isAllDay: arguments["isAllDay"]?.boolValue ?? false)
+        return (startDate, endDate, parsedEnd.isDateOnly)
+    }
+
     /// The arguments of `events_fetch`.
     struct FetchFilters {
+        /// The values that `status` can have.
+        static let statuses = ["none", "tentative", "confirmed", "canceled"]
+
         let start: (date: Date, isDateOnly: Bool)?
         let end: (date: Date, isDateOnly: Bool)?
         /// The names of the calendars to fetch from, or an empty array for every shared calendar.
@@ -1682,10 +1750,55 @@ extension CalendarService {
             calendars = try arguments.strings("calendars") ?? []
             query = try arguments.string("query")
             includeAllDay = try arguments.bool("includeAllDay") ?? true
-            status = try arguments.string("status")
-            availability = try arguments.string("availability")
+            status = try arguments.string("status", oneOf: Self.statuses)
+            availability = try arguments.string(
+                "availability",
+                oneOf: EKEventAvailability.allCases.map(\.stringValue)
+            )
             hasAlarms = try arguments.bool("hasAlarms")
             isRecurring = try arguments.bool("isRecurring")
+        }
+    }
+
+    /// Searches a date range for events, three years at a time.
+    ///
+    /// `EKEventStore.predicateForEvents(withStart:end:calendars:)` shortens a range
+    /// of more than four years to its first four years, without an error.
+    ///
+    /// An event that crosses from one part into the next is found in both.
+    /// It's returned once, from the part that it starts in,
+    /// or from the first part if it starts before the range.
+    ///
+    /// - Throws: ``ArgumentError`` when the range is longer than 200 years,
+    ///   or `CancellationError` when the task is cancelled before the last search.
+    static func searchInParts<Element>(
+        from start: Date,
+        to end: Date,
+        calendar: Calendar = .current,
+        startDate: (Element) -> Date,
+        search: (_ start: Date, _ end: Date) -> [Element]
+    ) throws -> [Element] {
+        guard let limit = calendar.date(byAdding: .year, value: 200, to: start), end <= limit else {
+            throw ArgumentError.invalid("end must not be more than 200 years after start")
+        }
+
+        var found: [Element] = []
+        var partStart = start
+        while true {
+            // Each search is synchronous, so a cancelled task can stop only between them.
+            try Task.checkCancellation()
+            let next = calendar.date(byAdding: .year, value: 3, to: partStart) ?? end
+            let isFirst = partStart == start
+            let isLast = next >= end
+            let partEnd = isLast ? end : next
+            // Searching from a second earlier finds an event without a length right where two parts meet.
+            let searchStart = isFirst ? start : partStart.addingTimeInterval(-1)
+            found += search(searchStart, partEnd).filter {
+                let date = startDate($0)
+                return (isFirst || date >= partStart) && (isLast || date < partEnd)
+            }
+            if isLast { return found }
+            partStart = partEnd
         }
     }
 }

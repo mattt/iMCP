@@ -5,8 +5,8 @@ import OSLog
 private let log = Logger.service("music")
 private let defaultSearchLimit = 10
 private let artworkSize = 512
-private let defaultPlaylistTrackLimit = 100
-private let maximumPlaylistTrackLimit = 500
+let defaultPlaylistTrackLimit = 100
+let maximumPlaylistTrackLimit = 500
 
 /// Reads and controls the Music app, searches the Apple Music catalog,
 /// and (when the person allows it) adds catalog items to the Music library.
@@ -31,7 +31,8 @@ final class MusicService: Service {
     /// Only the catalog tools, `music_catalog_search` and `music_library_add`, use MusicKit.
     /// The playback tools send Apple events to Music,
     /// and macOS asks for Automation permission the first time they do.
-    /// A MusicKit denial therefore leaves the service on with only the playback tools working.
+    /// A MusicKit denial therefore leaves the service on with the playback tools working,
+    /// and the playlist tools with only what Music's scripting tells them.
     func activate() async throws {
         let status = await MusicAuthorization.request()
         if status != .authorized {
@@ -149,57 +150,7 @@ final class MusicService: Service {
             return try await self.searchCatalog(with: arguments)
         }
 
-        Tool(
-            name: "music_playlists_list",
-            description:
-                "List the playlists in the user's Music library, with each playlist's ID, kind, and number of tracks. Pass an ID to music_playlist_tracks to read a playlist's tracks.",
-            inputSchema: .object(
-                properties: [:],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "List Playlists",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
-        ) { _ in
-            return try await self.fetchPlaylists()
-        }
-
-        Tool(
-            name: "music_playlist_tracks",
-            description:
-                "Get the tracks of a playlist in the user's Music library, in playlist order, one page at a time. The result includes the playlist's total track count and nextOffset; pass nextOffset as offset to get the next page, until it is null.",
-            inputSchema: .object(
-                properties: [
-                    "id": .string(
-                        description: "The playlist's ID, from music_playlists_list"
-                    ),
-                    "limit": .integer(
-                        description: "Maximum number of tracks to return",
-                        default: .int(defaultPlaylistTrackLimit),
-                        minimum: 1,
-                        maximum: 500
-                    ),
-                    "offset": .integer(
-                        description: "Number of tracks to skip from the start of the playlist",
-                        default: .int(0),
-                        minimum: 0
-                    ),
-                ],
-                required: ["id"],
-                additionalProperties: false
-            ),
-            annotations: .init(
-                title: "Get Playlist Tracks",
-                readOnlyHint: true,
-                openWorldHint: false
-            )
-        ) { arguments in
-            let id = try Self.playlistID(from: arguments["id"])
-            let (offset, limit) = try Self.playlistTrackPage(from: arguments)
-            return try await self.fetchPlaylistTracks(id: id, offset: offset, limit: limit)
-        }
+        musicLibraryReadTools
 
         Tool(
             name: "music_library_add",
@@ -641,7 +592,12 @@ extension MusicService {
             request.offset = offset
         }
 
-        let response = try await request.response()
+        let response: MusicCatalogSearchResponse
+        do {
+            response = try await request.response()
+        } catch {
+            throw Self.catalogError(error)
+        }
         var results: [MusicCatalogResult] = []
 
         if request.includeTopResults {
@@ -856,7 +812,7 @@ extension MusicService {
 
 // MARK: - Library playlists
 
-private struct MusicPlaylist: Encodable {
+struct MusicPlaylist: Encodable {
     let id: String
     let name: String
     /// `user`, `smart`, `folder`, or `system` for playlists Music manages itself,
@@ -873,6 +829,14 @@ struct MusicPlaylistTrack: Encodable {
     let artist: String
     let album: String
     let duration: Double?
+    /// The exact Apple Music catalog (store) ID.
+    var catalogID: String? = nil
+    /// When the track was added to the library, in ISO 8601.
+    var dateAdded: String? = nil
+    /// `explicit`, `clean`, or absent.
+    var contentRating: String? = nil
+    /// False for a song that is in playlists only.
+    var inLibrary: Bool? = nil
 }
 
 struct MusicPlaylistTracks: Encodable {
@@ -882,7 +846,7 @@ struct MusicPlaylistTracks: Encodable {
     let offset: Int
     /// The offset of the next page, or `nil` when this page reaches the end.
     let nextOffset: Int?
-    let tracks: [MusicPlaylistTrack]
+    var tracks: [MusicPlaylistTrack]
 
     private enum CodingKeys: String, CodingKey {
         case id, name, total, offset, nextOffset, tracks
@@ -1032,7 +996,8 @@ extension MusicService {
         """
     }
 
-    private func fetchPlaylists() async throws -> [MusicPlaylist] {
+    /// Reads the playlists through Music, for when iMCP can't read the library itself.
+    func fetchPlaylistsByScript() async throws -> [MusicPlaylist] {
         let descriptor = try await executeAppleScript(Self.playlistsScript)
         return listItems(from: descriptor).compactMap { item in
             let fields = listItems(from: item)
@@ -1050,7 +1015,7 @@ extension MusicService {
         }
     }
 
-    private func fetchPlaylistTracks(id: String, offset: Int, limit: Int) async throws
+    func fetchPlaylistTracks(id: String, offset: Int, limit: Int) async throws
         -> MusicPlaylistTracks
     {
         let script = Self.playlistTracksScript(id: id, offset: offset, limit: limit)
@@ -1489,6 +1454,28 @@ extension MusicService {
         )
     }
 
+    /// The error to report for a catalog request that threw `error`.
+    ///
+    /// `MusicDataRequest.Error` has no text of its own for `localizedDescription`.
+    private static func catalogError(_ error: any Error) -> any Error {
+        guard let error = error as? MusicDataRequest.Error else { return error }
+        return catalogError(httpStatus: error.status, code: error.code)
+    }
+
+    /// The error for a catalog request that Apple Music answered with an error.
+    ///
+    /// The detail of the answer can repeat the search term, so the client gets only the numbers.
+    static func catalogError(httpStatus status: Int, code: Int) -> NSError {
+        let answer = "(HTTP \(status), code \(code))"
+        let message =
+            switch status {
+            case 429: "Apple Music got too many requests \(answer). Wait a minute and try again."
+            case 400 ..< 500: "Apple Music refused the request \(answer)."
+            default: "Apple Music failed \(answer). Try again later."
+            }
+        return NSError(domain: "MusicServiceError", code: 20, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     /// Throws when the Apple Music account can't add catalog items to its library.
     private func requireLibraryAddAccount() async throws {
         let subscription = try await MusicSubscription.current
@@ -1549,7 +1536,7 @@ extension MusicService {
             storefront = try await MusicDataRequest.currentCountryCode
         } catch {
             log.error("Couldn't read the Apple Music storefront: \(error.localizedDescription)")
-            return idsByType.mapValues { _ in .failure(error) }
+            return idsByType.mapValues { _ in .failure(catalogError(error)) }
         }
 
         var lookups: [LibraryAddType: CatalogLookup] = [:]
@@ -1566,7 +1553,7 @@ extension MusicService {
                 lookups[type] = .success(try catalogLookupEntries(from: response.data))
             } catch {
                 log.error("Couldn't look up catalog \(type.resourceType): \(error.localizedDescription)")
-                lookups[type] = .failure(error)
+                lookups[type] = .failure(catalogError(error))
             }
         }
         return lookups

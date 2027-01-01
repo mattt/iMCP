@@ -48,6 +48,19 @@ final class ConnectionApprovalsTests: XCTestCase {
         )
     }
 
+    /// A connection counts until iMCP approves it, also one with a trusted credential,
+    /// so a script that runs many commands at once needs room.
+    func testAcceptsManyConnectionsAtOnceButAsksAboutFew() {
+        XCTAssertEqual(ConnectionAdmission.decide(isEnabled: true, unapprovedCount: 49), .accept)
+
+        var queue = Queue()
+        for waiter in 0 ..< 8 {
+            _ = enqueue(&queue, key: "\(waiter)", waiter: waiter)
+        }
+        XCTAssertEqual(queue.shownCount, 3)
+        XCTAssertEqual(enqueue(&queue, key: "8", waiter: 8), .rejected(.tooManyWaiting))
+    }
+
     // MARK: - Dialogs
 
     func testQueuesRequestsBeyondOpenDialogLimit() {
