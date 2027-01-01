@@ -94,6 +94,11 @@ extension [String: Value] {
         return radius
     }
 
+    /// The number of places that a search returns, which is at least one.
+    func resultLimit(default defaultLimit: Int) -> Int {
+        Swift.max(self["limit"]?.intValue ?? defaultLimit, 1)
+    }
+
     /// The region that a search prefers.
     ///
     /// Meridians meet at the poles, so the longitude span that MapKit derives from a distance

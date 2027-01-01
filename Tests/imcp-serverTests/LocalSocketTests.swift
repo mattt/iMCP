@@ -63,7 +63,8 @@ final class LocalSocketTests: XCTestCase {
     func testReleaseRequirementsPinTeamAndIdentifier() {
         XCTAssertEqual(
             CodeRequirement.releaseClient,
-            #"anchor apple generic and identifier "imcp-server" and certificate leaf[subject.OU] = "TTY35UM57S""#
+            #"anchor apple generic and (identifier "imcp-server" or identifier "imcp")"#
+                + #" and certificate leaf[subject.OU] = "TTY35UM57S""#
         )
         XCTAssertEqual(
             CodeRequirement.releaseServer,
@@ -71,10 +72,19 @@ final class LocalSocketTests: XCTestCase {
         )
     }
 
+    /// iMCP 1.10.0 and earlier accept only `imcp-server`. The file says when this can change.
+    func testTheToolIsSignedWithAnIdentifierThatEarlierAppsAccept() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../CLI/Signing.xcconfig")
+        let settings = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        XCTAssertTrue(settings.contains("IMCP_SIGNING_IDENTIFIER = imcp-server"))
+        XCTAssertTrue(CodeRequirement.clientSigningIdentifiers.contains("imcp-server"))
+    }
+
     func testDebugRequirementsExtendReleaseRequirements() {
         XCTAssertEqual(
             CodeRequirement.debugClient,
-            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp-server""#
+            #"(\#(CodeRequirement.releaseClient)) or identifier "imcp-server" or identifier "imcp""#
         )
         XCTAssertEqual(
             CodeRequirement.debugServer,
@@ -376,6 +386,22 @@ final class LocalSocketTests: XCTestCase {
         }
     }
 
+    func testReadLineReturnsALineFromAPeerThatClosed() throws {
+        var descriptors: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors), 0)
+        defer { close(descriptors[0]) }
+        XCTAssertEqual(write(descriptors[1], "reply\npart", 10), 10)
+        close(descriptors[1])
+
+        XCTAssertEqual(
+            try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2)),
+            Data("reply".utf8)
+        )
+        XCTAssertThrowsError(try LocalSocket.readLine(from: descriptors[0], maximumLength: 64, timeout: .seconds(2))) {
+            XCTAssertEqual(($0 as? LocalSocket.Error)?.code, ECONNRESET)
+        }
+    }
+
     func testReadLineDeadlineCoversWholeLine() throws {
         let (reader, writer) = try socketPair()
         defer {
@@ -412,8 +438,20 @@ final class LocalSocketTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(400))
     }
 
+    /// Every command that a script starts at once connects, also before the app accepts the first one.
+    func testManyConnectionsCanWaitToBeAccepted() throws {
+        let path = directory + "/many.sock"
+        let listener = try LocalSocket.listen(at: path) { _ in false }
+        defer { close(listener) }
+
+        for _ in 0 ..< 64 {
+            let client = try LocalSocket.connect(to: path)
+            addTeardownBlock { close(client) }
+        }
+    }
+
     func testHelloRejectsUnknownVersion() throws {
-        for version in [0, 2] {
+        for version in [0, 3] {
             let line = Data(#"{"version":\#(version)}"#.utf8)
             XCTAssertThrowsError(try LocalSocketHello.decode(line)) { error in
                 XCTAssertEqual(error as? LocalSocketHello.Error, .unsupportedVersion(version))
@@ -421,6 +459,7 @@ final class LocalSocketTests: XCTestCase {
         }
         XCTAssertThrowsError(try LocalSocketHello.decode(Data(#"{"credential":"x"}"#.utf8)))
         XCTAssertEqual(try LocalSocketHello.decode(Data(#"{"version":1}"#.utf8)), LocalSocketHello())
+        XCTAssertEqual(try LocalSocketHello.decode(Data(#"{"version":2}"#.utf8)).version, 2)
     }
 
     func testHelloRoundTrips() throws {

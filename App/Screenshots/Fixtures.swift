@@ -82,6 +82,14 @@
             verification: .unidentified
         )
 
+        static let loginRequest = ClientCredentialStore.Request(
+            claimedName: CommandLineClient.name,
+            record: nil,
+            hasUnrecognizedCredential: false,
+            wasTrustedByName: false,
+            loginCode: LoginCode("048213")
+        )
+
         // MARK: - Outbound confirmation
 
         static let sendMessageRequest = OutboundConfirmationRequest(
@@ -209,7 +217,10 @@
 
         /// The names of the services that are on, as the approval dialog lists them.
         var enabledServiceNames: [String] {
-            computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name)
+            ClientCredentialStore.Request.serviceNames(
+                turnedOn: computedServiceConfigs.filter(\.binding.wrappedValue).map(\.name),
+                includingUtilities: binding("utilities").wrappedValue
+            )
         }
 
         var computedServiceConfigs: [ServiceConfig] {

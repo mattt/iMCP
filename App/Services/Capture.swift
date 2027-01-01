@@ -103,7 +103,8 @@ final class CaptureService: NSObject, Service {
     var tools: [Tool] {
         Tool(
             name: "capture_take_picture",
-            description: "Take a picture with the device camera",
+            description:
+                "Take a picture with the device camera. The person approves each picture in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "format": .string(
@@ -279,7 +280,8 @@ final class CaptureService: NSObject, Service {
 
         Tool(
             name: "capture_record_audio",
-            description: "Record audio with the device microphone",
+            description:
+                "Record audio with the device microphone. The person approves each recording in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "format": .string(
@@ -309,7 +311,7 @@ final class CaptureService: NSObject, Service {
                     rawValue: arguments["format"]?.stringValue ?? AudioFormat.default.rawValue
                 )
                 ?? .mp4
-            let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
+            let duration = try arguments.number("duration", in: 1 ... 300) ?? 10.0
             let quality = arguments["quality"]?.stringValue ?? "medium"
 
             // `AVAudioRecorder` records from the system's input when it starts,
@@ -356,28 +358,20 @@ final class CaptureService: NSObject, Service {
             }()
 
             let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
-            recorder.record(forDuration: duration)
-
-            return try await withCheckedThrowingContinuation { continuation in
-                Task {
-                    defer { recorder.stop() }
-                    do {
-                        try await Task.sleep(for: .seconds(duration + 0.5))
-                        recorder.stop()
-                        let audioData = try Data(contentsOf: tempURL)
-                        try FileManager.default.removeItem(at: tempURL)
-                        let audioValue = Value.data(mimeType: format.mimeType, audioData)
-                        continuation.resume(returning: audioValue)
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
-            }
+            let audio = try await AudioRecording.record(
+                to: tempURL,
+                for: .seconds(duration + 0.5),
+                clock: ContinuousClock(),
+                start: { recorder.record(forDuration: duration) },
+                stop: { recorder.stop() }
+            )
+            return Value.data(mimeType: format.mimeType, audio)
         }
 
         Tool(
             name: "capture_take_screenshot",
-            description: "Take a screenshot of the screen, window, or application",
+            description:
+                "Take a screenshot of the screen, window, or application. The person approves each screenshot in a window on the Mac.",
             inputSchema: .object(
                 properties: [
                     "contentType": .string(
@@ -394,13 +388,15 @@ final class CaptureService: NSObject, Service {
                         default: .string(ScreenCaptureQuality.default.rawValue),
                         enum: ScreenCaptureQuality.allCases.map { .string($0.rawValue) }
                     ),
-                    "displayId": .number(
+                    "displayId": .integer(
                         description: "Display ID for display capture (optional)",
-                        minimum: 0
+                        minimum: 0,
+                        maximum: Int(UInt32.max)
                     ),
-                    "windowId": .number(
+                    "windowId": .integer(
                         description: "Window ID for window capture (optional)",
-                        minimum: 0
+                        minimum: 0,
+                        maximum: Int(UInt32.max)
                     ),
                     "bundleId": .string(
                         description: "Bundle ID for application capture (optional)"
@@ -432,8 +428,8 @@ final class CaptureService: NSObject, Service {
                 ) ?? .medium
             let includesCursor = arguments["includesCursor"]?.boolValue ?? true
 
-            let displayId = arguments["displayId"]?.intValue.map { CGDirectDisplayID($0) }
-            let windowId = arguments["windowId"]?.intValue.map { CGWindowID($0) }
+            let displayId = try arguments.unsignedInteger32("displayId")
+            let windowId = try arguments.unsignedInteger32("windowId")
             let bundleId = arguments["bundleId"]?.stringValue
 
             // Get available content

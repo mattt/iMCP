@@ -381,6 +381,34 @@ final class FilesTests: XCTestCase {
         XCTAssertThrowsError(try read("Shared/small.bin", format: .text))
     }
 
+    /// Many PDFs have no NUL near the start, and their other bytes decode as Windows text.
+    func testPDFWithoutANULIsBinary() throws {
+        let start = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+        try start.write(to: shared.appendingPathComponent("small.pdf"))
+        let small = try read("Shared/small.pdf")
+        XCTAssertEqual(small["format"], "base64")
+        XCTAssertEqual(small["content"], .string(start.base64EncodedString()))
+        XCTAssertThrowsError(try read("Shared/small.pdf", format: .text)) {
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("format \"base64\"") ?? false)
+        }
+
+        let padding = Data(repeating: UInt8(ascii: " "), count: FilesLimits.maximumBinaryBytes)
+        try (start + padding).write(to: shared.appendingPathComponent("big.pdf"))
+        XCTAssertThrowsError(try read("Shared/big.pdf")) {
+            guard case FilesError.binaryFile = $0 else { return XCTFail("\($0)") }
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("format \"base64\"") ?? false)
+        }
+    }
+
+    func testTextThatMentionsAPDFSignatureStaysText() throws {
+        for (name, text) in [("later.txt", "A PDF starts with %PDF-1.4.\n%PDF-1.4\n"), ("short.txt", "%PDF")] {
+            try Data(text.utf8).write(to: shared.appendingPathComponent(name))
+            let result = try read("Shared/\(name)")
+            XCTAssertEqual(result["format"], "text")
+            XCTAssertEqual(result["content"], .string(text))
+        }
+    }
+
     // MARK: - Writing
 
     private func writeFile(
@@ -487,6 +515,71 @@ final class FilesTests: XCTestCase {
     }
 
     // MARK: - Moving and trashing
+
+    /// Appends `content` to a file of `bytes`, and returns the bytes that the file has then.
+    private func bytes(afterAppending content: String, to bytes: Data) throws -> Data {
+        let url = shared.appendingPathComponent("append.txt")
+        try bytes.write(to: url)
+        do {
+            _ = try FilesOperations.append(
+                try access.resolve("Shared/append.txt"),
+                content: content,
+                createIfMissing: false
+            )
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: url), bytes, "A refused append changes nothing")
+            throw error
+        }
+        return try Data(contentsOf: url)
+    }
+
+    func testAppendUsesUTF8() throws {
+        let mark = Data([0xEF, 0xBB, 0xBF])
+        for start in [Data(), Data("plain".utf8), Data("café".utf8), mark + Data("a".utf8)] {
+            XCTAssertEqual(try bytes(afterAppending: "é中", to: start), start + Data("é中".utf8))
+        }
+        // A character can lie across the parts that the file is read in.
+        let long = Data(String(repeating: "a", count: 1_048_575).utf8) + Data("é".utf8)
+        XCTAssertEqual(try bytes(afterAppending: "é", to: long), long + Data("é".utf8))
+    }
+
+    func testAppendUsesUTF16InTheFilesByteOrder() throws {
+        let little = Data([0xFF, 0xFE, 0x61, 0x00])
+        XCTAssertEqual(try bytes(afterAppending: "é中", to: little), little + Data([0xE9, 0x00, 0x2D, 0x4E]))
+        let big = Data([0xFE, 0xFF, 0x00, 0x61])
+        XCTAssertEqual(try bytes(afterAppending: "é中", to: big), big + Data([0x00, 0xE9, 0x4E, 0x2D]))
+    }
+
+    func testAppendUsesWindows1252() throws {
+        let start = Data([0x63, 0x61, 0x66, 0xE9])
+        XCTAssertEqual(try bytes(afterAppending: " é€", to: start), start + Data([0x20, 0xE9, 0x80]))
+        XCTAssertEqual(try bytes(afterAppending: "e\u{301}", to: start), start + Data([0xE9]))
+        // The first legacy character is after the bytes that `FilesText.detect` looks at.
+        let late = Data(repeating: UInt8(ascii: "a"), count: 10_000) + Data([0xE9])
+        XCTAssertEqual(try bytes(afterAppending: "é", to: late), late + Data([0xE9]))
+        XCTAssertThrowsError(try bytes(afterAppending: "中", to: start)) {
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("windows1252") ?? false, "\($0)")
+        }
+    }
+
+    func testAppendRefusesAFileWhoseEncodingIsNotSure() throws {
+        let files: [(String, Data)] = [
+            ("binary", Data([0, 1, 2])),
+            ("PDF", Data("%PDF-1.4\n".utf8)),
+            ("UTF-32", Data([0xFF, 0xFE, 0, 0, 0x61, 0, 0, 0])),
+            ("UTF-16 that ends inside a character", Data([0xFF, 0xFE, 0x61])),
+            ("UTF-8 and legacy text together", Data("é".utf8) + Data([0x20, 0xE9])),
+            ("a NUL after the start", Data(repeating: 0x61, count: 10_000) + Data([0])),
+        ]
+        for (name, start) in files {
+            XCTAssertThrowsError(try bytes(afterAppending: "é", to: start), name) {
+                XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("encoding") ?? false, "\(name): \($0)")
+            }
+        }
+        // ASCII is the same in UTF-8 and in a legacy encoding.
+        let mixed = Data("é".utf8) + Data([0x20, 0xE9])
+        XCTAssertEqual(try bytes(afterAppending: "ok", to: mixed), mixed + Data("ok".utf8))
+    }
 
     func testMoveStaysInsideTheSharedFoldersAndNeverReplaces() throws {
         let other = temporary.appendingPathComponent("Other")
@@ -688,6 +781,14 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(try finderTags(shared.appendingPathComponent("Folder")), ["Done"])
         XCTAssertEqual(try label(file), 2)
 
+        // A misspelled argument is refused, because ignoring it would add the tags instead of replacing them.
+        do {
+            _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": ["Work"], "Mode": "replace"])
+            XCTFail("An unknown argument must be refused")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(#"unknown property "Mode""#), "\(error)")
+        }
+
         // Clearing every tag removes the attributes, and an unknown color is refused.
         _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [], "mode": "replace"])
         XCTAssertEqual(try finderTags(file), [])
@@ -699,6 +800,17 @@ final class FilesTests: XCTestCase {
             )
             XCTFail("An unknown color must be refused")
         } catch {}
+        for (tag, expected) in [
+            (["name": "A", "color": 6], "color has the wrong type"),
+            (["name": "A", "colour": "red"], #"unknown property "colour""#),
+        ] as [(Value, String)] {
+            do {
+                _ = try await call("files_set_tags", ["path": "Shared/report.pdf", "tags": [tag]])
+                XCTFail("The tag must be refused: \(tag)")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(expected), "\(error)")
+            }
+        }
 
         // Tags can't be set while changes are off.
         let off = FilesTools.tools(provider: FixedFolders(access: access), isEnabled: { false })

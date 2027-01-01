@@ -89,3 +89,35 @@ final class PhotoRequest<C: Clock> where C.Duration == Duration {
         continuation.resume(with: result)
     }
 }
+
+/// One audio recording, which lasts for a time and then returns what is in its file.
+enum AudioRecording {
+    /// Records into `file`, and returns its contents.
+    ///
+    /// The recorder stops and the file is removed however the call ends,
+    /// so a cancelled call doesn't go on listening or leave audio on the disk.
+    ///
+    /// - Parameters:
+    ///   - file: Where the recorder writes.
+    ///   - duration: How long to wait before the recorder stops.
+    ///   - start: Starts the recorder.
+    ///   - stop: Stops the recorder. This must be safe to call more than once.
+    static func record(
+        to file: URL,
+        for duration: Duration,
+        clock: some Clock<Duration>,
+        start: () -> Void,
+        stop: () -> Void
+    ) async throws -> Data {
+        defer {
+            stop()
+            try? FileManager.default.removeItem(at: file)
+        }
+        try Task.checkCancellation()
+        start()
+        try await clock.sleep(for: duration)
+        // The recorder completes its file when it stops.
+        stop()
+        return try Data(contentsOf: file)
+    }
+}

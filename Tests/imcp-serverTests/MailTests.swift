@@ -1,5 +1,6 @@
 import Foundation
 import Envelope
+import MCP
 import SQLite3
 import XCTest
 
@@ -20,6 +21,34 @@ final class MailTests: XCTestCase {
             "Invalid argument: limit must be 1 through 100"
         )
         XCTAssertTrue(MailToolError(underlying: Envelope.MailError.databaseBusy).localizedDescription.contains("iMCP"))
+    }
+
+    func testAToolErrorLeavesOutPathsAndUnrecognizedText() throws {
+        func text(_ underlying: any Error) throws -> String? {
+            let result = try CallTool.Result(toolError: MailToolError(underlying: underlying))
+            guard case .text(let text, _, _) = result.content.first else { return nil }
+            return text
+        }
+        let path = "/Users/example/private.emlx"
+        XCTAssertEqual(
+            try text(Envelope.MailError.notContained(URL(fileURLWithPath: path))),
+            "Error: An item in the Mail store is outside the Mail folder, so iMCP didn't read it."
+        )
+        XCTAssertEqual(
+            try text(
+                NSError(domain: "ExampleError", code: 7, userInfo: [NSLocalizedDescriptionKey: "Can't open \(path)."])
+            ),
+            "Error: iMCP couldn't read Mail (ExampleError 7)."
+        )
+
+        // The messages of iMCP and Envelope that hold no private data stay.
+        XCTAssertEqual(
+            try text(MailError.accessExpired),
+            "Error: Mail folder access has expired. Switch Mail off and on to select the folder again."
+        )
+        for error: any Error in [Envelope.MailError.messageNotFound, Envelope.EmlxError.encryptedMessage] {
+            XCTAssertEqual(try text(error), "Error: \(error.localizedDescription)")
+        }
     }
 
     func testSearchPageValueWithoutCount() {

@@ -385,7 +385,7 @@ final class VoicemailService: NSObject, Service, NSOpenSavePanelDelegate {
 
     // MARK: - Errors
 
-    private enum DataStoreAccessError: LocalizedError {
+    private enum DataStoreAccessError: ClientReadableError {
         case noBookmarkFound
         case securityScopeAccessFailed
         case userDeclinedAccess
@@ -409,7 +409,7 @@ final class VoicemailService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum ArgumentError: LocalizedError {
+    private enum ArgumentError: ClientReadableError {
         case invalid(String)
 
         var errorDescription: String? {
@@ -420,7 +420,7 @@ final class VoicemailService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum TranscriptError: LocalizedError {
+    private enum TranscriptError: ClientReadableError {
         case notFound(Int)
         case notTranscribed(Int, hasAudio: Bool)
 
@@ -438,7 +438,7 @@ final class VoicemailService: NSObject, Service, NSOpenSavePanelDelegate {
         }
     }
 
-    private enum AudioError: LocalizedError {
+    private enum AudioError: ClientReadableError {
         case notFound(Int)
         case videoMessage(Int)
         case unsupportedFormat(Int, String?)
