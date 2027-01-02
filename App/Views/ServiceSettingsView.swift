@@ -7,6 +7,7 @@ import SwiftUI
 struct ServiceSettingsView<Model: SettingsModel>: View {
     @ObservedObject var model: Model
     let config: ServiceConfig
+    @AppStorage(MailService.automationKey) private var mailAutomation = false
 
     var body: some View {
         let isOn = config.binding.wrappedValue
@@ -42,6 +43,18 @@ struct ServiceSettingsView<Model: SettingsModel>: View {
 
             if config.service is CalendarService {
                 CalendarSelectionSection(model: model, isCalendarOn: isOn)
+            }
+
+            if config.service is MailService {
+                Section {
+                    Toggle("Allow Apple Mail automation", isOn: $mailAutomation)
+                        .onChange(of: mailAutomation) { model.toolListChanged() }
+                } footer: {
+                    Text(
+                        "List sender addresses. With changes allowed, also move messages, update flags and read status, and open drafts and replies in Mail. iMCP never sends email."
+                    )
+                }
+                .disabled(!isOn)
             }
 
             let sections = ServiceToolSections(tools: config.service.tools)
