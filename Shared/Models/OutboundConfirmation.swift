@@ -8,7 +8,7 @@ import Foundation
 /// there is no "always allow", so one approval never covers a second send.
 ///
 /// The client name and every detail come from outside iMCP,
-/// so each is shown on one line and shortened:
+/// so each is shown on one line and, except for names and addresses that must be seen in full, shortened:
 /// a client or a group chat's name can't add lines that look like the recipient.
 /// The body is shown as it will be sent.
 struct OutboundConfirmationRequest: Equatable, Sendable {
