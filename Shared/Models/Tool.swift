@@ -252,6 +252,9 @@ public enum ToolCallContext {
     /// `true` when it's the signing identifier of a client that a verified code signature admitted,
     /// and `false` when it comes from a credential's record or from the client, or when there's no name.
     @TaskLocal public static var clientNameIsVerified = false
+
+    /// A locally trusted credential digest or signing team and identifier. Never supplied by the caller.
+    @TaskLocal static var trustedRecordID: String?
 }
 
 /// A JSON-LD document that lists values in `@graph` under one `@context`.

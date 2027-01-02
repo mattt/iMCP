@@ -136,7 +136,11 @@ struct ClientRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// How a connection that this record approves without a dialog was admitted.
     var admission: ClientAdmission {
-        ClientAdmission(verifiedSignature: signature, credentialName: signature == nil ? name : nil)
+        ClientAdmission(
+            verifiedSignature: signature,
+            credentialName: signature == nil ? name : nil,
+            trustedRecordID: isTrusted ? id : nil
+        )
     }
 }
 
@@ -156,6 +160,8 @@ struct ClientAdmission: Equatable, Sendable {
     /// The name in the record of the credential that the client presented,
     /// if iMCP issued it and no verified signature admitted the connection.
     var credentialName: String?
+    /// Only a trusted record can authorize Remote Mail, regardless of the displayed name.
+    var trustedRecordID: String?
 
     /// The client that windows, alerts, and notifications show during the connection's tool calls.
     ///
@@ -172,7 +178,8 @@ struct ClientAdmission: Equatable, Sendable {
             name: verifiedSignature?.identifier ?? credentialName ?? reportedName,
             isVerified: verifiedSignature != nil,
             team: verifiedSignature?.team,
-            claimedName: claimedName
+            claimedName: claimedName,
+            trustedRecordID: trustedRecordID
         )
     }
 }
@@ -192,6 +199,7 @@ struct ToolCallClient: Equatable, Sendable {
     var team: String?
     /// The `name` that the client sends in its `initialize` request, not its title.
     var claimedName: String?
+    var trustedRecordID: String?
 
     /// The client in the log, for anyone who can read the log.
     ///
@@ -219,7 +227,9 @@ extension ToolCallContext {
         try await $connectionID.withValue(connectionID) {
             try await $clientName.withValue(client.name) {
                 try await $clientNameIsVerified.withValue(client.isVerified) {
-                    try await operation()
+                    try await $trustedRecordID.withValue(client.trustedRecordID) {
+                        try await operation()
+                    }
                 }
             }
         }
@@ -869,7 +879,10 @@ final class ClientCredentialStore {
         /// The sentence that names the services that the client can use.
         static func servicesNote(for serviceNames: [String]) -> String {
             guard !serviceNames.isEmpty else { return "No services are turned on." }
-            return "It can use \(ListFormatter.localizedString(byJoining: serviceNames))."
+            // Keep the list in the language of the surrounding approval text.
+            let formatter = ListFormatter()
+            formatter.locale = Locale(identifier: "en_US")
+            return "It can use \(formatter.string(from: serviceNames) ?? serviceNames.joined(separator: ", "))."
         }
     }
 
