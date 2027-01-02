@@ -409,6 +409,67 @@ final class FilesTests: XCTestCase {
         }
     }
 
+    /// A binary property list with fewer than 256 objects and more than 8192 bytes of ASCII strings
+    /// puts its zero-padded trailer past the sample window, so it has no NUL near the start.
+    func testBinaryPropertyListWithoutANULNearTheStartIsBinary() throws {
+        let payload = Dictionary(
+            uniqueKeysWithValues: (0 ..< 10).map { ("key\($0)", "needle-" + String(repeating: "a", count: 1000)) }
+        )
+        let plist = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        XCTAssertTrue(plist.starts(with: Data("bplist00".utf8)))
+        XCTAssertFalse(plist.prefix(8192).contains(0), "The fixture must have no NUL in the detection window")
+
+        try plist.write(to: shared.appendingPathComponent("prefs.plist"))
+        let result = try read("Shared/prefs.plist")
+        XCTAssertEqual(result["format"], "base64")
+        XCTAssertEqual(result["content"], .string(plist.base64EncodedString()))
+        XCTAssertThrowsError(try read("Shared/prefs.plist", format: .text)) {
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("format \"base64\"") ?? false)
+        }
+
+        // Pure ASCII append skips the whole-file scan, so detection itself must refuse it.
+        XCTAssertThrowsError(
+            try FilesOperations.append(
+                try access.resolve("Shared/prefs.plist"),
+                content: "ok",
+                createIfMissing: false
+            )
+        ) {
+            XCTAssertTrue(($0 as? FilesError)?.errorDescription?.contains("encoding") ?? false, "\($0)")
+        }
+        XCTAssertEqual(try Data(contentsOf: shared.appendingPathComponent("prefs.plist")), plist)
+
+        // Plain text that mentions the signature after its first bytes stays text.
+        let note = "Apple binary property lists start with bplist00.\n"
+        try Data(note.utf8).write(to: shared.appendingPathComponent("note.txt"))
+        let textResult = try read("Shared/note.txt")
+        XCTAssertEqual(textResult["format"], "text")
+        XCTAssertEqual(textResult["content"], .string(note))
+    }
+
+    func testSearchSkipsBinaryPDFAndPropertyListWithoutANULNearTheStart() throws {
+        let pdf = Data("%PDF-1.4\n%".utf8) + Data([0xE2, 0xE3, 0xCF, 0xD3, 0x0A]) + Data("needle\n".utf8)
+        try pdf.write(to: shared.appendingPathComponent("doc.pdf"))
+        let payload = Dictionary(
+            uniqueKeysWithValues: (0 ..< 10).map { ("key\($0)", "needle-" + String(repeating: "a", count: 1000)) }
+        )
+        let plist = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        try plist.write(to: shared.appendingPathComponent("prefs.plist"))
+        _ = try write("needle in text\n", to: "plain.txt")
+
+        let found =
+            try FilesOperations.search(
+                in: [try access.resolve("Shared")],
+                name: nil,
+                content: "needle",
+                includeHidden: false,
+                limit: 10,
+                seconds: 5
+            ).objectValue ?? [:]
+        let paths = (found["matches"]?.arrayValue ?? []).compactMap { $0.objectValue?["path"]?.stringValue }
+        XCTAssertEqual(paths, ["Shared/plain.txt"])
+    }
+
     // MARK: - Writing
 
     private func writeFile(

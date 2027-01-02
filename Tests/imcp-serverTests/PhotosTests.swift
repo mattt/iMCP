@@ -661,19 +661,19 @@ final class PhotosTests: XCTestCase {
 
     func testTargetSizeFitsTheLongestEdgeWithoutEnlarging() {
         XCTAssertEqual(
-            PhotosService.targetSize(width: 4032, height: 3024, maxDimension: 1024),
+            ImageExport.targetSize(width: 4032, height: 3024, maxDimension: 1024),
             CGSize(width: 1024, height: 768)
         )
         XCTAssertEqual(
-            PhotosService.targetSize(width: 3024, height: 4032, maxDimension: 1024),
+            ImageExport.targetSize(width: 3024, height: 4032, maxDimension: 1024),
             CGSize(width: 768, height: 1024)
         )
         XCTAssertEqual(
-            PhotosService.targetSize(width: 640, height: 480, maxDimension: 1024),
+            ImageExport.targetSize(width: 640, height: 480, maxDimension: 1024),
             CGSize(width: 640, height: 480)
         )
         XCTAssertEqual(
-            PhotosService.targetSize(width: 0, height: 0, maxDimension: 512),
+            ImageExport.targetSize(width: 0, height: 0, maxDimension: 512),
             CGSize(width: 512, height: 512)
         )
     }
@@ -1132,8 +1132,8 @@ final class PhotosTests: XCTestCase {
     // MARK: - Encoding
 
     func testJPEGHasNoLocation() throws {
-        let image = try PhotosService.sRGBImage(noiseImage(width: 64, height: 48, seed: 1))
-        let data = try PhotosService.jpegData(image, quality: 0.8)
+        let image = try ImageExport.sRGBImage(noiseImage(width: 64, height: 48, seed: 1))
+        let data = try ImageExport.jpegData(image, quality: 0.8)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.jpeg")
         let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -1181,7 +1181,7 @@ final class PhotosTests: XCTestCase {
         XCTAssertNotNil(sourceProperties?[kCGImagePropertyGPSDictionary], "The source must have a location")
         let sourceImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
 
-        let data = try PhotosService.jpegData(PhotosService.sRGBImage(sourceImage), quality: 0.8)
+        let data = try ImageExport.jpegData(ImageExport.sRGBImage(sourceImage), quality: 0.8)
         let rendered = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(rendered, 0, nil) as? [CFString: Any])
         XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
@@ -1193,11 +1193,11 @@ final class PhotosTests: XCTestCase {
 
     // MARK: - Reference files
 
-    private func makeReferenceFiles() throws -> PhotosService.ReferenceFiles {
+    private func makeReferenceFiles() throws -> ImageExport.ReferenceFiles {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PhotosTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        return PhotosService.ReferenceFiles(root: root)
+        return ImageExport.ReferenceFiles(root: root)
     }
 
     func testReferenceFileIsWrittenForAnOpenConnection() throws {
@@ -1385,7 +1385,7 @@ final class PhotosTests: XCTestCase {
 
     func testDetectsImagesFromEncodedData() throws {
         let image = noiseImage(width: 8, height: 8, seed: 1)
-        XCTAssertEqual(SaveFormat.detect(try PhotosService.jpegData(image, quality: 0.8)), .jpeg)
+        XCTAssertEqual(SaveFormat.detect(try ImageExport.jpegData(image, quality: 0.8)), .jpeg)
         for (type, format) in [
             ("public.png", SaveFormat.png), ("com.compuserve.gif", .gif), ("public.tiff", .tiff),
             ("public.heic", .heic),
@@ -1588,7 +1588,7 @@ final class PhotosTests: XCTestCase {
 
     func testStagingDataKeepsTheBytesAndNamesTheType() throws {
         let fixture = try saveFixture()
-        let jpeg = try PhotosService.jpegData(noiseImage(width: 16, height: 16, seed: 2), quality: 0.8)
+        let jpeg = try ImageExport.jpegData(noiseImage(width: 16, height: 16, seed: 2), quality: 0.8)
         let staged = try PhotosService.stage(
             .data(jpeg),
             in: fixture.staging,

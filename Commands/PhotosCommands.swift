@@ -485,32 +485,18 @@ struct PhotosCommand: ServiceCommand {
             var data: String?
             var filename = filename
             if let file = input.path {
-                data = try encodedFile(at: file)
+                data = try encodedFile(
+                    at: file,
+                    ifTooLarge: """
+                        Move it to a folder that you share with the Files service, \
+                        and give its path there without --input.
+                        """
+                )
                 if filename == nil, file != "-" { filename = URL(fileURLWithPath: file).lastPathComponent }
             }
             return Self.use.call([
                 "path": path, "input": data, "filename": filename, "date-created": dateCreated, "latitude": location,
             ])
-        }
-
-        /// Returns the file's content in base64.
-        private func encodedFile(at path: String) throws -> String {
-            var encoded = ""
-            // `call()` runs before the command reports its failures, so this reports a file that can't be read.
-            try reportingFailures { environment in
-                let data = try environment.readFile(path)
-                guard data.count <= Self.maximumDataLength else {
-                    throw CommandFailure(
-                        code: .failure,
-                        message: """
-                            \(path) is larger than 7 MB. Move it to a folder that you share with the Files service, \
-                            and give its path there without --input.
-                            """
-                    )
-                }
-                encoded = data.base64EncodedString()
-            }
-            return encoded
         }
     }
 }

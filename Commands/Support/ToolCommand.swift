@@ -336,6 +336,24 @@ struct InputOptions: ParsableArguments {
     }
 }
 
+extension ParsableArguments {
+    /// Returns the content of a file that a tool takes as data, in base64.
+    ///
+    /// - Parameter advice: What to do if the file is larger than the tool takes.
+    func encodedFile(at path: String, ifTooLarge advice: String) throws -> String {
+        var encoded = ""
+        // `call()` runs before the command reports its failures, so this reports a file that can't be read.
+        try reportingFailures { environment in
+            let data = try environment.readFile(path)
+            guard data.count <= PhotosCommand.Save.maximumDataLength else {
+                throw CommandFailure(code: .failure, message: "\(path) is larger than 7 MB. \(advice)")
+            }
+            encoded = data.base64EncodedString()
+        }
+        return encoded
+    }
+}
+
 // MARK: - Confirmation
 
 /// The flag of a command that asks before it deletes something.
