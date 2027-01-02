@@ -29,32 +29,40 @@ extension CNMutableContact {
     /// Populate a contact from provided arguments dictionary
     ///
     /// The phone numbers, email addresses, and postal addresses each replace the contact's whole list.
+    /// Returns the names of the properties that were updated.
     /// - Throws: An error that names the first value that is empty or of the wrong type, before the contact changes.
-    func populate(from arguments: [String: Value]) throws {
+    @discardableResult
+    func populate(from arguments: [String: Value]) throws -> Set<String> {
         try Self.validate(arguments)
+        var edited: Set<String> = []
 
         // Set given name
         if case let .string(givenName) = arguments["givenName"] {
             self.givenName = givenName
+            edited.insert("givenName")
         }
 
         // Set family name
         if case let .string(familyName) = arguments["familyName"] {
             self.familyName = familyName
+            edited.insert("familyName")
         }
 
         // Set organization name
         if case let .string(organizationName) = arguments["organizationName"] {
             self.organizationName = organizationName
+            edited.insert("organizationName")
         }
 
         // Set job title
         if case let .string(jobTitle) = arguments["jobTitle"] {
             self.jobTitle = jobTitle
+            edited.insert("jobTitle")
         }
 
         // Set phone numbers
         if case let .object(phoneNumbers) = arguments["phoneNumbers"] {
+            edited.insert("phoneNumbers")
             self.phoneNumbers = phoneNumbers.compactMap { entry in
                 guard case let .string(value) = entry.value else { return nil }
                 return CNLabeledValue(
@@ -66,6 +74,7 @@ extension CNMutableContact {
 
         // Set email addresses
         if case let .object(emailAddresses) = arguments["emailAddresses"] {
+            edited.insert("emailAddresses")
             self.emailAddresses = emailAddresses.compactMap { entry in
                 guard case let .string(value) = entry.value else { return nil }
                 return CNLabeledValue(
@@ -77,6 +86,7 @@ extension CNMutableContact {
 
         // Set postal addresses
         if case let .object(postalAddresses) = arguments["postalAddresses"] {
+            edited.insert("postalAddresses")
             self.postalAddresses = try postalAddresses.map { label, value in
                 CNLabeledValue(
                     label: CNContactLabel.from(string: label),
@@ -99,7 +109,10 @@ extension CNMutableContact {
             }
 
             self.birthday = dateComponents
+            edited.insert("birthday")
         }
+
+        return edited
     }
 
     /// Throws unless each argument has a value that ``populate(from:)`` can read.
