@@ -57,6 +57,7 @@
 		D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */; };
 		544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000010 /* ToolArgumentsTests.swift */; };
 		544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */; };
+		19A6E1000000000000000021 /* ../../App/Shared/ImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19A6E1000000000000000011 /* ../../App/Shared/ImageExport.swift */; };
 		544F4F000000000000000026 /* ../../App/Shared/CoordinateArguments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */; };
 		46600A7E0000000000000106 /* ../../App/Services/PhotoRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */; };
 		46600A7E0000000000000105 /* CaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46600A7E0000000000000005 /* CaptureTests.swift */; };
@@ -238,6 +239,7 @@
 		D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/EventKit+Extensions.swift"; sourceTree = "<group>"; };
 		544F4F000000000000000010 /* ToolArgumentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolArgumentsTests.swift; sourceTree = "<group>"; };
 		544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ToolArguments.swift; sourceTree = "<group>"; };
+		19A6E1000000000000000011 /* ../../App/Shared/ImageExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/ImageExport.swift; sourceTree = "<group>"; };
 		544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Shared/CoordinateArguments.swift; sourceTree = "<group>"; };
 		46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/PhotoRequest.swift; sourceTree = "<group>"; };
 		46600A7E0000000000000005 /* CaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureTests.swift; sourceTree = "<group>"; };
@@ -504,6 +506,7 @@
 				D2E1A00000000000000000E3 /* ../../App/Extensions/EventKit+Extensions.swift */,
 				544F4F000000000000000010 /* ToolArgumentsTests.swift */,
 				544F4F000000000000000011 /* ../../App/Shared/ToolArguments.swift */,
+				19A6E1000000000000000011 /* ../../App/Shared/ImageExport.swift */,
 				544F4F000000000000000016 /* ../../App/Shared/CoordinateArguments.swift */,
 				46600A7E0000000000000006 /* ../../App/Services/PhotoRequest.swift */,
 				46600A7E0000000000000005 /* CaptureTests.swift */,
@@ -970,6 +973,7 @@
 				D2E1A00000000000000000E4 /* ../../App/Extensions/EventKit+Extensions.swift in Sources */,
 				544F4F000000000000000020 /* ToolArgumentsTests.swift in Sources */,
 				544F4F000000000000000021 /* ../../App/Shared/ToolArguments.swift in Sources */,
+				19A6E1000000000000000021 /* ../../App/Shared/ImageExport.swift in Sources */,
 				544F4F000000000000000026 /* ../../App/Shared/CoordinateArguments.swift in Sources */,
 				46600A7E0000000000000106 /* ../../App/Services/PhotoRequest.swift in Sources */,
 				46600A7E0000000000000105 /* CaptureTests.swift in Sources */,

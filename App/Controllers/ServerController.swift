@@ -662,7 +662,7 @@ final class ServerController: ObservableObject {
     private func connectionClosed(_ connectionID: UUID) {
         credentialSessions.remove(connectionID)
         cancelApproval(for: connectionID)
-        PhotosService.removeReferenceFiles(for: connectionID)
+        ImageExport.referenceFiles.close(connectionID)
     }
 
     /// Stops waiting for a decision on a connection that closed.
@@ -684,7 +684,7 @@ final class ServerController: ObservableObject {
 
     init() {
         // No client can still read the image files that an earlier launch wrote.
-        PhotosService.removeAllReferenceFiles()
+        ImageExport.referenceFiles.removeAll()
 
         Task { [self] in
             // Initialize bindings from AppStorage before the server starts.

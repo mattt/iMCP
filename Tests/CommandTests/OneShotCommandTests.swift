@@ -570,6 +570,28 @@ final class OneShotCommandTests: XCTestCase {
         XCTAssertTrue(noted.output.isEmpty, noted.text)
     }
 
+    func testContactPhotoCopiesTheReferenceToAFileOrStandardOutput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("Library/Caches/Photos")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = folder.appendingPathComponent("a.png")
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47])
+        try bytes.write(to: source)
+        let destination = root.appendingPathComponent("copy.png")
+        let json = #"{"@type":"ImageObject","contentUrl":"\#(source.absoluteString)"}"#
+        app = try StubApp { _ in Self.text(json) }
+        let runner = CommandRunner(app: app, credential: try app.trustedCredential())
+
+        let saved = await runner.run("contacts", "photo", "c1", "-o", destination.path)
+        XCTAssertEqual(saved.exitCode, 0, saved.errors)
+        XCTAssertEqual(try Data(contentsOf: destination), bytes)
+
+        let redirected = await runner.run("contacts", "photo", "c1")
+        XCTAssertEqual(redirected.exitCode, 0, redirected.errors)
+        XCTAssertEqual(redirected.output, bytes)
+    }
+
     func testAPICallsAnyToolWithFieldsAndInput() async throws {
         app = try StubApp { _ in Self.text("[1]") }
         var runner = CommandRunner(app: app, credential: try app.trustedCredential())

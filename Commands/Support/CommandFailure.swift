@@ -94,7 +94,7 @@ struct CommandFailure: Error, Equatable {
     }
 }
 
-extension ParsableCommand {
+extension ParsableArguments {
     /// Runs `body`, prints a ``CommandFailure`` to standard error, and exits with its code.
     ///
     /// Any other error goes to the parser, which reports a `ValidationError` as a usage error.
