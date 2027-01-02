@@ -134,6 +134,7 @@ final class MailIndexTests: XCTestCase {
         XCTAssertEqual(newest["mailbox"], "V10:1")
         XCTAssertEqual(newest["subject"], "Budget follow-up")
         XCTAssertEqual(newest["sender"]?.objectValue?["email"], "alice@example.com")
+        XCTAssertEqual(newest["sender"]?.objectValue?["name"], .null)
         // The index stores seconds since 1970, so another epoch would shift this date by years.
         XCTAssertEqual(newest["dateReceived"], "2026-01-16T09:00:00Z")
         XCTAssertEqual(newest["isRead"], false)
@@ -226,6 +227,44 @@ final class MailIndexTests: XCTestCase {
             XCTFail("A malformed cursor must fail.")
         } catch {
             XCTAssertTrue(String(describing: error).contains("cursor must be a nextCursor value"))
+        }
+    }
+
+    func testRecipientSearchAndSenderName() async throws {
+        try fixture.execute(
+            """
+            ALTER TABLE addresses ADD COLUMN comment TEXT;
+            UPDATE addresses SET comment = 'Pat Example' WHERE ROWID = 1;
+            UPDATE addresses SET comment = 'Finance Team' WHERE ROWID = 3;
+            CREATE TABLE recipients(message INTEGER, address INTEGER, type INTEGER);
+            INSERT INTO recipients VALUES (1,2,0),(1,3,1),(1,4,2),(2,2,0),(2,3,1);
+            """
+        )
+        let to = try await call("mail_messages_search", ["sender": "alice", "recipient": "BOB"])
+        XCTAssertEqual(rowIDs(to), [1])
+        let first = try XCTUnwrap(to.objectValue?["itemListElement"]?.arrayValue?.first?.objectValue)
+        XCTAssertEqual(first["sender"]?.objectValue?["name"], "Pat Example")
+        let cc = try await call("mail_messages_search", ["recipient": "finance"])
+        XCTAssertEqual(rowIDs(cc), [2, 1])
+        let bcc = try await call("mail_messages_search", ["recipient": "carol"])
+        XCTAssertEqual(rowIDs(bcc), [])
+        let page = try await call("mail_messages_search", ["recipient": "example.com", "limit": 1])
+        XCTAssertEqual(rowIDs(page), [2])
+        let cursor = try XCTUnwrap(page.objectValue?["nextCursor"]?.stringValue)
+        let next = try await call(
+            "mail_messages_search",
+            ["recipient": "example.com", "limit": 1, "cursor": .string(cursor)]
+        )
+        XCTAssertEqual(rowIDs(next), [1])
+        XCTAssertNil(next.objectValue?["nextCursor"]?.stringValue)
+    }
+
+    func testMissingRecipientTableDoesNotReportAnEmptyMailbox() async throws {
+        do {
+            _ = try await call("mail_messages_search", ["recipient": "alice"])
+            XCTFail("Missing recipient data should produce an explicit error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("does not support"), error.localizedDescription)
         }
     }
 
@@ -483,7 +522,7 @@ private final class MailFixture {
         try data.write(to: inbox.appendingPathComponent("Data/Messages/\(name)"))
     }
 
-    private func execute(_ sql: String) throws {
+    func execute(_ sql: String) throws {
         guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
             throw Failure(message: String(cString: sqlite3_errmsg(writer)))
         }
