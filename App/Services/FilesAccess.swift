@@ -499,8 +499,9 @@ enum FilesText {
         if bytes.starts(with: [0xFF, 0xFE]) { return (.utf16LittleEndian, 2) }
         if bytes.starts(with: [0xFE, 0xFF]) { return (.utf16BigEndian, 2) }
         if bytes.contains(0) { return nil }
-        // Many PDFs have no NUL near the start, and their bytes would decode as a legacy encoding.
-        if bytes.starts(with: "%PDF-".utf8) { return nil }
+        // Many PDFs and binary property lists have no NUL near the start,
+        // and their bytes would decode as UTF-8 or a legacy encoding.
+        if bytes.starts(with: "%PDF-".utf8) || bytes.starts(with: "bplist00".utf8) { return nil }
         let complete = isWholeFile ? sample : sample.dropLast(incompleteUTF8SuffixLength(sample))
         if String(data: Data(complete), encoding: .utf8) != nil { return (.utf8, 0) }
         // Not UTF-8 and without NULs: text in a legacy encoding.
