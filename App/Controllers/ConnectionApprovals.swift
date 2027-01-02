@@ -8,7 +8,7 @@ struct ApprovalPolicy: Equatable, Sendable {
     /// ``maximumOpenDialogs`` and ``maximumWaitingConnections`` limit what the person sees.
     var maximumUnapprovedConnections = 64
     /// The most approval dialogs on screen at once.
-    var maximumOpenDialogs = 3
+    var maximumOpenDialogs = 1
     /// The most connections waiting for a decision, in open or queued dialogs.
     var maximumWaitingConnections = 8
     /// How long a request waits for a decision before iMCP denies it.
@@ -92,6 +92,8 @@ struct ApprovalQueue<Request, Waiter> {
 
     let policy: ApprovalPolicy
     private(set) var entries: [Entry] = []
+    // The credential alert occupies the dialog until the person copies the value or dismisses it.
+    private var showingCredential = false
     private var cooldowns: [String: Instant] = [:]
 
     init(policy: ApprovalPolicy = .default) {
@@ -106,6 +108,10 @@ struct ApprovalQueue<Request, Waiter> {
     /// The number of dialogs on screen.
     var shownCount: Int {
         entries.count(where: \.isShown)
+    }
+
+    private var canShowDialog: Bool {
+        !showingCredential && shownCount < policy.maximumOpenDialogs
     }
 
     /// Adds a connection's request.
@@ -140,7 +146,7 @@ struct ApprovalQueue<Request, Waiter> {
         }
 
         let deadline = now.advanced(by: policy.expiry)
-        let isShown = shownCount < policy.maximumOpenDialogs
+        let isShown = canShowDialog
         entries.append(
             Entry(
                 key: key,
@@ -157,15 +163,35 @@ struct ApprovalQueue<Request, Waiter> {
     /// Removes the request with `key` after a person decides it.
     ///
     /// A denial starts the cooldown for the request's cooldown key.
-    mutating func resolve(key: String, approved: Bool, now: Instant) -> Resolution {
-        guard let index = entries.firstIndex(where: { $0.key == key }) else {
+    /// Set `holdForCredential` to reserve the dialog before promoting another request.
+    mutating func resolve(
+        key: String,
+        approved: Bool,
+        now: Instant,
+        holdForCredential: Bool = false
+    ) -> Resolution {
+        // A click can reach the main actor before the expiry task runs.
+        // Leave overdue entries for expire(now:) so every waiter gets a denial.
+        // A disconnected client may have retried with the same key behind another dialog.
+        guard let index = entries.firstIndex(where: { $0.key == key && $0.isShown }),
+            entries[index].deadline > now
+        else {
             return Resolution()
         }
         let entry = entries.remove(at: index)
+        if approved && holdForCredential { showingCredential = true }
         if !approved, let cooldownKey = entry.cooldownKey {
             cooldowns[cooldownKey] = now.advanced(by: policy.denialCooldown)
         }
         return Resolution(removed: [entry], promoted: promote())
+    }
+
+    /// Drop overdue requests before resuming, even if the modal alert delayed their timers.
+    mutating func resumeAfterCredential(now: Instant) -> Resolution {
+        var resolution = expire(now: now)
+        showingCredential = false
+        resolution.promoted += promote()
+        return resolution
     }
 
     /// Removes the requests whose deadlines have passed, as denials.
@@ -200,7 +226,7 @@ struct ApprovalQueue<Request, Waiter> {
     private mutating func promote() -> [Entry] {
         var promoted: [Entry] = []
         for index in entries.indices where !entries[index].isShown {
-            guard shownCount < policy.maximumOpenDialogs else { break }
+            guard canShowDialog else { break }
             entries[index].isShown = true
             promoted.append(entries[index])
         }
