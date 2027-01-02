@@ -46,6 +46,17 @@ and writes it to a PNG file,
 in light and dark appearance, at 2x, without the window's shadow.
 The file names say what each image shows,
 such as `settings-calendar-light.png` and `approval-unverified-client-dark.png`.
+
+The images show the menu bar panel, Settings, the connection requests,
+and the Send Message confirmation.
+`menu-first-launch` shows the panel as it first opens, with only Maps on,
+and `menu-all-services` shows it with every service on.
+The panel's window belongs to its menu bar icon,
+so the mode shows the panel's view in a borderless window of its own,
+with rounded corners and the size of the view.
+The Settings images scroll the sidebar to the selected service.
+The images include Weather, as a Release build does,
+although a Debug build leaves Weather out of the app's own services.
 The script exits with a failure status if an image is missing.
 It doesn't replace the images in this directory;
 copy the ones you want.
@@ -68,4 +79,7 @@ add a capture to `captures` in `App/Screenshots/ScreenshotMode.swift`,
 with a name that says what it shows.
 Put any new data in `Fixtures.swift`.
 A Settings view gets its data from `SettingsModel`,
-which `FixtureSettings` implements with the fixtures.
+and the menu bar panel from `MenuModel`.
+`FixtureSettings` implements both with the fixtures.
+To change a window after it lays out, such as to scroll it,
+give the capture a `prepare` closure.

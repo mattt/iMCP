@@ -2,25 +2,56 @@ import AppKit
 import Sparkle
 import SwiftUI
 
-struct ContentView: View {
-    @ObservedObject var serverController: ServerController
+/// The state that the menu bar panel shows and changes.
+///
+/// ``ServerController`` is the app's model.
+/// In Debug builds, `FixtureSettings` gives the panel invented data for screenshots.
+@MainActor
+protocol MenuModel: ObservableObject {
+    var computedServiceConfigs: [ServiceConfig] { get }
+    /// The titles of a service's tools, for the help tag of its toggle.
+    func toolSummary(for config: ServiceConfig) -> String
+
+    func setEnabled(_ enabled: Bool) async
+    /// Sends every service's binding to the server.
+    func updateServiceBindings() async
+}
+
+extension ServerController: MenuModel {
+    func toolSummary(for config: ServiceConfig) -> String {
+        config.service.tools
+            .map { $0.annotations.title ?? $0.name }
+            .joined(separator: ", ")
+    }
+}
+
+/// Checks for a newer version of iMCP.
+protocol UpdateChecker {
+    var canCheckForUpdates: Bool { get }
+    func checkForUpdates()
+}
+
+extension SPUUpdater: UpdateChecker {}
+
+struct ContentView<Model: MenuModel>: View {
+    @ObservedObject var model: Model
     @Binding var isEnabled: Bool
     @Environment(\.openSettings) private var openSettings
 
     private let aboutWindowController: AboutWindowController
-    private let updater: SPUUpdater
+    private let updater: any UpdateChecker
     @State private var menuPanel = MenuPanelController()
 
     private var serviceConfigs: [ServiceConfig] {
-        serverController.computedServiceConfigs
+        model.computedServiceConfigs
     }
 
     init(
-        serverManager: ServerController,
+        model: Model,
         isEnabled: Binding<Bool>,
-        updater: SPUUpdater
+        updater: any UpdateChecker
     ) {
-        self.serverController = serverManager
+        self.model = model
         self._isEnabled = isEnabled
         self.aboutWindowController = AboutWindowController()
         self.updater = updater
@@ -39,7 +70,7 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .onChange(of: isEnabled, initial: true) {
                 Task {
-                    await serverController.setEnabled(isEnabled)
+                    await model.setEnabled(isEnabled)
                 }
             }
 
@@ -54,7 +85,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
 
                     ForEach(serviceConfigs) { config in
-                        ServiceToggleView(config: config)
+                        ServiceToggleView(config: config, toolSummary: model.toolSummary(for: config))
                     }
                 }
                 .padding(.top, 8)
@@ -62,7 +93,7 @@ struct ContentView: View {
                 .padding(.horizontal, 2)
                 .onChange(of: serviceConfigs.map { $0.binding.wrappedValue }, initial: true) {
                     Task {
-                        await serverController.updateServiceBindings()
+                        await model.updateServiceBindings()
                     }
                 }
             }
