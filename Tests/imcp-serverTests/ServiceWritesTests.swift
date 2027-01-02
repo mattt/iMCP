@@ -72,7 +72,10 @@ final class ServiceWritesTests: XCTestCase {
     }
 
     func testShippedServicesClassifyTheirWriteTools() {
-        XCTAssertEqual(MusicService.shared.writeToolNames, ["music_control", "music_library_add"])
+        XCTAssertEqual(
+            MusicService.shared.writeToolNames,
+            ["music_control", "music_library_add", "music_playlist_create", "music_playlist_add_tracks"]
+        )
         XCTAssertEqual(MailService.shared.writeToolNames, ["mail_compose"])
     }
 
@@ -93,9 +96,38 @@ final class ServiceWritesTests: XCTestCase {
     // MARK: - Defaults
 
     func testServicesThatAlreadyHadWritesStartWithThemOn() {
-        XCTAssertTrue(MusicService.shared.writesEnabledByDefault)
         XCTAssertTrue(MailService.shared.writesEnabledByDefault)
-        XCTAssertTrue(MusicService.shared.areWritesEnabled(defaults: defaults))
+    }
+
+    /// Music's write tools are off for new installs, and stay on for installs that used Music before.
+    func testMusicWritesAreOffForNewInstallsOnly() {
+        let music = MusicService.shared
+        XCTAssertFalse(music.writesEnabledByDefault)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(true, forKey: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertTrue(music.areWritesEnabled(defaults: defaults))
+
+        // Someone who has Music off gets the new default, also when they turn it on later.
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(false, forKey: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        defaults.set(true, forKey: "musicEnabled")
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
+
+        // A choice the person made is kept, and the step runs once.
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(true, forKey: "musicEnabled")
+        ServiceWrites.setEnabled(false, serviceID: music.serviceID, defaults: defaults)
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
+        defaults.removeObject(forKey: ServiceWrites.settingKey(forService: music.serviceID))
+        ServiceWrites.keepEarlierDefault(true, serviceID: music.serviceID, ifOn: "musicEnabled", defaults: defaults)
+        XCTAssertFalse(music.areWritesEnabled(defaults: defaults))
     }
 
     func testANewServiceWithWritesStartsWithThemOff() {

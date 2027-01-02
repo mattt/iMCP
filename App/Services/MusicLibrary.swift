@@ -40,6 +40,9 @@ struct MusicLibrarySnapshot: Sendable {
         let parentID: String?
         /// Track IDs in playlist order. A folder's are empty.
         let trackIDs: [String]
+        var dateAdded: Date? = nil
+        /// The ID that Apple Music gives the playlist for sharing, when it has one.
+        var globalID: String? = nil
     }
 
     let tracks: [String: Track]
@@ -150,7 +153,9 @@ enum MusicLibraryIndex {
                 name: playlist.name,
                 kind: kind,
                 parentID: playlist.parentID.map(hex),
-                trackIDs: kind == "folder" ? [] : playlist.items.map { hex($0.persistentID) }
+                trackIDs: kind == "folder" ? [] : playlist.items.map { hex($0.persistentID) },
+                dateAdded: value(playlist, "addedDate") as? Date,
+                globalID: value(playlist, "globalID") as? String
             )
         }
         return .init(tracks: tracks, playlists: playlists)

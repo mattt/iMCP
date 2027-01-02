@@ -252,8 +252,8 @@ extension MusicCommand {
 extension MusicCommand {
     struct Playlists: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Show your playlists.",
-            subcommands: [List.self, View.self]
+            abstract: "Show and change your playlists.",
+            subcommands: [List.self, View.self, Create.self, Add.self]
         )
 
         struct List: ToolCommand {
@@ -324,6 +324,115 @@ extension MusicCommand {
 
             static func notes(for result: JSONText) -> [String] {
                 MusicCommand.trackNotes(for: result)
+            }
+        }
+
+        struct Create: ToolCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "Create an empty playlist in your Music library.",
+                discussion: """
+                    Examples:
+                      imcp music playlists create "Road Trip"
+                      imcp music playlists create "Road Trip" --description "For the drive north"
+
+                    This changes your library, on every device that syncs it.
+                    The playlist is created at the top level of your library through Apple Music.
+
+                    Tool: music_playlist_create
+                    """
+            )
+            static let uses = [ToolUse("music_playlist_create", ["name": "name", "description": "description"])]
+
+            @Argument(help: "The playlist's name.")
+            var name: String
+
+            @Option(help: "A description for the playlist.")
+            var description: String?
+
+            @OptionGroup var output: OutputOptions
+
+            func call() -> ToolCall {
+                Self.use.call(["name": name, "description": description])
+            }
+
+            static func text(for result: JSONText, style: TextStyle) -> String {
+                let row = [
+                    result["name"]?.scalarText ?? "",
+                    result["status"]?.scalarText ?? "",
+                    result["id"]?.scalarText ?? "",
+                ]
+                let line = ColumnText.format([row], style: TextStyle(usesColor: style.usesColor))
+                guard let note = result["note"]?.scalarText else { return line }
+                return line + "\n  " + TextStyle.singleLine(note)
+            }
+        }
+
+        struct Add: ToolCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "Add songs to the end of a playlist.",
+                discussion: """
+                    Examples:
+                      imcp music playlists add 0123456789ABCDEF --catalog-id 1440650711
+                      imcp music playlists add 0123456789ABCDEF --track-id 1A2B3C4D5E6F7A8B
+
+                    This changes your playlist, on every device that syncs it.
+                    Give --track-id (from "imcp music library list" or "imcp music playlists view"),
+                    --catalog-id (from "imcp music search"), or both.
+                    The exit code is 1 if any song failed, wasn't sent, or has an unknown outcome.
+
+                    Tool: music_playlist_add_tracks
+                    """
+            )
+            static let uses = [
+                ToolUse(
+                    "music_playlist_add_tracks",
+                    ["id": "id", "track-id": "trackIDs", "catalog-id": "catalogIDs"]
+                )
+            ]
+
+            @Argument(help: "The playlist's identifier, from \"imcp music playlists list\".")
+            var id: String
+
+            @Option(name: .customLong("track-id"), help: "The identifier of a track in your library.")
+            var trackIDs: [String] = []
+
+            @Option(name: .customLong("catalog-id"), help: "The identifier of a song in Apple Music.")
+            var catalogIDs: [String] = []
+
+            @OptionGroup var output: OutputOptions
+
+            func validate() throws {
+                guard !trackIDs.isEmpty || !catalogIDs.isEmpty else {
+                    throw ValidationError("Give at least one --track-id or --catalog-id.")
+                }
+            }
+
+            func call() -> ToolCall {
+                Self.use.call([
+                    "id": id,
+                    "track-id": trackIDs.isEmpty ? nil : trackIDs,
+                    "catalog-id": catalogIDs.isEmpty ? nil : catalogIDs,
+                ])
+            }
+
+            static func failure(in result: JSONText) -> CommandFailure? {
+                let items = result.elements ?? []
+                let done = items.filter { ["added", "pending"].contains($0["status"]?.scalarText) }.count
+                guard done < items.count else { return nil }
+                return CommandFailure(
+                    code: .failure,
+                    message: "Couldn't add \(items.count - done) of \(items.count) songs to the playlist."
+                )
+            }
+
+            static func text(for result: JSONText, style: TextStyle) -> String {
+                guard let items = result.elements else { return GenericText.format(result, style: style) }
+                return items.map { item in
+                    let row = ["title", "artistName", "status", "id"].map { item[$0]?.scalarText ?? "" }
+                    let line = ColumnText.format([row], style: TextStyle(usesColor: style.usesColor))
+                    guard let error = item["error"]?.scalarText else { return line }
+                    return line + "\n  " + TextStyle.singleLine(error)
+                }.joined(separator: "\n")
             }
         }
     }

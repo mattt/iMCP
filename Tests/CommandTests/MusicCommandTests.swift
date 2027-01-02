@@ -64,6 +64,32 @@ final class MusicCommandTests: XCTestCase {
                 arguments: ["id": "0123456789ABCDEF", "limit": 50, "offset": 100]
             )
         )
+        XCTAssertEqual(
+            try parsedCall("music", "playlists", "create", "Road Trip", "--description", "North"),
+            ToolCall(
+                tool: "music_playlist_create",
+                arguments: ["name": "Road Trip", "description": "North"]
+            )
+        )
+        XCTAssertEqual(
+            try parsedCall(
+                "music",
+                "playlists",
+                "add",
+                "0123456789ABCDEF",
+                "--track-id",
+                "T1",
+                "--catalog-id",
+                "C1",
+                "--catalog-id",
+                "C2"
+            ),
+            ToolCall(
+                tool: "music_playlist_add_tracks",
+                arguments: ["id": "0123456789ABCDEF", "trackIDs": ["T1"], "catalogIDs": ["C1", "C2"]]
+            )
+        )
+        XCTAssertThrowsError(try Root.parseAsRoot(["music", "playlists", "add", "0123456789ABCDEF"]))
     }
 
     func testLibraryList() throws {
